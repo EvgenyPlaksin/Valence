@@ -32,6 +32,25 @@ class LayerBoundariesTest {
     }
 
     @Test
+    fun `public crypto types do not expose libsignal signatures`() {
+        Konsist
+            .scopeFromProduction()
+            .files
+            .filter {
+                it.packagee
+                    ?.name
+                    .orEmpty()
+                    .startsWith("com.lnight.valence.core.crypto")
+            }.assertTrue { file ->
+                val publicTypes = file.classes().filter { it.hasPublicOrDefaultModifier }
+                publicTypes.all { type ->
+                    !type.text.contains("org.signal.") &&
+                        file.imports.none { it.name.startsWith("org.signal.") }
+                }
+            }
+    }
+
+    @Test
     fun `view models do not import data layer packages`() {
         Konsist
             .scopeFromProduction()

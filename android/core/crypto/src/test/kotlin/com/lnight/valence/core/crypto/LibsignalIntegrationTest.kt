@@ -1,0 +1,556 @@
+package com.lnight.valence.core.crypto
+
+import com.lnight.valence.core.model.MailboxId
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.signal.libsignal.metadata.ProtocolDuplicateMessageException
+import org.signal.libsignal.metadata.SealedSessionCipher
+import org.signal.libsignal.metadata.certificate.CertificateValidator
+import org.signal.libsignal.metadata.certificate.InvalidCertificateException
+import org.signal.libsignal.metadata.certificate.SenderCertificate
+import org.signal.libsignal.metadata.certificate.ServerCertificate
+import org.signal.libsignal.protocol.IdentityKeyPair
+import org.signal.libsignal.protocol.SessionBuilder
+import org.signal.libsignal.protocol.SignalProtocolAddress
+import org.signal.libsignal.protocol.ecc.ECKeyPair
+import org.signal.libsignal.protocol.ecc.ECPublicKey
+import org.signal.libsignal.protocol.fingerprint.NumericFingerprintGenerator
+import org.signal.libsignal.protocol.kem.KEMKeyPair
+import org.signal.libsignal.protocol.kem.KEMKeyType
+import org.signal.libsignal.protocol.message.PreKeySignalMessage
+import org.signal.libsignal.protocol.state.KyberPreKeyRecord
+import org.signal.libsignal.protocol.state.PreKeyBundle
+import org.signal.libsignal.protocol.state.PreKeyRecord
+import org.signal.libsignal.protocol.state.SignedPreKeyRecord
+import org.signal.libsignal.protocol.state.impl.InMemorySignalProtocolStore
+import java.time.Instant
+import java.util.Optional
+import java.util.UUID
+import org.signal.libsignal.protocol.SessionCipher as SignalSessionCipher
+
+class LibsignalIntegrationTest {
+    private val now = 1_800_000_000_000L
+    private val aliceMailbox = MailboxId("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa")
+    private val bobMailbox = MailboxId("mbx_aaaaaaaaaaaaaaaaaaaaaaaaae")
+    private val aliceUuid = UUID(0L, 0L)
+    private val bobUuid = UUID(0L, 1L)
+
+    @Test
+    fun `PQXDH sealed messages decrypt out of order and reject replay`() {
+        val aliceIdentity = IdentityKeyPair.generate()
+        val bobIdentity = IdentityKeyPair.generate()
+        val aliceStore = InMemorySignalProtocolStore(aliceIdentity, 1001)
+        val bobStore = InMemorySignalProtocolStore(bobIdentity, 1002)
+        val bobKeys = createBobKeys(bobStore, bobIdentity, includeOneTimeKeys = true)
+        val aliceAddress = SignalProtocolAddress(aliceUuid.toString(), 1)
+        val bobAddress = SignalProtocolAddress(bobUuid.toString(), 1)
+
+        SessionBuilder(aliceStore, bobAddress, aliceAddress).process(bobKeys.bundle, Instant.ofEpochMilli(now))
+
+        val trustRoot = IdentityKeyPair.generate()
+        val serverSigner = IdentityKeyPair.generate()
+        val serverCertificate = ServerCertificate(trustRoot.privateKey, 1, serverSigner.publicKey.publicKey)
+        val senderCertificate =
+            serverCertificate
+                .issue(
+                    serverSigner.privateKey,
+                    aliceUuid.toString(),
+                    Optional.empty(),
+                    1,
+                    aliceIdentity.publicKey.publicKey,
+                    now + CERTIFICATE_LIFETIME_MILLIS,
+                )
+        val aliceSealed = SealedSessionCipher(aliceStore, aliceUuid, null, 1)
+        val bobSealed = SealedSessionCipher(bobStore, bobUuid, null, 1)
+        val validator = CertificateValidator(trustRoot.publicKey.publicKey)
+        val first =
+            aliceSealed.encrypt(
+                bobAddress,
+                senderCertificate,
+                byteArrayOf(1, 2, 3),
+            )
+        assertArrayEquals(byteArrayOf(1, 2, 3), bobSealed.decrypt(validator, first, now).paddedMessage)
+        assertFalse(bobStore.containsPreKey(bobKeys.oneTimeEcId))
+        assertTrue(bobStore.hasKyberPreKeyBeenUsed(bobKeys.oneTimeKyberId))
+
+        val second = aliceSealed.encrypt(bobAddress, senderCertificate, byteArrayOf(4, 5))
+        val third = aliceSealed.encrypt(bobAddress, senderCertificate, byteArrayOf(6, 7))
+        assertArrayEquals(byteArrayOf(6, 7), bobSealed.decrypt(validator, third, now).paddedMessage)
+        assertArrayEquals(byteArrayOf(4, 5), bobSealed.decrypt(validator, second, now).paddedMessage)
+        org.junit.Assert.assertThrows(ProtocolDuplicateMessageException::class.java) {
+            bobSealed.decrypt(validator, second, now)
+        }
+    }
+
+    @Test
+    fun `PQXDH falls back to retained last resort Kyber key`() {
+        val aliceIdentity = IdentityKeyPair.generate()
+        val bobIdentity = IdentityKeyPair.generate()
+        val aliceStore = InMemorySignalProtocolStore(aliceIdentity, 1001)
+        val bobStore = InMemorySignalProtocolStore(bobIdentity, 1002)
+        val bobKeys = createBobKeys(bobStore, bobIdentity, includeOneTimeKeys = false)
+        val aliceAddress = SignalProtocolAddress(aliceUuid.toString(), 1)
+        val bobAddress = SignalProtocolAddress(bobUuid.toString(), 1)
+
+        SessionBuilder(aliceStore, bobAddress, aliceAddress).process(bobKeys.bundle, Instant.ofEpochMilli(now))
+        val encrypted =
+            SignalSessionCipher(aliceStore, aliceAddress, bobAddress)
+                .encrypt(byteArrayOf(8, 9), Instant.ofEpochMilli(now))
+        val decrypted =
+            SignalSessionCipher(bobStore, bobAddress, aliceAddress)
+                .decrypt(PreKeySignalMessage(encrypted.serialize()))
+
+        assertArrayEquals(byteArrayOf(8, 9), decrypted)
+        assertTrue(bobStore.containsKyberPreKey(bobKeys.lastResortKyberId))
+        assertEquals(PreKeyBundle.NULL_PRE_KEY_ID, bobKeys.bundle.preKeyId)
+    }
+
+    @Test
+    fun `invalid and expired sender certificates are rejected`() {
+        val sender = IdentityKeyPair.generate()
+        val root = IdentityKeyPair.generate()
+        val otherRoot = IdentityKeyPair.generate()
+        val signer = IdentityKeyPair.generate()
+        val serverCertificate = ServerCertificate(root.privateKey, 1, signer.publicKey.publicKey)
+        val valid =
+            serverCertificate.issue(
+                signer.privateKey,
+                aliceUuid.toString(),
+                Optional.empty(),
+                1,
+                sender.publicKey.publicKey,
+                now + CERTIFICATE_LIFETIME_MILLIS,
+            )
+        val expired =
+            serverCertificate.issue(
+                signer.privateKey,
+                aliceUuid.toString(),
+                Optional.empty(),
+                1,
+                sender.publicKey.publicKey,
+                now - 1,
+            )
+
+        val validParsed = SenderCertificate(valid.serialized)
+        val expiredParsed = SenderCertificate(expired.serialized)
+        val wrongRootValidator = CertificateValidator(otherRoot.publicKey.publicKey)
+        val rightRootValidator = CertificateValidator(root.publicKey.publicKey)
+
+        org.junit.Assert.assertThrows(InvalidCertificateException::class.java) {
+            wrongRootValidator.validate(validParsed, now)
+        }
+        org.junit.Assert.assertThrows(InvalidCertificateException::class.java) {
+            rightRootValidator.validate(expiredParsed, now)
+        }
+
+        val result =
+            LibsignalSenderCertificateValidator(
+                object : TrustRootProvider {
+                    override fun publicKey(): CryptoBytes = CryptoBytes(otherRoot.publicKey.publicKey.serialize())
+                },
+                MailboxUuidMapper(),
+            ).validate(valid.serialized, now)
+        assertEquals(CryptoResult.Failure(CryptoFailure.InvalidCertificate), result)
+        assertEquals(
+            CryptoResult.Failure(CryptoFailure.ExpiredCertificate),
+            LibsignalSenderCertificateValidator(
+                object : TrustRootProvider {
+                    override fun publicKey(): CryptoBytes = CryptoBytes(root.publicKey.publicKey.serialize())
+                },
+                MailboxUuidMapper(),
+            ).validate(expired.serialized, now),
+        )
+    }
+
+    @Test
+    fun `safety numbers and QR fingerprints match for both parties`() {
+        val alice = IdentityKeyPair.generate()
+        val bob = IdentityKeyPair.generate()
+        val aliceStableId = aliceMailbox.value.encodeToByteArray()
+        val bobStableId = bobMailbox.value.encodeToByteArray()
+        val generator = NumericFingerprintGenerator(5200)
+        val aliceView =
+            generator
+                .createFor(1, aliceStableId, alice.publicKey, bobStableId, bob.publicKey)
+        val bobView =
+            generator
+                .createFor(1, bobStableId, bob.publicKey, aliceStableId, alice.publicKey)
+        val port = LibsignalSafetyNumberGenerator()
+        val aliceResult =
+            port.generate(
+                aliceStableId,
+                alice.publicKey.serialize(),
+                bobStableId,
+                bob.publicKey.serialize(),
+            )
+        val bobResult =
+            port.generate(
+                bobStableId,
+                bob.publicKey.serialize(),
+                aliceStableId,
+                alice.publicKey.serialize(),
+            )
+        assertTrue(aliceResult is CryptoResult.Success)
+        assertTrue(bobResult is CryptoResult.Success)
+        val aliceSafetyNumber = (aliceResult as CryptoResult.Success).value
+        val bobSafetyNumber = (bobResult as CryptoResult.Success).value
+
+        assertEquals(
+            60,
+            aliceSafetyNumber.digits.filter(Char::isDigit).length,
+        )
+        assertEquals(aliceView.displayableFingerprint.displayText, aliceSafetyNumber.digits)
+        assertEquals(aliceSafetyNumber.digits, bobSafetyNumber.digits)
+        assertTrue(aliceView.scannableFingerprint.compareTo(bobView.scannableFingerprint.serialized))
+        assertTrue(bobView.scannableFingerprint.compareTo(aliceView.scannableFingerprint.serialized))
+        assertTrue(aliceView.scannableFingerprint.compareTo(bobSafetyNumber.qrPayload.copyBytes()))
+        assertTrue(bobView.scannableFingerprint.compareTo(aliceSafetyNumber.qrPayload.copyBytes()))
+    }
+
+    @Test
+    fun `changed identity is distinguishable from first use`() {
+        val remote = IdentityKeyPair.generate()
+        val replacement = IdentityKeyPair.generate()
+        val store = LibsignalProtocolStoreAdapter(TestSignalStateStore())
+        val address = SignalProtocolAddress(bobUuid.toString(), 1)
+
+        assertEquals(
+            org.signal.libsignal.protocol.state.IdentityKeyStore.IdentityChange.NEW_OR_UNCHANGED,
+            store.saveIdentity(address, remote.publicKey),
+        )
+        assertEquals(
+            org.signal.libsignal.protocol.state.IdentityKeyStore.IdentityChange.REPLACED_EXISTING,
+            store.saveIdentity(address, replacement.publicKey),
+        )
+    }
+
+    @Test
+    fun `mailbox id round trips its canonical UUID without accepting noncanonical padding`() {
+        val mapper = MailboxUuidMapper()
+
+        assertEquals(aliceUuid, mapper.toUuid(aliceMailbox))
+        assertEquals(aliceMailbox, mapper.fromUuid(aliceUuid.toString()))
+        assertEquals(null, mapper.toUuid(MailboxId("mbx_aaaaaaaaaaaaaaaaaaaaaaaaab")))
+        assertEquals(null, mapper.fromUuid("ABCDEF00-0000-0000-0000-000000000000"))
+    }
+
+    @Test
+    fun `delivery key hash verifies only the matching fixed length key`() {
+        val generator = LibsignalDeliveryKeyGenerator()
+        val generated = generator.generate()
+        assertTrue(generated is CryptoResult.Success)
+        val material = (generated as CryptoResult.Success).value
+
+        assertEquals(16, material.key.copyBytes().size)
+        assertEquals(32, material.sha256.copyBytes().size)
+        assertTrue(generator.verify(material.key.copyBytes(), material.sha256.copyBytes()))
+        assertFalse(generator.verify(material.key.copyBytes(), ByteArray(32)))
+        assertFalse(generator.verify(material.key.copyBytes(), ByteArray(31)))
+    }
+
+    @Test
+    fun `registration material signatures cover exact serialized public keys`() {
+        val store = TestSignalStateStore()
+        val identityStore = LibsignalKeyStore(store)
+        val provider = LibsignalPreKeyProvider(store)
+        val createdIdentity = identityStore.createIdentityKeyPair()
+        assertTrue(createdIdentity is CryptoResult.Success)
+
+        val result = provider.createRegistrationMaterial(1, 100, listOf(10), listOf(20), now)
+        assertTrue(result is CryptoResult.Success)
+        val registration = (result as CryptoResult.Success).value
+        val identityPair = IdentityKeyPair(requireNotNull(store.getIdentityKeyPair()).copyBytes())
+        val signed = registration.signedPreKey
+        val kyber = registration.oneTimeKyberPreKeys.single()
+
+        assertTrue(
+            identityPair.publicKey.publicKey.verifySignature(
+                signed.publicKey.copyBytes(),
+                requireNotNull(signed.signature).copyBytes(),
+            ),
+        )
+        assertTrue(
+            identityPair.publicKey.publicKey.verifySignature(
+                kyber.publicKey.copyBytes(),
+                requireNotNull(kyber.signature).copyBytes(),
+            ),
+        )
+        assertNotEquals(signed.publicKey, kyber.publicKey)
+    }
+
+    @Test
+    fun `registration rejects a last resort id reused by a one time kyber prekey`() {
+        val result =
+            LibsignalPreKeyProvider(TestSignalStateStore())
+                .createRegistrationMaterial(1, 30, listOf(30), listOf(30), now)
+
+        assertEquals(CryptoResult.Failure(CryptoFailure.InvalidInput), result)
+    }
+
+    @Test
+    fun `session bundle without required signatures returns invalid input`() {
+        val bundle =
+            RemotePreKeyBundle(
+                registrationId = 1,
+                deviceId = 1,
+                oneTimePreKey = null,
+                signedPreKey = PublicPreKey(1, CryptoBytes(byteArrayOf(1)), null),
+                identityKey = CryptoBytes(byteArrayOf(1)),
+                kyberPreKey = PublicPreKey(2, CryptoBytes(byteArrayOf(1)), null),
+            )
+
+        assertEquals(
+            CryptoResult.Failure(CryptoFailure.InvalidInput),
+            LibsignalSessionCipher(TestSignalStateStore(), MailboxUuidMapper())
+                .processPreKeyBundle(aliceMailbox, bobMailbox, bundle, now),
+        )
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `crypto ports establish a pqxdh session and seal a first message`() {
+        val aliceStore = TestSignalStateStore()
+        val bobStore = TestSignalStateStore()
+        val aliceKeys = LibsignalKeyStore(aliceStore)
+        val bobKeys = LibsignalKeyStore(bobStore)
+        assertTrue(aliceKeys.createIdentityKeyPair() is CryptoResult.Success)
+        assertTrue(bobKeys.createIdentityKeyPair() is CryptoResult.Success)
+
+        val bobRegistration =
+            LibsignalPreKeyProvider(bobStore)
+                .createRegistrationMaterial(1, 100, listOf(10), listOf(20), now)
+        assertTrue(bobRegistration is CryptoResult.Success)
+        val bobMaterial = (bobRegistration as CryptoResult.Success).value
+        val bundle =
+            RemotePreKeyBundle(
+                registrationId = bobMaterial.registrationId,
+                deviceId = 1,
+                oneTimePreKey = bobMaterial.oneTimePreKeys.single(),
+                signedPreKey = bobMaterial.signedPreKey,
+                identityKey = bobMaterial.identityKey,
+                kyberPreKey = bobMaterial.oneTimeKyberPreKeys.single(),
+            )
+        val sessions = LibsignalSessionCipher(aliceStore, MailboxUuidMapper())
+        assertEquals(
+            CryptoResult.Success(Unit),
+            sessions.processPreKeyBundle(aliceMailbox, bobMailbox, bundle, now),
+        )
+
+        val aliceIdentity = IdentityKeyPair(requireNotNull(aliceStore.getIdentityKeyPair()).copyBytes())
+        val trustRoot = IdentityKeyPair.generate()
+        val serverSigner = IdentityKeyPair.generate()
+        val serverCertificate = ServerCertificate(trustRoot.privateKey, 1, serverSigner.publicKey.publicKey)
+        val senderCertificate =
+            serverCertificate.issue(
+                serverSigner.privateKey,
+                aliceUuid.toString(),
+                Optional.empty(),
+                1,
+                aliceIdentity.publicKey.publicKey,
+                now + CERTIFICATE_LIFETIME_MILLIS,
+            )
+        val validator =
+            LibsignalSenderCertificateValidator(
+                object : TrustRootProvider {
+                    override fun publicKey(): CryptoBytes = CryptoBytes(trustRoot.publicKey.publicKey.serialize())
+                },
+                MailboxUuidMapper(),
+            )
+        val sender = LibsignalSealedSender(aliceStore, validator, MailboxUuidMapper())
+        val recipient = LibsignalSealedSender(bobStore, validator, MailboxUuidMapper())
+        val plaintext = byteArrayOf(21, 22, 23)
+
+        val sealed = sender.seal(aliceMailbox, bobMailbox, senderCertificate.serialized, plaintext)
+        assertTrue(sealed is CryptoResult.Success)
+        val unsealed = recipient.unseal(bobMailbox, (sealed as CryptoResult.Success).value, now)
+
+        assertTrue(unsealed is CryptoResult.Success)
+        val message = (unsealed as CryptoResult.Success).value
+        assertEquals(aliceMailbox, message.senderMailboxId)
+        assertEquals(CryptoBytes(aliceIdentity.publicKey.serialize()), message.senderIdentityKey)
+        assertArrayEquals(plaintext, message.plaintext.copyBytes())
+
+        val second = sender.seal(aliceMailbox, bobMailbox, senderCertificate.serialized, byteArrayOf(24, 25))
+        val third = sender.seal(aliceMailbox, bobMailbox, senderCertificate.serialized, byteArrayOf(26, 27))
+        assertTrue(second is CryptoResult.Success)
+        assertTrue(third is CryptoResult.Success)
+        val thirdMessage = recipient.unseal(bobMailbox, third.successValue(), now)
+        val secondEnvelope = second.successValue()
+        val secondMessage = recipient.unseal(bobMailbox, secondEnvelope, now)
+        assertTrue(thirdMessage is CryptoResult.Success)
+        assertTrue(secondMessage is CryptoResult.Success)
+        assertArrayEquals(byteArrayOf(26, 27), thirdMessage.successValue().plaintext.copyBytes())
+        assertArrayEquals(byteArrayOf(24, 25), secondMessage.successValue().plaintext.copyBytes())
+        assertEquals(
+            CryptoResult.Failure(CryptoFailure.DuplicateMessage),
+            recipient.unseal(bobMailbox, secondEnvelope, now),
+        )
+    }
+
+    private fun createBobKeys(
+        store: InMemorySignalProtocolStore,
+        identity: IdentityKeyPair,
+        includeOneTimeKeys: Boolean,
+    ): BobKeys {
+        val signedId = 1
+        val lastResortKyberId = 100
+        val signedPair = ECKeyPair.generate()
+        val signedSignature = identity.privateKey.calculateSignature(signedPair.publicKey.serialize())
+        store.storeSignedPreKey(signedId, SignedPreKeyRecord(signedId, now, signedPair, signedSignature))
+
+        val lastResortPair = KEMKeyPair.generate(KEMKeyType.KYBER_1024)
+        val lastResortSignature = identity.privateKey.calculateSignature(lastResortPair.publicKey.serialize())
+        store.storeKyberPreKey(
+            lastResortKyberId,
+            KyberPreKeyRecord(lastResortKyberId, now, lastResortPair, lastResortSignature),
+        )
+
+        val ecId = if (includeOneTimeKeys) 10 else PreKeyBundle.NULL_PRE_KEY_ID
+        val ecRecord =
+            if (includeOneTimeKeys) {
+                PreKeyRecord(ecId, ECKeyPair.generate()).also { store.storePreKey(ecId, it) }
+            } else {
+                null
+            }
+        val kyberId = if (includeOneTimeKeys) 20 else lastResortKyberId
+        val kyberPair = if (includeOneTimeKeys) KEMKeyPair.generate(KEMKeyType.KYBER_1024) else lastResortPair
+        val kyberSignature =
+            if (includeOneTimeKeys) {
+                identity.privateKey.calculateSignature(kyberPair.publicKey.serialize())
+            } else {
+                lastResortSignature
+            }
+        if (includeOneTimeKeys) {
+            store.storeKyberPreKey(
+                kyberId,
+                KyberPreKeyRecord(kyberId, now, kyberPair, kyberSignature),
+            )
+        }
+        val bundle =
+            PreKeyBundle(
+                store.localRegistrationId,
+                1,
+                ecId,
+                ecRecord?.keyPair?.publicKey,
+                signedId,
+                signedPair.publicKey,
+                signedSignature,
+                identity.publicKey,
+                kyberId,
+                kyberPair.publicKey,
+                kyberSignature,
+            )
+        return BobKeys(bundle, ecId, kyberId, lastResortKyberId)
+    }
+
+    private data class BobKeys(
+        val bundle: PreKeyBundle,
+        val oneTimeEcId: Int,
+        val oneTimeKyberId: Int,
+        val lastResortKyberId: Int,
+    )
+
+    private fun <T> CryptoResult<T>.successValue(): T =
+        when (this) {
+            is CryptoResult.Success -> value
+            is CryptoResult.Failure -> throw AssertionError(reason)
+        }
+
+    private class TestSignalStateStore : SignalStateStore {
+        private val sessions = mutableMapOf<String, CryptoBytes>()
+        private val preKeys = mutableMapOf<Int, CryptoBytes>()
+        private val signedPreKeys = mutableMapOf<Int, CryptoBytes>()
+        private val kyberPreKeys = mutableMapOf<Int, CryptoBytes>()
+        private val remoteIdentities = mutableMapOf<String, CryptoBytes>()
+        private var identityKeyPair: CryptoBytes? = null
+        private var registrationId: Int? = null
+
+        override fun getIdentityKeyPair(): CryptoBytes? = identityKeyPair
+
+        override fun putIdentityKeyPair(serialized: CryptoBytes) {
+            identityKeyPair = serialized
+        }
+
+        override fun getRegistrationId(): Int? = registrationId
+
+        override fun putRegistrationId(registrationId: Int) {
+            this.registrationId = registrationId
+        }
+
+        override fun getRemoteIdentity(address: String): CryptoBytes? = remoteIdentities[address]
+
+        override fun saveRemoteIdentity(
+            address: String,
+            identityKey: CryptoBytes,
+        ): Boolean {
+            val previous = remoteIdentities.put(address, identityKey)
+            return previous != null && previous != identityKey
+        }
+
+        override fun getSession(address: String): CryptoBytes? = sessions[address]
+
+        override fun putSession(
+            address: String,
+            serialized: CryptoBytes,
+        ) {
+            sessions[address] = serialized
+        }
+
+        override fun deleteSession(address: String) {
+            sessions.remove(address)
+        }
+
+        override fun getPreKey(id: Int): CryptoBytes? = preKeys[id]
+
+        override fun putPreKey(
+            id: Int,
+            serialized: CryptoBytes,
+        ) {
+            preKeys[id] = serialized
+        }
+
+        override fun removePreKey(id: Int) {
+            preKeys.remove(id)
+        }
+
+        override fun getSignedPreKey(id: Int): CryptoBytes? = signedPreKeys[id]
+
+        override fun getSignedPreKeys(): List<CryptoBytes> = signedPreKeys.values.toList()
+
+        override fun putSignedPreKey(
+            id: Int,
+            serialized: CryptoBytes,
+        ) {
+            signedPreKeys[id] = serialized
+        }
+
+        override fun removeSignedPreKey(id: Int) {
+            signedPreKeys.remove(id)
+        }
+
+        override fun getKyberPreKey(id: Int): CryptoBytes? = kyberPreKeys[id]
+
+        override fun getKyberPreKeys(): List<CryptoBytes> = kyberPreKeys.values.toList()
+
+        override fun putKyberPreKey(
+            id: Int,
+            serialized: CryptoBytes,
+        ) {
+            kyberPreKeys[id] = serialized
+        }
+
+        override fun markKyberPreKeyUsed(
+            id: Int,
+            signedPreKeyId: Int,
+            baseKey: CryptoBytes,
+        ) = Unit
+    }
+
+    private companion object {
+        const val CERTIFICATE_LIFETIME_MILLIS = 24 * 60 * 60 * 1000L
+    }
+}
