@@ -43,12 +43,12 @@ configurations[integrationTestSourceSet.runtimeOnlyConfigurationName]
 dependencies {
     implementation("com.lnight.valence:protocol")
 
-    implementation("io.ktor:ktor-server-core:3.6.1")
-    implementation("io.ktor:ktor-server-netty:3.6.1")
-    implementation("io.ktor:ktor-server-content-negotiation:3.6.1")
-    implementation("io.ktor:ktor-server-auth:3.6.1")
-    implementation("io.ktor:ktor-server-websockets:3.6.1")
-    implementation("io.ktor:ktor-serialization-kotlinx-json:3.6.1")
+    implementation("io.ktor:ktor-server-core:3.6.2")
+    implementation("io.ktor:ktor-server-netty:3.6.2")
+    implementation("io.ktor:ktor-server-content-negotiation:3.6.2")
+    implementation("io.ktor:ktor-server-auth:3.6.2")
+    implementation("io.ktor:ktor-server-websockets:3.6.2")
+    implementation("io.ktor:ktor-serialization-kotlinx-json:3.6.2")
 
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-protobuf:1.13.0")
     implementation("org.signal:libsignal-server:0.106.2")
@@ -60,9 +60,9 @@ dependencies {
 
     implementation("ch.qos.logback:logback-classic:1.6.8")
 
-    testImplementation("io.ktor:ktor-server-test-host:3.6.1")
-    testImplementation("io.ktor:ktor-client-content-negotiation:3.6.1")
-    testImplementation("io.ktor:ktor-client-websockets:3.6.1")
+    testImplementation("io.ktor:ktor-server-test-host:3.6.2")
+    testImplementation("io.ktor:ktor-client-content-negotiation:3.6.2")
+    testImplementation("io.ktor:ktor-client-websockets:3.6.2")
     testImplementation(testFixtures("com.lnight.valence:protocol"))
     testImplementation(kotlin("test"))
     testImplementation("com.lemonappdev:konsist:0.18.1")
