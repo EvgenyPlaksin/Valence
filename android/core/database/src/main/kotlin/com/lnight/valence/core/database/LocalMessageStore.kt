@@ -19,10 +19,18 @@ interface LocalMessageStore {
         messageId: MessageId,
         session: SignalSessionStorage,
         envelope: ImmutableBytes,
-    )
+    ): MessageMutationResult
 
     suspend fun markSent(
         messageId: MessageId,
         serverTsMillis: Long,
-    )
+    ): MessageMutationResult
+}
+
+sealed interface MessageMutationResult {
+    data object Updated : MessageMutationResult
+
+    data object MissingMessage : MessageMutationResult
+
+    data object MissingOutbox : MessageMutationResult
 }

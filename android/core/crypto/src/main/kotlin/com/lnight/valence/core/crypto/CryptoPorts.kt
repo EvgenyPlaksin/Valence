@@ -3,17 +3,21 @@ package com.lnight.valence.core.crypto
 import com.lnight.valence.core.model.MailboxId
 
 interface KeyStore {
-    fun createIdentityKeyPair(): CryptoResult<CryptoBytes>
+    fun createIdentityKeyPair(stateStore: SignalStateStore): CryptoResult<CryptoBytes>
 
-    fun identityPublicKey(): CryptoResult<CryptoBytes>
+    fun identityPublicKey(stateStore: SignalStateStore): CryptoResult<CryptoBytes>
 }
 
 interface IdentitySigner {
-    fun sign(payload: ByteArray): CryptoResult<ByteArray>
+    fun sign(
+        payload: ByteArray,
+        stateStore: SignalStateStore,
+    ): CryptoResult<ByteArray>
 }
 
 interface PreKeyProvider {
     fun createRegistrationMaterial(
+        stateStore: SignalStateStore,
         signedPreKeyId: Int,
         lastResortKyberPreKeyId: Int,
         oneTimePreKeyIds: List<Int>,
@@ -24,6 +28,7 @@ interface PreKeyProvider {
 
 interface SessionCipher {
     fun processPreKeyBundle(
+        stateStore: SignalStateStore,
         localMailboxId: MailboxId,
         remoteMailboxId: MailboxId,
         bundle: RemotePreKeyBundle,
@@ -31,6 +36,7 @@ interface SessionCipher {
     ): CryptoResult<Unit>
 
     fun encrypt(
+        stateStore: SignalStateStore,
         localMailboxId: MailboxId,
         remoteMailboxId: MailboxId,
         plaintext: ByteArray,
@@ -38,6 +44,7 @@ interface SessionCipher {
     ): CryptoResult<ByteArray>
 
     fun decrypt(
+        stateStore: SignalStateStore,
         localMailboxId: MailboxId,
         remoteMailboxId: MailboxId,
         ciphertext: ByteArray,
@@ -47,6 +54,7 @@ interface SessionCipher {
 
 interface SealedSender {
     fun seal(
+        stateStore: SignalStateStore,
         localMailboxId: MailboxId,
         remoteMailboxId: MailboxId,
         senderCertificate: ByteArray,
@@ -54,6 +62,7 @@ interface SealedSender {
     ): CryptoResult<ByteArray>
 
     fun unseal(
+        stateStore: SignalStateStore,
         localMailboxId: MailboxId,
         envelope: ByteArray,
         nowMillis: Long,
@@ -84,6 +93,10 @@ interface SenderCertificateValidator {
 
 interface TrustRootProvider {
     fun publicKey(): CryptoBytes
+}
+
+object CryptoKeyAliases {
+    const val MASTER_WRAPPING_KEY = "valence.crypto.master-wrapping"
 }
 
 @Suppress("TooManyFunctions")

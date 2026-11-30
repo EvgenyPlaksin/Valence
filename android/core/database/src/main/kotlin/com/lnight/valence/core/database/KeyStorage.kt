@@ -59,3 +59,12 @@ data class SenderCertificateStorage(
     val certificate: ImmutableBytes,
     val expiresAtMillis: Long,
 )
+
+data class RegistrationKeySetStorage(
+    val identityKey: IdentityKeyStorage,
+    val registrationId: Int,
+    val signedPreKey: SignedPreKeyStorage,
+    val kyberPreKeys: List<KyberPreKeyStorage>,
+    val oneTimePreKeys: List<OneTimePreKeyStorage>,
+    val retiredAtMillis: Long,
+)

@@ -1,13 +1,13 @@
 package com.lnight.valence.core.database
 
 import android.content.Context
-import android.database.sqlite.SQLiteException
 import androidx.room.testing.MigrationTestHelper
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.lnight.valence.core.common.DispatcherProvider
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.Conversation
@@ -21,6 +21,7 @@ import com.lnight.valence.core.model.MessageStatus
 import com.lnight.valence.core.model.Outbox
 import com.lnight.valence.core.model.OutboxState
 import com.lnight.valence.core.model.repository.MessageEnqueueResult
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
@@ -46,11 +47,18 @@ class ValenceDatabaseInstrumentedTest {
         )
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private val dispatchers =
+        object : DispatcherProvider {
+            override val main = Dispatchers.Main
+            override val io = Dispatchers.IO
+            override val default = Dispatchers.Default
+        }
 
     private class ConstantPassphrase(
         private val key: ByteArray,
     ) : DatabasePassphraseProvider {
-        override fun takePassphrase(): ByteArray = key.copyOf()
+        override suspend fun takePassphrase(): DatabasePassphraseResult =
+            DatabasePassphraseResult.Available(key.copyOf())
     }
 
     @Test
@@ -60,46 +68,166 @@ class ValenceDatabaseInstrumentedTest {
     }
 
     @Test
-    fun encryptedDatabaseRejectsWrongKey() {
-        val dbFile = File(context.applicationInfo.dataDir, "databases/sqlcipher-test.db")
-        if (dbFile.exists()) dbFile.delete()
-
-        val validKey = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
-        val wrongKey = byteArrayOf(9, 9, 9, 9, 9, 9, 9, 9)
-
-        val factoryValid =
-            ValenceDatabaseFactory.create(
-                context = context,
-                passphraseProvider = ConstantPassphrase(validKey),
-                databaseName = "sqlcipher-test.db",
-            )
+    @Suppress("LongMethod")
+    fun retiredSignedAndLastResortKyberPreKeysArePurgedOnlyBeforeRetentionCutoff() =
         runBlocking {
+            val database = openInMemory(ConstantPassphrase(ByteArray(32) { 1 }))
+            try {
+                database.keyStore.putSignedPreKey(
+                    SignedPreKeyStorage(
+                        preKeyId = 1,
+                        publicKey = ImmutableBytes(byteArrayOf(1)),
+                        wrappedPrivateKey = ImmutableBytes(byteArrayOf(2)),
+                        wrapIv = ImmutableBytes(byteArrayOf(3)),
+                        signature = ImmutableBytes(byteArrayOf(4)),
+                        createdAtMillis = 1L,
+                        retiredAtMillis = 100L,
+                    ),
+                )
+                database.keyStore.putSignedPreKey(
+                    SignedPreKeyStorage(
+                        preKeyId = 2,
+                        publicKey = ImmutableBytes(byteArrayOf(5)),
+                        wrappedPrivateKey = ImmutableBytes(byteArrayOf(6)),
+                        wrapIv = ImmutableBytes(byteArrayOf(7)),
+                        signature = ImmutableBytes(byteArrayOf(8)),
+                        createdAtMillis = 1L,
+                        retiredAtMillis = 101L,
+                    ),
+                )
+                database.keyStore.replaceLastResortKyberPreKey(
+                    KyberPreKeyStorage(
+                        preKeyId = 3,
+                        publicKey = ImmutableBytes(byteArrayOf(9)),
+                        wrappedPrivateKey = ImmutableBytes(byteArrayOf(10)),
+                        wrapIv = ImmutableBytes(byteArrayOf(11)),
+                        signature = ImmutableBytes(byteArrayOf(12)),
+                        role = KyberPreKeyRole.LastResort,
+                        uploaded = true,
+                        createdAtMillis = 1L,
+                        retiredAtMillis = 100L,
+                    ),
+                    retiredAtMillis = 100L,
+                )
+                database.keyStore.replaceLastResortKyberPreKey(
+                    KyberPreKeyStorage(
+                        preKeyId = 4,
+                        publicKey = ImmutableBytes(byteArrayOf(13)),
+                        wrappedPrivateKey = ImmutableBytes(byteArrayOf(14)),
+                        wrapIv = ImmutableBytes(byteArrayOf(15)),
+                        signature = ImmutableBytes(byteArrayOf(16)),
+                        role = KyberPreKeyRole.LastResort,
+                        uploaded = true,
+                        createdAtMillis = 1L,
+                        retiredAtMillis = null,
+                    ),
+                    retiredAtMillis = 100L,
+                )
+
+                assertEquals(1, database.keyStore.purgeRetiredSignedPreKeys(101L))
+                assertEquals(1, database.keyStore.purgeRetiredKyberPreKeys(101L))
+                assertEquals(listOf(2), database.keyStore.getSignedPreKeys().map { it.preKeyId })
+                assertEquals(listOf(4), database.keyStore.getKyberPreKeys().map { it.preKeyId })
+            } finally {
+                database.close()
+            }
+        }
+
+    @Test
+    fun encryptedDatabaseRejectsWrongKeyAndWipesOwnedPassphrase() =
+        runBlocking {
+            val dbFile = File(context.applicationInfo.dataDir, "databases/sqlcipher-test.db")
+            if (dbFile.exists()) dbFile.delete()
+
+            val validKey = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
+            val wrongKey = byteArrayOf(9, 9, 9, 9, 9, 9, 9, 9)
+
+            val factoryValid = open(ConstantPassphrase(validKey), "sqlcipher-test.db")
             factoryValid.keyStore.putDeliveryKey(
                 DeliveryKeyStorage(ImmutableBytes(byteArrayOf(42)), 100L),
             )
-        }
-        factoryValid.close()
+            factoryValid.close()
 
-        assertThrows(SQLiteException::class.java) {
-            val factoryWrong =
-                ValenceDatabaseFactory.create(
-                    context = context,
-                    passphraseProvider = ConstantPassphrase(wrongKey),
-                    databaseName = "sqlcipher-test.db",
+            val wrongPassphrase = wrongKey.copyOf()
+            val result =
+                ValenceDatabaseFactory.open(
+                    context,
+                    object : DatabasePassphraseProvider {
+                        override suspend fun takePassphrase(): DatabasePassphraseResult =
+                            DatabasePassphraseResult.Available(wrongPassphrase)
+                    },
+                    dispatchers,
+                    "sqlcipher-test.db",
                 )
-            runBlocking {
-                factoryWrong.keyStore.getDeliveryKey()
-            }
-            factoryWrong.close()
-        }
+            assertTrue(result is DatabaseOpenResult.OpenFailed)
+            assertTrue(wrongPassphrase.all { it == 0.toByte() })
 
-        if (dbFile.exists()) dbFile.delete()
-    }
+            if (dbFile.exists()) dbFile.delete()
+        }
 
     @Test
+    fun closeWipesOwnedPassphraseAndAReopenedInstanceGetsFreshOwnership() =
+        runBlocking {
+            val databaseName = "passphrase-lifecycle.db"
+            val original = ByteArray(32) { (it + 1).toByte() }
+            val firstPassphrase = original.copyOf()
+            val first =
+                open(
+                    object : DatabasePassphraseProvider {
+                        override suspend fun takePassphrase(): DatabasePassphraseResult =
+                            DatabasePassphraseResult.Available(firstPassphrase)
+                    },
+                    databaseName,
+                )
+            first.keyStore.putDeliveryKey(DeliveryKeyStorage(ImmutableBytes(byteArrayOf(31)), 1L))
+            first.close()
+            assertTrue(firstPassphrase.all { it == 0.toByte() })
+
+            val reopenedPassphrase = original.copyOf()
+            val reopened =
+                open(
+                    object : DatabasePassphraseProvider {
+                        override suspend fun takePassphrase(): DatabasePassphraseResult =
+                            DatabasePassphraseResult.Available(reopenedPassphrase)
+                    },
+                    databaseName,
+                )
+            assertArrayEquals(
+                byteArrayOf(31),
+                reopened.keyStore
+                    .getDeliveryKey()
+                    ?.keyBytes
+                    ?.copyBytes(),
+            )
+            reopened.close()
+            assertTrue(reopenedPassphrase.all { it == 0.toByte() })
+            context.deleteDatabase(databaseName)
+            Unit
+        }
+
+    @Test
+    fun registrationIdMigrationEnforcesSingletonConstraint() =
+        runBlocking {
+            helper.createDatabase("registration-v1.db", 1).close()
+            val migrated =
+                helper.runMigrationsAndValidate(
+                    "registration-v1.db",
+                    2,
+                    true,
+                    MIGRATION_1_2,
+                )
+            migrated.execSQL("INSERT INTO registration_id (id, registration_id) VALUES (1, 123)")
+            assertThrows(android.database.sqlite.SQLiteConstraintException::class.java) {
+                migrated.execSQL("INSERT INTO registration_id (id, registration_id) VALUES (2, 123)")
+            }
+            migrated.close()
+        }
+
+    @Test
+    @Suppress("LongMethod")
     fun atomicInboundCommitDeletesConsumedPreKeysRetainingLastResort() =
         runBlocking {
-            val db = ValenceDatabaseFactory.createInMemory(context, ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
             try {
                 setupContactAndConversation(db)
                 setupInboundPreKeys(db)
@@ -132,12 +260,13 @@ class ValenceDatabaseInstrumentedTest {
                         message = message,
                         session = session,
                         consumedOneTimePreKeyId = 10,
-                        consumedOneTimeKyberPreKeyId = null,
+                        consumedOneTimeKyberPreKeyId = 98,
                     )
 
                 val result = db.messageStore.commitInbound(commit)
                 assertEquals(InboundCommitResult.Stored, result)
                 assertNull(db.keyStore.getOneTimePreKey(10))
+                assertNull(db.keyStore.getKyberPreKey(98))
                 assertNotNull(db.keyStore.getKyberPreKey(99))
 
                 val storedSession = db.sessionStore.getSession(ContactId("c1"))
@@ -148,8 +277,35 @@ class ValenceDatabaseInstrumentedTest {
                 assertEquals(MessageId("msg-1"), conv?.lastMessageId)
                 assertEquals(1, conv?.unreadCount)
 
-                val duplicateResult = db.messageStore.commitInbound(commit)
+                db.keyStore.putOneTimePreKeys(
+                    listOf(
+                        OneTimePreKeyStorage(
+                            preKeyId = 11,
+                            publicKey = ImmutableBytes(byteArrayOf(13)),
+                            wrappedPrivateKey = ImmutableBytes(byteArrayOf(14)),
+                            wrapIv = ImmutableBytes(byteArrayOf(15)),
+                            uploaded = true,
+                        ),
+                    ),
+                )
+                val duplicateResult =
+                    db.messageStore.commitInbound(
+                        commit.copy(
+                            session = session.copy(recordBlob = ImmutableBytes(byteArrayOf(8, 8, 8))),
+                            consumedOneTimePreKeyId = 11,
+                            consumedOneTimeKyberPreKeyId = 99,
+                        ),
+                    )
                 assertEquals(InboundCommitResult.Duplicate, duplicateResult)
+                assertNotNull(db.keyStore.getOneTimePreKey(11))
+                assertNotNull(db.keyStore.getKyberPreKey(99))
+                assertArrayEquals(
+                    byteArrayOf(5, 5, 5),
+                    db.sessionStore
+                        .getSession(ContactId("c1"))
+                        ?.recordBlob
+                        ?.copyBytes(),
+                )
             } finally {
                 db.close()
             }
@@ -185,6 +341,27 @@ class ValenceDatabaseInstrumentedTest {
         db.conversationStore.putConversation(conversation)
     }
 
+    private suspend fun openInMemory(provider: DatabasePassphraseProvider): ValenceDatabase =
+        when (val result = ValenceDatabaseFactory.openInMemory(context, provider, dispatchers)) {
+            is DatabaseOpenResult.Opened -> result.database
+
+            is DatabaseOpenResult.OpenFailed,
+            DatabaseOpenResult.PassphraseUnavailable,
+            -> throw AssertionError(result)
+        }
+
+    private suspend fun open(
+        provider: DatabasePassphraseProvider,
+        databaseName: String,
+    ): ValenceDatabase =
+        when (val result = ValenceDatabaseFactory.open(context, provider, dispatchers, databaseName)) {
+            is DatabaseOpenResult.Opened -> result.database
+
+            is DatabaseOpenResult.OpenFailed,
+            DatabaseOpenResult.PassphraseUnavailable,
+            -> throw AssertionError(result)
+        }
+
     private suspend fun setupInboundPreKeys(db: ValenceDatabase) {
         db.keyStore.putOneTimePreKeys(
             listOf(
@@ -211,12 +388,28 @@ class ValenceDatabaseInstrumentedTest {
             ),
             retiredAtMillis = 1000L,
         )
+        db.keyStore.putOneTimeKyberPreKeys(
+            listOf(
+                KyberPreKeyStorage(
+                    preKeyId = 98,
+                    publicKey = ImmutableBytes(byteArrayOf(98)),
+                    wrappedPrivateKey = ImmutableBytes(byteArrayOf(97)),
+                    wrapIv = ImmutableBytes(byteArrayOf(96)),
+                    signature = ImmutableBytes(byteArrayOf(95)),
+                    role = KyberPreKeyRole.OneTime,
+                    uploaded = true,
+                    createdAtMillis = 1000L,
+                    retiredAtMillis = null,
+                ),
+            ),
+        )
     }
 
     @Test
+    @Suppress("LongMethod")
     fun atomicOutboundLifecycle() =
         runBlocking {
-            val db = ValenceDatabaseFactory.createInMemory(context, ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
             try {
                 setupContactAndConversation(db)
 
@@ -248,7 +441,10 @@ class ValenceDatabaseInstrumentedTest {
                         updatedAtMillis = 1050L,
                     )
                 val envelope = ImmutableBytes(byteArrayOf(9, 9, 9))
-                db.messageStore.sealOutbound(message.id, session, envelope)
+                assertEquals(
+                    MessageMutationResult.Updated,
+                    db.messageStore.sealOutbound(message.id, session, envelope),
+                )
 
                 val due = db.outboxStore.dueItems(2000L)
                 assertEquals(1, due.size)
@@ -258,15 +454,84 @@ class ValenceDatabaseInstrumentedTest {
                 assertEquals(1, pausedCount)
                 assertEquals(0, db.outboxStore.dueItems(2000L).size)
 
-                val resumedCount = db.outboxStore.resumeForContact(ContactId("c1"), 2500L)
-                assertEquals(1, resumedCount)
+                val resumed =
+                    db.contactStore.updateDeliveryKeyAndResumeOutbox(
+                        ContactId("c1"),
+                        ImmutableBytes(byteArrayOf(7, 7)),
+                        2500L,
+                    )
+                assertEquals(ContactDeliveryKeyUpdateResult.Updated(1), resumed)
+                assertArrayEquals(
+                    byteArrayOf(7, 7),
+                    db.contactStore
+                        .getSecurityByMailboxId("mb1")
+                        ?.deliveryKey
+                        ?.copyBytes(),
+                )
                 assertEquals(1, db.outboxStore.dueItems(3000L).size)
 
-                db.messageStore.markSent(message.id, 2600L)
+                assertTrue(db.outboxStore.scheduleRetry(message.id, 2, 3500L, 429))
+                assertEquals(0, db.outboxStore.dueItems(3000L).size)
+                assertEquals(1, db.outboxStore.dueItems(3600L).size)
+
+                assertEquals(MessageMutationResult.Updated, db.messageStore.markSent(message.id, 3600L))
                 assertEquals(0, db.outboxStore.dueItems(3000L).size)
                 val updatedMsg = db.messageStore.getMessage(message.id)
                 assertEquals(MessageStatus.Sent, updatedMsg?.status)
-                assertEquals(2600L, updatedMsg?.serverTsMillis)
+                assertEquals(3600L, updatedMsg?.serverTsMillis)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun outboundStateRollsBackWhenItsOutboxOrMessageRowIsMissing() =
+        runBlocking {
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            try {
+                setupContactAndConversation(db)
+                val session =
+                    SignalSessionStorage(
+                        contactId = ContactId("c1"),
+                        recordBlob = ImmutableBytes(byteArrayOf(3, 3)),
+                        recordIv = ImmutableBytes(byteArrayOf(4, 4)),
+                        recordVersion = 1,
+                        updatedAtMillis = 2000L,
+                    )
+
+                assertEquals(
+                    MessageMutationResult.MissingOutbox,
+                    db.messageStore.sealOutbound(
+                        MessageId("missing"),
+                        session,
+                        ImmutableBytes(byteArrayOf(5)),
+                    ),
+                )
+                assertNull(db.sessionStore.getSession(ContactId("c1")))
+
+                val message =
+                    Message(
+                        id = MessageId("outbound-no-outbox"),
+                        conversationId = ConversationId("conv1"),
+                        direction = MessageDirection.Outbound,
+                        status = MessageStatus.Pending,
+                        kind = MessageKind.Text,
+                        body = "Rollback",
+                        replyToId = null,
+                        sentAtMillis = 1000L,
+                        serverSeq = null,
+                        serverTsMillis = null,
+                        receivedAtMillis = null,
+                        createdAtMillis = 1000L,
+                    )
+                db.messageStore.enqueue(message)
+                (db as ValenceDatabaseImpl).roomDatabase.outboxDao().deleteOutbox(message.id.value)
+
+                assertEquals(
+                    MessageMutationResult.MissingOutbox,
+                    db.messageStore.markSent(message.id, 3000L),
+                )
+                assertEquals(MessageStatus.Pending, db.messageStore.getMessage(message.id)?.status)
             } finally {
                 db.close()
             }
@@ -275,7 +540,7 @@ class ValenceDatabaseInstrumentedTest {
     @Test
     fun failExpiredOutboxItemsMarksMessageFailedAndDeletesOutboxRow() =
         runBlocking {
-            val db = ValenceDatabaseFactory.createInMemory(context, ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
             try {
                 val contact =
                     Contact(
@@ -324,7 +589,7 @@ class ValenceDatabaseInstrumentedTest {
     @Test
     fun cascadeDeletesConversationAndMessagesOnContactDelete() =
         runBlocking {
-            val db = ValenceDatabaseFactory.createInMemory(context, ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
             try {
                 val contact =
                     Contact(

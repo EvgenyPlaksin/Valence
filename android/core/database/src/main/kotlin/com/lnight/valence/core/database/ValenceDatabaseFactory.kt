@@ -1,51 +1,133 @@
 package com.lnight.valence.core.database
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
 import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.lnight.valence.core.common.DispatcherProvider
+import kotlinx.coroutines.withContext
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
+
+sealed interface DatabaseOpenResult {
+    data class Opened(
+        val database: ValenceDatabase,
+    ) : DatabaseOpenResult
+
+    data object PassphraseUnavailable : DatabaseOpenResult
+
+    data class OpenFailed(
+        val cause: SQLiteException,
+    ) : DatabaseOpenResult
+}
+
+interface ValenceDatabaseProvider {
+    suspend fun open(): DatabaseOpenResult
+
+    suspend fun close()
+}
 
 object ValenceDatabaseFactory {
     private const val DATABASE_NAME = "valence.db"
 
-    fun create(
+    suspend fun open(
         context: Context,
         passphraseProvider: DatabasePassphraseProvider,
+        dispatchers: DispatcherProvider,
         databaseName: String = DATABASE_NAME,
-    ): ValenceDatabase {
-        System.loadLibrary("sqlcipher")
+    ): DatabaseOpenResult =
+        withContext(dispatchers.io) {
+            System.loadLibrary("sqlcipher")
+            when (val result = passphraseProvider.takePassphrase()) {
+                DatabasePassphraseResult.Unavailable -> {
+                    DatabaseOpenResult.PassphraseUnavailable
+                }
 
-        val passphrase = passphraseProvider.takePassphrase()
-        val factory = SupportOpenHelperFactory(passphrase)
+                is DatabasePassphraseResult.Available -> {
+                    openOwned(
+                        context.applicationContext,
+                        result.passphrase,
+                        databaseName,
+                    )
+                }
+            }
+        }
 
-        val roomDatabase =
-            Room
-                .databaseBuilder(
-                    context.applicationContext,
-                    RoomValenceDatabase::class.java,
-                    databaseName,
-                ).openHelperFactory(factory)
-                .build()
-
-        return ValenceDatabaseImpl(roomDatabase)
-    }
-
-    fun createInMemory(
+    internal suspend fun openInMemory(
         context: Context,
         passphraseProvider: DatabasePassphraseProvider,
-    ): ValenceDatabase {
-        System.loadLibrary("sqlcipher")
+        dispatchers: DispatcherProvider,
+    ): DatabaseOpenResult =
+        withContext(dispatchers.io) {
+            System.loadLibrary("sqlcipher")
+            when (val result = passphraseProvider.takePassphrase()) {
+                DatabasePassphraseResult.Unavailable -> {
+                    DatabaseOpenResult.PassphraseUnavailable
+                }
 
-        val passphrase = passphraseProvider.takePassphrase()
-        val factory = SupportOpenHelperFactory(passphrase)
+                is DatabasePassphraseResult.Available -> {
+                    openOwned(context.applicationContext, result.passphrase, null)
+                }
+            }
+        }
 
-        val roomDatabase =
-            Room
-                .inMemoryDatabaseBuilder(
-                    context.applicationContext,
-                    RoomValenceDatabase::class.java,
-                ).openHelperFactory(factory)
-                .build()
-
-        return ValenceDatabaseImpl(roomDatabase)
+    private fun openOwned(
+        context: Context,
+        passphrase: ByteArray,
+        databaseName: String?,
+    ): DatabaseOpenResult {
+        var roomDatabase: RoomValenceDatabase? = null
+        var transferred = false
+        val result =
+            try {
+                if (passphrase.isEmpty()) {
+                    DatabaseOpenResult.PassphraseUnavailable
+                } else {
+                    val helperFactory = SupportOpenHelperFactory(passphrase)
+                    val builder =
+                        if (databaseName == null) {
+                            Room.inMemoryDatabaseBuilder(context, RoomValenceDatabase::class.java)
+                        } else {
+                            Room.databaseBuilder(context, RoomValenceDatabase::class.java, databaseName)
+                        }
+                    roomDatabase =
+                        builder
+                            .openHelperFactory(helperFactory)
+                            .addMigrations(MIGRATION_1_2)
+                            .addCallback(registrationIdConstraintCallback())
+                            .build()
+                    roomDatabase.openHelper.writableDatabase
+                    val database = ValenceDatabaseImpl(roomDatabase, passphrase)
+                    transferred = true
+                    DatabaseOpenResult.Opened(database)
+                }
+            } catch (failure: SQLiteException) {
+                DatabaseOpenResult.OpenFailed(failure)
+            } finally {
+                if (!transferred) {
+                    try {
+                        roomDatabase?.close()
+                    } finally {
+                        passphrase.fill(0)
+                    }
+                }
+            }
+        return result
     }
+
+    private fun registrationIdConstraintCallback(): RoomDatabase.Callback =
+        object : RoomDatabase.Callback() {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE registration_id")
+                db.execSQL(
+                    """
+                    CREATE TABLE registration_id (
+                        id INTEGER NOT NULL CHECK (id = 1),
+                        registration_id INTEGER NOT NULL,
+                        PRIMARY KEY(id)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
 }

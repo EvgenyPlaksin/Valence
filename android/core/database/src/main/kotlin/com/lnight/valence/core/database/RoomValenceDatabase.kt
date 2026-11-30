@@ -18,8 +18,9 @@ import androidx.room.TypeConverters
         MessageEntity::class,
         OutboxEntity::class,
         SyncCursorEntity::class,
+        RegistrationIdEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 @TypeConverters(
@@ -40,4 +41,6 @@ internal abstract class RoomValenceDatabase : RoomDatabase() {
     abstract fun outboxDao(): OutboxDao
 
     abstract fun syncCursorDao(): SyncCursorDao
+
+    abstract fun registrationIdDao(): RegistrationIdDao
 }

@@ -5,7 +5,7 @@ import java.nio.ByteBuffer
 import java.util.UUID
 import javax.inject.Inject
 
-internal class MailboxUuidMapper
+class MailboxUuidMapper
     @Inject
     constructor() {
         private val alphabet = "abcdefghijklmnopqrstuvwxyz234567"

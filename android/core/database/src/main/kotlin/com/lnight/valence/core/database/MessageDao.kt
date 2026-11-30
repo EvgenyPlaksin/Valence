@@ -22,7 +22,7 @@ internal interface MessageDao {
         messageId: String,
         status: Int,
         serverTsMillis: Long,
-    )
+    ): Int
 
     @Query("UPDATE message SET status = :status WHERE message_id = :messageId")
     suspend fun updateStatus(

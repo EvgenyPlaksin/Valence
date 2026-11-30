@@ -20,17 +20,32 @@ internal interface KeyDao {
     @Query("SELECT * FROM signed_prekey WHERE prekey_id = :preKeyId")
     suspend fun getSignedPreKey(preKeyId: Int): SignedPreKeyEntity?
 
+    @Query("SELECT * FROM signed_prekey")
+    suspend fun getSignedPreKeys(): List<SignedPreKeyEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertKyberPreKey(entity: KyberPreKeyEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertKyberPreKeys(entities: List<KyberPreKeyEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOneTimeKyberPreKeys(entities: List<KyberPreKeyEntity>)
+
     @Query("SELECT * FROM kyber_prekey WHERE prekey_id = :preKeyId")
     suspend fun getKyberPreKey(preKeyId: Int): KyberPreKeyEntity?
+
+    @Query("SELECT * FROM kyber_prekey")
+    suspend fun getKyberPreKeys(): List<KyberPreKeyEntity>
 
     @Query("SELECT * FROM kyber_prekey WHERE role = 0 AND retired_at IS NULL LIMIT 1")
     suspend fun getActiveLastResortKyberPreKey(): KyberPreKeyEntity?
 
     @Query("UPDATE kyber_prekey SET retired_at = :retiredAtMillis WHERE role = 0 AND retired_at IS NULL")
     suspend fun retireActiveLastResortKyberPreKeys(retiredAtMillis: Long)
+
+    @Query("UPDATE signed_prekey SET retired_at = :retiredAtMillis WHERE retired_at IS NULL")
+    suspend fun retireActiveSignedPreKeys(retiredAtMillis: Long)
 
     @Transaction
     suspend fun replaceLastResortKyberPreKey(
@@ -47,6 +62,9 @@ internal interface KeyDao {
     @Query("SELECT * FROM one_time_prekey WHERE prekey_id = :preKeyId")
     suspend fun getOneTimePreKey(preKeyId: Int): OneTimePreKeyEntity?
 
+    @Query("SELECT * FROM one_time_prekey")
+    suspend fun getOneTimePreKeys(): List<OneTimePreKeyEntity>
+
     @Query("DELETE FROM one_time_prekey WHERE prekey_id = :preKeyId")
     suspend fun deleteOneTimePreKey(preKeyId: Int): Int
 
@@ -55,6 +73,9 @@ internal interface KeyDao {
 
     @Query("DELETE FROM kyber_prekey WHERE role = 0 AND retired_at IS NOT NULL AND retired_at < :retiredBeforeMillis")
     suspend fun purgeRetiredKyberPreKeys(retiredBeforeMillis: Long): Int
+
+    @Query("DELETE FROM signed_prekey WHERE retired_at IS NOT NULL AND retired_at < :retiredBeforeMillis")
+    suspend fun purgeRetiredSignedPreKeys(retiredBeforeMillis: Long): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDeliveryKey(entity: DeliveryKeyEntity)
