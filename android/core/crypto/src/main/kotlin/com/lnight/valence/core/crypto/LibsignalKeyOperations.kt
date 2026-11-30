@@ -1,0 +1,312 @@
+package com.lnight.valence.core.crypto
+
+import com.lnight.valence.core.model.MailboxId
+import org.signal.libsignal.protocol.IdentityKey
+import org.signal.libsignal.protocol.IdentityKeyPair
+import org.signal.libsignal.protocol.InvalidKeyException
+import org.signal.libsignal.protocol.InvalidMessageException
+import org.signal.libsignal.protocol.NoSessionException
+import org.signal.libsignal.protocol.SessionBuilder
+import org.signal.libsignal.protocol.SignalProtocolAddress
+import org.signal.libsignal.protocol.UntrustedIdentityException
+import org.signal.libsignal.protocol.ecc.ECKeyPair
+import org.signal.libsignal.protocol.ecc.ECPublicKey
+import org.signal.libsignal.protocol.kem.KEMKeyPair
+import org.signal.libsignal.protocol.kem.KEMKeyType
+import org.signal.libsignal.protocol.kem.KEMPublicKey
+import org.signal.libsignal.protocol.message.PreKeySignalMessage
+import org.signal.libsignal.protocol.message.SignalMessage
+import org.signal.libsignal.protocol.state.KyberPreKeyRecord
+import org.signal.libsignal.protocol.state.PreKeyBundle
+import org.signal.libsignal.protocol.state.PreKeyRecord
+import org.signal.libsignal.protocol.state.SignedPreKeyRecord
+import org.signal.libsignal.protocol.util.KeyHelper
+import java.time.Instant
+import javax.inject.Inject
+import org.signal.libsignal.protocol.SessionCipher as SignalSessionCipher
+
+@Suppress("SwallowedException")
+internal class LibsignalKeyStore
+    @Inject
+    constructor(
+        private val stateStore: SignalStateStore,
+    ) : KeyStore {
+        override fun createIdentityKeyPair(): CryptoResult<CryptoBytes> =
+            try {
+                val keyPair =
+                    stateStore.getIdentityKeyPair()?.copyBytes()?.let(::IdentityKeyPair)
+                        ?: IdentityKeyPair.generate().also { generated ->
+                            stateStore.putIdentityKeyPair(CryptoBytes(generated.serialize()))
+                            stateStore.putRegistrationId(KeyHelper.generateRegistrationId(false))
+                        }
+                CryptoResult.Success(CryptoBytes(keyPair.publicKey.serialize()))
+            } catch (failure: InvalidKeyException) {
+                CryptoResult.Failure(CryptoFailure.InvalidKey)
+            } catch (failure: IllegalStateException) {
+                CryptoResult.Failure(CryptoFailure.StorageFailure)
+            }
+
+        override fun identityPublicKey(): CryptoResult<CryptoBytes> =
+            stateStore
+                .getIdentityKeyPair()
+                ?.copyBytes()
+                ?.let { serialized ->
+                    try {
+                        CryptoResult.Success(CryptoBytes(IdentityKeyPair(serialized).publicKey.serialize()))
+                    } catch (failure: InvalidKeyException) {
+                        CryptoResult.Failure(CryptoFailure.InvalidKey)
+                    }
+                } ?: CryptoResult.Failure(CryptoFailure.MissingState)
+    }
+
+@Suppress("ReturnCount", "SwallowedException")
+internal class LibsignalIdentitySigner
+    @Inject
+    constructor(
+        private val stateStore: SignalStateStore,
+    ) : IdentitySigner {
+        override fun sign(payload: ByteArray): CryptoResult<ByteArray> {
+            if (payload.isEmpty()) return CryptoResult.Failure(CryptoFailure.InvalidInput)
+            val serialized =
+                stateStore.getIdentityKeyPair()?.copyBytes()
+                    ?: return CryptoResult.Failure(CryptoFailure.MissingState)
+            return try {
+                val keyPair = IdentityKeyPair(serialized)
+                CryptoResult.Success(keyPair.privateKey.calculateSignature(payload.copyOf()))
+            } catch (failure: InvalidKeyException) {
+                CryptoResult.Failure(CryptoFailure.InvalidKey)
+            } finally {
+                serialized.fill(0)
+            }
+        }
+    }
+
+@Suppress("ReturnCount", "SwallowedException")
+internal class LibsignalPreKeyProvider
+    @Inject
+    constructor(
+        private val stateStore: SignalStateStore,
+    ) : PreKeyProvider {
+        override fun createRegistrationMaterial(
+            signedPreKeyId: Int,
+            lastResortKyberPreKeyId: Int,
+            oneTimePreKeyIds: List<Int>,
+            oneTimeKyberPreKeyIds: List<Int>,
+            createdAtMillis: Long,
+        ): CryptoResult<RegistrationKeyMaterial> {
+            if (
+                !validIds(
+                    signedPreKeyId,
+                    lastResortKyberPreKeyId,
+                    oneTimePreKeyIds,
+                    oneTimeKyberPreKeyIds,
+                    createdAtMillis,
+                )
+            ) {
+                return CryptoResult.Failure(CryptoFailure.InvalidInput)
+            }
+            return try {
+                val identityPair = ensureIdentityPair()
+                if (identityPair == null) return CryptoResult.Failure(CryptoFailure.MissingState)
+                val signedPreKey = createSignedPreKey(signedPreKeyId, createdAtMillis, identityPair)
+                val lastResortKyberPreKey =
+                    createKyberPreKey(lastResortKyberPreKeyId, createdAtMillis, identityPair)
+                val oneTimePreKeys = createOneTimePreKeys(oneTimePreKeyIds)
+                val oneTimeKyberPreKeys =
+                    oneTimeKyberPreKeyIds.map { id -> createKyberPreKey(id, createdAtMillis, identityPair) }
+                CryptoResult.Success(
+                    RegistrationKeyMaterial(
+                        identityKey = CryptoBytes(identityPair.publicKey.serialize()),
+                        registrationId =
+                            stateStore.getRegistrationId()
+                                ?: return CryptoResult.Failure(CryptoFailure.MissingState),
+                        signedPreKey = signedPreKey,
+                        lastResortKyberPreKey = lastResortKyberPreKey,
+                        oneTimePreKeys = oneTimePreKeys,
+                        oneTimeKyberPreKeys = oneTimeKyberPreKeys,
+                    ),
+                )
+            } catch (failure: InvalidKeyException) {
+                CryptoResult.Failure(CryptoFailure.InvalidKey)
+            } catch (failure: IllegalStateException) {
+                CryptoResult.Failure(CryptoFailure.StorageFailure)
+            }
+        }
+
+        private fun createSignedPreKey(
+            id: Int,
+            createdAtMillis: Long,
+            identityPair: IdentityKeyPair,
+        ): PublicPreKey {
+            val keyPair = ECKeyPair.generate()
+            val signature = identityPair.privateKey.calculateSignature(keyPair.publicKey.serialize())
+            val record = SignedPreKeyRecord(id, createdAtMillis, keyPair, signature)
+            stateStore.putSignedPreKey(id, CryptoBytes(record.serialize()))
+            return PublicPreKey(id, CryptoBytes(keyPair.publicKey.serialize()), CryptoBytes(signature))
+        }
+
+        private fun createKyberPreKey(
+            id: Int,
+            createdAtMillis: Long,
+            identityPair: IdentityKeyPair,
+        ): PublicPreKey {
+            val keyPair = KEMKeyPair.generate(KEMKeyType.KYBER_1024)
+            val signature = identityPair.privateKey.calculateSignature(keyPair.publicKey.serialize())
+            val record = KyberPreKeyRecord(id, createdAtMillis, keyPair, signature)
+            stateStore.putKyberPreKey(id, CryptoBytes(record.serialize()))
+            return PublicPreKey(id, CryptoBytes(keyPair.publicKey.serialize()), CryptoBytes(signature))
+        }
+
+        private fun createOneTimePreKeys(ids: List<Int>): List<PublicPreKey> =
+            ids.map { id ->
+                val record = PreKeyRecord(id, ECKeyPair.generate())
+                stateStore.putPreKey(id, CryptoBytes(record.serialize()))
+                PublicPreKey(id, CryptoBytes(record.keyPair.publicKey.serialize()), null)
+            }
+
+        private fun validIds(
+            signedPreKeyId: Int,
+            lastResortKyberPreKeyId: Int,
+            oneTimePreKeyIds: List<Int>,
+            oneTimeKyberPreKeyIds: List<Int>,
+            createdAtMillis: Long,
+        ): Boolean =
+            signedPreKeyId > 0 &&
+                lastResortKyberPreKeyId > 0 &&
+                createdAtMillis > 0 &&
+                oneTimePreKeyIds.all { it > 0 } &&
+                oneTimeKyberPreKeyIds.all { it > 0 } &&
+                oneTimePreKeyIds.size == oneTimePreKeyIds.toSet().size &&
+                oneTimeKyberPreKeyIds.size == oneTimeKyberPreKeyIds.toSet().size &&
+                lastResortKyberPreKeyId !in oneTimeKyberPreKeyIds
+
+        private fun ensureIdentityPair(): IdentityKeyPair? {
+            val existing = stateStore.getIdentityKeyPair()?.copyBytes()?.let(::IdentityKeyPair)
+            if (existing != null) return existing
+            val created = IdentityKeyPair.generate()
+            stateStore.putIdentityKeyPair(CryptoBytes(created.serialize()))
+            stateStore.putRegistrationId(KeyHelper.generateRegistrationId(false))
+            return created
+        }
+    }
+
+@Suppress("ReturnCount", "SwallowedException")
+internal class LibsignalSessionCipher
+    @Inject
+    constructor(
+        private val stateStore: SignalStateStore,
+        private val mailboxUuidMapper: MailboxUuidMapper,
+    ) : SessionCipher {
+        override fun processPreKeyBundle(
+            localMailboxId: MailboxId,
+            remoteMailboxId: MailboxId,
+            bundle: RemotePreKeyBundle,
+            nowMillis: Long,
+        ): CryptoResult<Unit> {
+            val localAddress = address(localMailboxId) ?: return CryptoResult.Failure(CryptoFailure.InvalidInput)
+            val remoteAddress =
+                address(remoteMailboxId, bundle.deviceId)
+                    ?: return CryptoResult.Failure(CryptoFailure.InvalidInput)
+            if (bundle.signedPreKey.signature == null || bundle.kyberPreKey.signature == null) {
+                return CryptoResult.Failure(CryptoFailure.InvalidInput)
+            }
+            return try {
+                val store = LibsignalProtocolStoreAdapter(stateStore)
+                val preKeyBundle =
+                    bundle.toSignalBundle() ?: return CryptoResult.Failure(CryptoFailure.InvalidInput)
+                SessionBuilder(store, remoteAddress, localAddress)
+                    .process(preKeyBundle, Instant.ofEpochMilli(nowMillis))
+                CryptoResult.Success(Unit)
+            } catch (failure: UntrustedIdentityException) {
+                CryptoResult.Failure(CryptoFailure.UntrustedIdentity)
+            } catch (failure: InvalidKeyException) {
+                CryptoResult.Failure(CryptoFailure.InvalidKey)
+            } catch (failure: IllegalStateException) {
+                CryptoResult.Failure(CryptoFailure.StorageFailure)
+            }
+        }
+
+        override fun encrypt(
+            localMailboxId: MailboxId,
+            remoteMailboxId: MailboxId,
+            plaintext: ByteArray,
+            nowMillis: Long,
+        ): CryptoResult<ByteArray> {
+            if (plaintext.isEmpty()) return CryptoResult.Failure(CryptoFailure.InvalidInput)
+            val localAddress = address(localMailboxId) ?: return CryptoResult.Failure(CryptoFailure.InvalidInput)
+            val remoteAddress =
+                address(remoteMailboxId) ?: return CryptoResult.Failure(CryptoFailure.InvalidInput)
+            return try {
+                val signalCipher =
+                    SignalSessionCipher(LibsignalProtocolStoreAdapter(stateStore), localAddress, remoteAddress)
+                CryptoResult.Success(
+                    signalCipher.encrypt(plaintext.copyOf(), Instant.ofEpochMilli(nowMillis)).serialize(),
+                )
+            } catch (failure: UntrustedIdentityException) {
+                CryptoResult.Failure(CryptoFailure.UntrustedIdentity)
+            } catch (failure: InvalidKeyException) {
+                CryptoResult.Failure(CryptoFailure.InvalidKey)
+            } catch (failure: NoSessionException) {
+                CryptoResult.Failure(CryptoFailure.MissingState)
+            } catch (failure: IllegalStateException) {
+                CryptoResult.Failure(CryptoFailure.StorageFailure)
+            }
+        }
+
+        override fun decrypt(
+            localMailboxId: MailboxId,
+            remoteMailboxId: MailboxId,
+            ciphertext: ByteArray,
+            nowMillis: Long,
+        ): CryptoResult<ByteArray> {
+            if (ciphertext.isEmpty()) return CryptoResult.Failure(CryptoFailure.InvalidInput)
+            val localAddress = address(localMailboxId) ?: return CryptoResult.Failure(CryptoFailure.InvalidInput)
+            val remoteAddress =
+                address(remoteMailboxId) ?: return CryptoResult.Failure(CryptoFailure.InvalidInput)
+            return try {
+                val signalCipher =
+                    SignalSessionCipher(LibsignalProtocolStoreAdapter(stateStore), localAddress, remoteAddress)
+                val plaintext =
+                    try {
+                        signalCipher.decrypt(PreKeySignalMessage(ciphertext.copyOf()))
+                    } catch (failure: InvalidMessageException) {
+                        signalCipher.decrypt(SignalMessage(ciphertext.copyOf()))
+                    }
+                CryptoResult.Success(plaintext)
+            } catch (failure: UntrustedIdentityException) {
+                CryptoResult.Failure(CryptoFailure.UntrustedIdentity)
+            } catch (failure: InvalidKeyException) {
+                CryptoResult.Failure(CryptoFailure.InvalidKey)
+            } catch (failure: InvalidMessageException) {
+                CryptoResult.Failure(CryptoFailure.InvalidInput)
+            } catch (failure: NoSessionException) {
+                CryptoResult.Failure(CryptoFailure.MissingState)
+            } catch (failure: IllegalStateException) {
+                CryptoResult.Failure(CryptoFailure.StorageFailure)
+            }
+        }
+
+        private fun address(
+            mailboxId: MailboxId,
+            deviceId: Int = 1,
+        ): SignalProtocolAddress? =
+            mailboxUuidMapper.toUuid(mailboxId)?.let { uuid -> SignalProtocolAddress(uuid.toString(), deviceId) }
+
+        private fun RemotePreKeyBundle.toSignalBundle(): PreKeyBundle? {
+            val signedPreKeySignature = signedPreKey.signature ?: return null
+            val kyberPreKeySignature = kyberPreKey.signature ?: return null
+            return PreKeyBundle(
+                registrationId,
+                deviceId,
+                oneTimePreKey?.id ?: PreKeyBundle.NULL_PRE_KEY_ID,
+                oneTimePreKey?.publicKey?.copyBytes()?.let(::ECPublicKey),
+                signedPreKey.id,
+                ECPublicKey(signedPreKey.publicKey.copyBytes()),
+                signedPreKeySignature.copyBytes(),
+                IdentityKey(ECPublicKey(identityKey.copyBytes())),
+                kyberPreKey.id,
+                KEMPublicKey(kyberPreKey.publicKey.copyBytes()),
+                kyberPreKeySignature.copyBytes(),
+            )
+        }
+    }

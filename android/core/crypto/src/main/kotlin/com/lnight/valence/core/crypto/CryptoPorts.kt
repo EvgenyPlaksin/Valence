@@ -1,0 +1,171 @@
+package com.lnight.valence.core.crypto
+
+import com.lnight.valence.core.model.MailboxId
+
+interface KeyStore {
+    fun createIdentityKeyPair(): CryptoResult<CryptoBytes>
+
+    fun identityPublicKey(): CryptoResult<CryptoBytes>
+}
+
+interface IdentitySigner {
+    fun sign(payload: ByteArray): CryptoResult<ByteArray>
+}
+
+interface PreKeyProvider {
+    fun createRegistrationMaterial(
+        signedPreKeyId: Int,
+        lastResortKyberPreKeyId: Int,
+        oneTimePreKeyIds: List<Int>,
+        oneTimeKyberPreKeyIds: List<Int>,
+        createdAtMillis: Long,
+    ): CryptoResult<RegistrationKeyMaterial>
+}
+
+interface SessionCipher {
+    fun processPreKeyBundle(
+        localMailboxId: MailboxId,
+        remoteMailboxId: MailboxId,
+        bundle: RemotePreKeyBundle,
+        nowMillis: Long,
+    ): CryptoResult<Unit>
+
+    fun encrypt(
+        localMailboxId: MailboxId,
+        remoteMailboxId: MailboxId,
+        plaintext: ByteArray,
+        nowMillis: Long,
+    ): CryptoResult<ByteArray>
+
+    fun decrypt(
+        localMailboxId: MailboxId,
+        remoteMailboxId: MailboxId,
+        ciphertext: ByteArray,
+        nowMillis: Long,
+    ): CryptoResult<ByteArray>
+}
+
+interface SealedSender {
+    fun seal(
+        localMailboxId: MailboxId,
+        remoteMailboxId: MailboxId,
+        senderCertificate: ByteArray,
+        plaintext: ByteArray,
+    ): CryptoResult<ByteArray>
+
+    fun unseal(
+        localMailboxId: MailboxId,
+        envelope: ByteArray,
+        nowMillis: Long,
+    ): CryptoResult<UnsealedMessage>
+}
+
+data class UnsealedMessage(
+    val senderMailboxId: MailboxId,
+    val senderIdentityKey: CryptoBytes,
+    val plaintext: CryptoBytes,
+)
+
+interface SafetyNumberGenerator {
+    fun generate(
+        localStableId: ByteArray,
+        localIdentityKey: ByteArray,
+        remoteStableId: ByteArray,
+        remoteIdentityKey: ByteArray,
+    ): CryptoResult<SafetyNumber>
+}
+
+interface SenderCertificateValidator {
+    fun validate(
+        certificate: ByteArray,
+        nowMillis: Long,
+    ): CryptoResult<VerifiedSender>
+}
+
+interface TrustRootProvider {
+    fun publicKey(): CryptoBytes
+}
+
+@Suppress("TooManyFunctions")
+interface SignalStateStore {
+    fun getIdentityKeyPair(): CryptoBytes?
+
+    fun putIdentityKeyPair(serialized: CryptoBytes)
+
+    fun getRegistrationId(): Int?
+
+    fun putRegistrationId(registrationId: Int)
+
+    fun getRemoteIdentity(address: String): CryptoBytes?
+
+    fun saveRemoteIdentity(
+        address: String,
+        identityKey: CryptoBytes,
+    ): Boolean
+
+    fun getSession(address: String): CryptoBytes?
+
+    fun putSession(
+        address: String,
+        serialized: CryptoBytes,
+    )
+
+    fun deleteSession(address: String)
+
+    fun getPreKey(id: Int): CryptoBytes?
+
+    fun putPreKey(
+        id: Int,
+        serialized: CryptoBytes,
+    )
+
+    fun removePreKey(id: Int)
+
+    fun getSignedPreKey(id: Int): CryptoBytes?
+
+    fun getSignedPreKeys(): List<CryptoBytes>
+
+    fun putSignedPreKey(
+        id: Int,
+        serialized: CryptoBytes,
+    )
+
+    fun removeSignedPreKey(id: Int)
+
+    fun getKyberPreKey(id: Int): CryptoBytes?
+
+    fun getKyberPreKeys(): List<CryptoBytes>
+
+    fun putKyberPreKey(
+        id: Int,
+        serialized: CryptoBytes,
+    )
+
+    fun markKyberPreKeyUsed(
+        id: Int,
+        signedPreKeyId: Int,
+        baseKey: CryptoBytes,
+    )
+}
+
+interface DeliveryKeyGenerator {
+    fun generate(): CryptoResult<GeneratedDeliveryKey>
+
+    fun verify(
+        key: ByteArray,
+        expectedSha256: ByteArray,
+    ): Boolean
+}
+
+interface KeyMaterialWrapper {
+    fun wrap(
+        alias: String,
+        plaintext: ByteArray,
+    ): CryptoResult<WrappedKeyMaterial>
+
+    fun unwrap(material: WrappedKeyMaterial): CryptoResult<ByteArray>
+}
+
+interface PassphraseStorage {
+    fun loadOrCreate(): CryptoResult<ByteArray>
+}

@@ -12,6 +12,17 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        exclusiveContent {
+            forRepository {
+                maven {
+                    name = "SignalBuildArtifacts"
+                    url = uri("https://build-artifacts.signal.org/libraries/maven/")
+                }
+            }
+            filter {
+                includeGroup("org.signal")
+            }
+        }
     }
 }
 
