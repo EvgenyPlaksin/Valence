@@ -1,8 +1,37 @@
+import java.util.Base64
+
 plugins {
     id("valence.android.application")
     id("valence.android.hilt")
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+}
+
+val configuredTrustRoot = providers.gradleProperty("valenceTrustRootPublicKey").orNull
+val validTrustRoot =
+    configuredTrustRoot?.let { encoded ->
+        try {
+            val key = Base64.getDecoder().decode(encoded)
+            key.size == 33 && key[0] == 5.toByte()
+        } catch (failure: IllegalArgumentException) {
+            false
+        }
+    } == true
+val validateReleaseTrustRoot =
+    tasks.register("validateReleaseTrustRoot") {
+        doLast {
+            if (!validTrustRoot) {
+                throw GradleException(
+                    "Set valenceTrustRootPublicKey to the Base64-encoded serialized Signal trust-root public key before building release variants.",
+                )
+            }
+        }
+    }
+
+tasks.configureEach {
+    if (name.contains("Release")) {
+        dependsOn(validateReleaseTrustRoot)
+    }
 }
 
 android {
@@ -11,6 +40,15 @@ android {
         applicationId = "com.lnight.valence"
         versionCode = 1
         versionName = "0.1.0"
+        buildConfigField(
+            "String",
+            "TRUST_ROOT_PUBLIC_KEY_BASE64",
+            "\"${configuredTrustRoot.orEmpty()}\"",
+        )
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     compileOptions {
@@ -36,7 +74,9 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:common"))
     implementation(project(":core:crypto"))
+    implementation(project(":core:data"))
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
@@ -50,4 +90,9 @@ dependencies {
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
+
+    androidTestImplementation(project(":core:database"))
+    androidTestImplementation(project(":core:model"))
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 }

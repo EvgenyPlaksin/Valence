@@ -186,3 +186,9 @@ internal data class SyncCursorEntity(
     @PrimaryKey val id: Int = 1,
     @ColumnInfo(name = "last_confirmed_seq") val lastConfirmedSeq: Long,
 )
+
+@Entity(tableName = "registration_id")
+internal data class RegistrationIdEntity(
+    @PrimaryKey val id: Int = 1,
+    @ColumnInfo(name = "registration_id") val registrationId: Int,
+)

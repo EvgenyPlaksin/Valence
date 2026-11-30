@@ -9,8 +9,32 @@ interface LocalContactStore {
 
     suspend fun getContact(contactId: ContactId): Contact?
 
+    suspend fun getSecurityByMailboxId(mailboxId: String): ContactSecurityStorage?
+
     suspend fun putContact(
         contact: Contact,
         keys: ContactKeyStorage,
     )
+
+    suspend fun updateDeliveryKeyAndResumeOutbox(
+        contactId: ContactId,
+        deliveryKey: ImmutableBytes,
+        nowMillis: Long,
+    ): ContactDeliveryKeyUpdateResult
+}
+
+data class ContactSecurityStorage(
+    val contactId: ContactId,
+    val mailboxId: String,
+    val identityKey: ImmutableBytes,
+    val deliveryKey: ImmutableBytes,
+    val trustState: Int,
+)
+
+sealed interface ContactDeliveryKeyUpdateResult {
+    data class Updated(
+        val resumedOutboxCount: Int,
+    ) : ContactDeliveryKeyUpdateResult
+
+    data object UnknownContact : ContactDeliveryKeyUpdateResult
 }

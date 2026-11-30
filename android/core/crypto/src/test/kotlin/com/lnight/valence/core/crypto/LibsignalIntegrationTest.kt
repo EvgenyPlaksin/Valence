@@ -255,12 +255,12 @@ class LibsignalIntegrationTest {
     @Test
     fun `registration material signatures cover exact serialized public keys`() {
         val store = TestSignalStateStore()
-        val identityStore = LibsignalKeyStore(store)
-        val provider = LibsignalPreKeyProvider(store)
-        val createdIdentity = identityStore.createIdentityKeyPair()
+        val identityStore = LibsignalKeyStore()
+        val provider = LibsignalPreKeyProvider()
+        val createdIdentity = identityStore.createIdentityKeyPair(store)
         assertTrue(createdIdentity is CryptoResult.Success)
 
-        val result = provider.createRegistrationMaterial(1, 100, listOf(10), listOf(20), now)
+        val result = provider.createRegistrationMaterial(store, 1, 100, listOf(10), listOf(20), now)
         assertTrue(result is CryptoResult.Success)
         val registration = (result as CryptoResult.Success).value
         val identityPair = IdentityKeyPair(requireNotNull(store.getIdentityKeyPair()).copyBytes())
@@ -285,8 +285,8 @@ class LibsignalIntegrationTest {
     @Test
     fun `registration rejects a last resort id reused by a one time kyber prekey`() {
         val result =
-            LibsignalPreKeyProvider(TestSignalStateStore())
-                .createRegistrationMaterial(1, 30, listOf(30), listOf(30), now)
+            LibsignalPreKeyProvider()
+                .createRegistrationMaterial(TestSignalStateStore(), 1, 30, listOf(30), listOf(30), now)
 
         assertEquals(CryptoResult.Failure(CryptoFailure.InvalidInput), result)
     }
@@ -305,8 +305,8 @@ class LibsignalIntegrationTest {
 
         assertEquals(
             CryptoResult.Failure(CryptoFailure.InvalidInput),
-            LibsignalSessionCipher(TestSignalStateStore(), MailboxUuidMapper())
-                .processPreKeyBundle(aliceMailbox, bobMailbox, bundle, now),
+            LibsignalSessionCipher(MailboxUuidMapper())
+                .processPreKeyBundle(TestSignalStateStore(), aliceMailbox, bobMailbox, bundle, now),
         )
     }
 
@@ -315,14 +315,14 @@ class LibsignalIntegrationTest {
     fun `crypto ports establish a pqxdh session and seal a first message`() {
         val aliceStore = TestSignalStateStore()
         val bobStore = TestSignalStateStore()
-        val aliceKeys = LibsignalKeyStore(aliceStore)
-        val bobKeys = LibsignalKeyStore(bobStore)
-        assertTrue(aliceKeys.createIdentityKeyPair() is CryptoResult.Success)
-        assertTrue(bobKeys.createIdentityKeyPair() is CryptoResult.Success)
+        val aliceKeys = LibsignalKeyStore()
+        val bobKeys = LibsignalKeyStore()
+        assertTrue(aliceKeys.createIdentityKeyPair(aliceStore) is CryptoResult.Success)
+        assertTrue(bobKeys.createIdentityKeyPair(bobStore) is CryptoResult.Success)
 
         val bobRegistration =
-            LibsignalPreKeyProvider(bobStore)
-                .createRegistrationMaterial(1, 100, listOf(10), listOf(20), now)
+            LibsignalPreKeyProvider()
+                .createRegistrationMaterial(bobStore, 1, 100, listOf(10), listOf(20), now)
         assertTrue(bobRegistration is CryptoResult.Success)
         val bobMaterial = (bobRegistration as CryptoResult.Success).value
         val bundle =
@@ -334,10 +334,10 @@ class LibsignalIntegrationTest {
                 identityKey = bobMaterial.identityKey,
                 kyberPreKey = bobMaterial.oneTimeKyberPreKeys.single(),
             )
-        val sessions = LibsignalSessionCipher(aliceStore, MailboxUuidMapper())
+        val sessions = LibsignalSessionCipher(MailboxUuidMapper())
         assertEquals(
             CryptoResult.Success(Unit),
-            sessions.processPreKeyBundle(aliceMailbox, bobMailbox, bundle, now),
+            sessions.processPreKeyBundle(aliceStore, aliceMailbox, bobMailbox, bundle, now),
         )
 
         val aliceIdentity = IdentityKeyPair(requireNotNull(aliceStore.getIdentityKeyPair()).copyBytes())
@@ -360,13 +360,13 @@ class LibsignalIntegrationTest {
                 },
                 MailboxUuidMapper(),
             )
-        val sender = LibsignalSealedSender(aliceStore, validator, MailboxUuidMapper())
-        val recipient = LibsignalSealedSender(bobStore, validator, MailboxUuidMapper())
+        val sender = LibsignalSealedSender(validator, MailboxUuidMapper())
+        val recipient = LibsignalSealedSender(validator, MailboxUuidMapper())
         val plaintext = byteArrayOf(21, 22, 23)
 
-        val sealed = sender.seal(aliceMailbox, bobMailbox, senderCertificate.serialized, plaintext)
+        val sealed = sender.seal(aliceStore, aliceMailbox, bobMailbox, senderCertificate.serialized, plaintext)
         assertTrue(sealed is CryptoResult.Success)
-        val unsealed = recipient.unseal(bobMailbox, (sealed as CryptoResult.Success).value, now)
+        val unsealed = recipient.unseal(bobStore, bobMailbox, (sealed as CryptoResult.Success).value, now)
 
         assertTrue(unsealed is CryptoResult.Success)
         val message = (unsealed as CryptoResult.Success).value
@@ -374,20 +374,27 @@ class LibsignalIntegrationTest {
         assertEquals(CryptoBytes(aliceIdentity.publicKey.serialize()), message.senderIdentityKey)
         assertArrayEquals(plaintext, message.plaintext.copyBytes())
 
-        val second = sender.seal(aliceMailbox, bobMailbox, senderCertificate.serialized, byteArrayOf(24, 25))
-        val third = sender.seal(aliceMailbox, bobMailbox, senderCertificate.serialized, byteArrayOf(26, 27))
+        val second =
+            sender.seal(
+                aliceStore,
+                aliceMailbox,
+                bobMailbox,
+                senderCertificate.serialized,
+                byteArrayOf(24, 25),
+            )
+        val third = sender.seal(aliceStore, aliceMailbox, bobMailbox, senderCertificate.serialized, byteArrayOf(26, 27))
         assertTrue(second is CryptoResult.Success)
         assertTrue(third is CryptoResult.Success)
-        val thirdMessage = recipient.unseal(bobMailbox, third.successValue(), now)
+        val thirdMessage = recipient.unseal(bobStore, bobMailbox, third.successValue(), now)
         val secondEnvelope = second.successValue()
-        val secondMessage = recipient.unseal(bobMailbox, secondEnvelope, now)
+        val secondMessage = recipient.unseal(bobStore, bobMailbox, secondEnvelope, now)
         assertTrue(thirdMessage is CryptoResult.Success)
         assertTrue(secondMessage is CryptoResult.Success)
         assertArrayEquals(byteArrayOf(26, 27), thirdMessage.successValue().plaintext.copyBytes())
         assertArrayEquals(byteArrayOf(24, 25), secondMessage.successValue().plaintext.copyBytes())
         assertEquals(
             CryptoResult.Failure(CryptoFailure.DuplicateMessage),
-            recipient.unseal(bobMailbox, secondEnvelope, now),
+            recipient.unseal(bobStore, bobMailbox, secondEnvelope, now),
         )
     }
 

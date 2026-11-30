@@ -71,11 +71,11 @@ internal class LibsignalSenderCertificateValidator
 internal class LibsignalSealedSender
     @Inject
     constructor(
-        private val stateStore: SignalStateStore,
         private val certificateValidator: LibsignalSenderCertificateValidator,
         private val mailboxUuidMapper: MailboxUuidMapper,
     ) : SealedSender {
         override fun seal(
+            stateStore: SignalStateStore,
             localMailboxId: MailboxId,
             remoteMailboxId: MailboxId,
             senderCertificate: ByteArray,
@@ -106,13 +106,14 @@ internal class LibsignalSealedSender
             } catch (failure: NoSessionException) {
                 CryptoResult.Failure(CryptoFailure.MissingState)
             } catch (failure: UntrustedIdentityException) {
-                CryptoResult.Failure(CryptoFailure.UntrustedIdentity)
+                CryptoResult.Failure(CryptoFailure.IdentityChanged)
             } catch (failure: IllegalStateException) {
                 CryptoResult.Failure(CryptoFailure.StorageFailure)
             }
         }
 
         override fun unseal(
+            stateStore: SignalStateStore,
             localMailboxId: MailboxId,
             envelope: ByteArray,
             nowMillis: Long,
@@ -151,7 +152,7 @@ internal class LibsignalSealedSender
             } catch (failure: NoSessionException) {
                 CryptoResult.Failure(CryptoFailure.MissingState)
             } catch (failure: UntrustedIdentityException) {
-                CryptoResult.Failure(CryptoFailure.UntrustedIdentity)
+                CryptoResult.Failure(CryptoFailure.IdentityChanged)
             } catch (failure: IllegalStateException) {
                 CryptoResult.Failure(CryptoFailure.StorageFailure)
             }

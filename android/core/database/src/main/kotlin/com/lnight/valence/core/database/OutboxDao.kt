@@ -11,9 +11,6 @@ internal interface OutboxDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOutbox(entity: OutboxEntity)
 
-    @Query("SELECT * FROM outbox WHERE message_id = :messageId")
-    suspend fun getOutbox(messageId: String): OutboxEntity?
-
     @Query("SELECT * FROM outbox WHERE state = 0 AND next_attempt_at <= :nowMillis ORDER BY next_attempt_at ASC")
     suspend fun getDueOutboxItems(nowMillis: Long): List<OutboxEntity>
 
@@ -21,7 +18,23 @@ internal interface OutboxDao {
     suspend fun updateEnvelope(
         messageId: String,
         envelopeBlob: ByteArray,
+    ): Int
+
+    @Query(
+        """
+        UPDATE outbox
+        SET attempt_count = :attemptCount,
+            next_attempt_at = :nextAttemptAtMillis,
+            last_error = :lastErrorCode
+        WHERE message_id = :messageId
+        """,
     )
+    suspend fun scheduleRetry(
+        messageId: String,
+        attemptCount: Int,
+        nextAttemptAtMillis: Long,
+        lastErrorCode: Int?,
+    ): Int
 
     @Query("DELETE FROM outbox WHERE message_id = :messageId")
     suspend fun deleteOutbox(messageId: String): Int

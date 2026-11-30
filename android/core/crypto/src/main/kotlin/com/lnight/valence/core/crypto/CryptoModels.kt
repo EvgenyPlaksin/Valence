@@ -11,6 +11,7 @@ data class PublicPreKey(
 data class RegistrationKeyMaterial(
     val identityKey: CryptoBytes,
     val registrationId: Int,
+    val createdAtMillis: Long,
     val signedPreKey: PublicPreKey,
     val lastResortKyberPreKey: PublicPreKey,
     val oneTimePreKeys: List<PublicPreKey>,

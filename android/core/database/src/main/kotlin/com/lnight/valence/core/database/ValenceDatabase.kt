@@ -16,6 +16,7 @@ import com.lnight.valence.core.model.repository.MessageEnqueueResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 interface ValenceDatabase {
     val keyStore: LocalKeyStore
@@ -30,15 +31,28 @@ interface ValenceDatabase {
 
 internal class ValenceDatabaseImpl(
     val roomDatabase: RoomValenceDatabase,
+    private val ownedPassphrase: ByteArray,
 ) : ValenceDatabase {
+    private val closed = AtomicBoolean(false)
     private val contactMapper = ContactEntityMapper()
     private val conversationMapper = ConversationEntityMapper()
     private val messageMapper = MessageEntityMapper()
     private val outboxMapper = OutboxEntityMapper()
 
-    override val keyStore: LocalKeyStore = KeyStoreImpl(roomDatabase.keyDao())
+    override val keyStore: LocalKeyStore =
+        KeyStoreImpl(
+            roomDatabase,
+            roomDatabase.keyDao(),
+            roomDatabase.registrationIdDao(),
+        )
     override val sessionStore: LocalSessionStore = SessionStoreImpl(roomDatabase.sessionDao())
-    override val contactStore: LocalContactStore = ContactStoreImpl(roomDatabase.contactDao(), contactMapper)
+    override val contactStore: LocalContactStore =
+        ContactStoreImpl(
+            roomDatabase,
+            roomDatabase.contactDao(),
+            roomDatabase.outboxDao(),
+            contactMapper,
+        )
     override val conversationStore: LocalConversationStore =
         ConversationStoreImpl(roomDatabase.conversationDao(), conversationMapper)
     override val messageStore: LocalMessageStore =
@@ -47,13 +61,32 @@ internal class ValenceDatabaseImpl(
         OutboxStoreImpl(roomDatabase.outboxDao(), outboxMapper)
 
     override fun close() {
-        roomDatabase.close()
+        if (closed.compareAndSet(false, true)) {
+            try {
+                roomDatabase.close()
+            } finally {
+                ownedPassphrase.fill(0)
+            }
+        }
     }
 }
 
 internal class KeyStoreImpl(
+    private val roomDatabase: RoomValenceDatabase,
     private val dao: KeyDao,
+    private val registrationIdDao: RegistrationIdDao,
 ) : LocalKeyStore {
+    override suspend fun getIdentityKey(): IdentityKeyStorage? {
+        val entity = dao.getIdentityKey() ?: return null
+        return IdentityKeyStorage(
+            publicKey = ImmutableBytes(entity.publicKey),
+            wrappedPrivateKey = ImmutableBytes(entity.wrappedPrivateKey),
+            wrapIv = ImmutableBytes(entity.wrapIv),
+            keyStoreAlias = entity.keyStoreAlias,
+            createdAtMillis = entity.createdAtMillis,
+        )
+    }
+
     override suspend fun putIdentityKey(key: IdentityKeyStorage) {
         dao.insertIdentityKey(
             IdentityKeyEntity(
@@ -65,6 +98,69 @@ internal class KeyStoreImpl(
                 createdAtMillis = key.createdAtMillis,
             ),
         )
+    }
+
+    override suspend fun getRegistrationId(): Int? = registrationIdDao.getRegistrationId()
+
+    override suspend fun putRegistrationId(registrationId: Int) {
+        registrationIdDao.putRegistrationId(RegistrationIdEntity(registrationId = registrationId))
+    }
+
+    override suspend fun putRegistrationKeySet(keys: RegistrationKeySetStorage) {
+        roomDatabase.withTransaction {
+            dao.insertIdentityKey(
+                IdentityKeyEntity(
+                    id = 1,
+                    publicKey = keys.identityKey.publicKey.copyBytes(),
+                    wrappedPrivateKey = keys.identityKey.wrappedPrivateKey.copyBytes(),
+                    wrapIv = keys.identityKey.wrapIv.copyBytes(),
+                    keyStoreAlias = keys.identityKey.keyStoreAlias,
+                    createdAtMillis = keys.identityKey.createdAtMillis,
+                ),
+            )
+            registrationIdDao.putRegistrationId(
+                RegistrationIdEntity(registrationId = keys.registrationId),
+            )
+            dao.retireActiveSignedPreKeys(keys.retiredAtMillis)
+            dao.insertSignedPreKey(
+                SignedPreKeyEntity(
+                    preKeyId = keys.signedPreKey.preKeyId,
+                    publicKey = keys.signedPreKey.publicKey.copyBytes(),
+                    wrappedPrivateKey = keys.signedPreKey.wrappedPrivateKey.copyBytes(),
+                    wrapIv = keys.signedPreKey.wrapIv.copyBytes(),
+                    signature = keys.signedPreKey.signature.copyBytes(),
+                    createdAtMillis = keys.signedPreKey.createdAtMillis,
+                    retiredAtMillis = null,
+                ),
+            )
+            dao.retireActiveLastResortKyberPreKeys(keys.retiredAtMillis)
+            dao.insertKyberPreKeys(
+                keys.kyberPreKeys.map { key ->
+                    KyberPreKeyEntity(
+                        preKeyId = key.preKeyId,
+                        publicKey = key.publicKey.copyBytes(),
+                        wrappedPrivateKey = key.wrappedPrivateKey.copyBytes(),
+                        wrapIv = key.wrapIv.copyBytes(),
+                        signature = key.signature.copyBytes(),
+                        role = key.role.ordinal,
+                        uploaded = if (key.uploaded) 1 else 0,
+                        createdAtMillis = key.createdAtMillis,
+                        retiredAtMillis = null,
+                    )
+                },
+            )
+            dao.insertOneTimePreKeys(
+                keys.oneTimePreKeys.map { key ->
+                    OneTimePreKeyEntity(
+                        preKeyId = key.preKeyId,
+                        publicKey = key.publicKey.copyBytes(),
+                        wrappedPrivateKey = key.wrappedPrivateKey.copyBytes(),
+                        wrapIv = key.wrapIv.copyBytes(),
+                        uploaded = if (key.uploaded) 1 else 0,
+                    )
+                },
+            )
+        }
     }
 
     override suspend fun putSignedPreKey(preKey: SignedPreKeyStorage) {
@@ -81,6 +177,32 @@ internal class KeyStoreImpl(
         )
     }
 
+    override suspend fun getSignedPreKey(preKeyId: Int): SignedPreKeyStorage? =
+        dao.getSignedPreKey(preKeyId)?.let { entity ->
+            SignedPreKeyStorage(
+                preKeyId = entity.preKeyId,
+                publicKey = ImmutableBytes(entity.publicKey),
+                wrappedPrivateKey = ImmutableBytes(entity.wrappedPrivateKey),
+                wrapIv = ImmutableBytes(entity.wrapIv),
+                signature = ImmutableBytes(entity.signature),
+                createdAtMillis = entity.createdAtMillis,
+                retiredAtMillis = entity.retiredAtMillis,
+            )
+        }
+
+    override suspend fun getSignedPreKeys(): List<SignedPreKeyStorage> =
+        dao.getSignedPreKeys().map { entity ->
+            SignedPreKeyStorage(
+                preKeyId = entity.preKeyId,
+                publicKey = ImmutableBytes(entity.publicKey),
+                wrappedPrivateKey = ImmutableBytes(entity.wrappedPrivateKey),
+                wrapIv = ImmutableBytes(entity.wrapIv),
+                signature = ImmutableBytes(entity.signature),
+                createdAtMillis = entity.createdAtMillis,
+                retiredAtMillis = entity.retiredAtMillis,
+            )
+        }
+
     override suspend fun replaceLastResortKyberPreKey(
         preKey: KyberPreKeyStorage,
         retiredAtMillis: Long,
@@ -95,9 +217,27 @@ internal class KeyStoreImpl(
                 role = KyberPreKeyRole.LastResort.ordinal,
                 uploaded = if (preKey.uploaded) 1 else 0,
                 createdAtMillis = preKey.createdAtMillis,
-                retiredAtMillis = preKey.retiredAtMillis,
+                retiredAtMillis = null,
             )
         dao.replaceLastResortKyberPreKey(entity, retiredAtMillis)
+    }
+
+    override suspend fun putOneTimeKyberPreKeys(preKeys: List<KyberPreKeyStorage>) {
+        dao.insertOneTimeKyberPreKeys(
+            preKeys.map { preKey ->
+                KyberPreKeyEntity(
+                    preKeyId = preKey.preKeyId,
+                    publicKey = preKey.publicKey.copyBytes(),
+                    wrappedPrivateKey = preKey.wrappedPrivateKey.copyBytes(),
+                    wrapIv = preKey.wrapIv.copyBytes(),
+                    signature = preKey.signature.copyBytes(),
+                    role = KyberPreKeyRole.OneTime.ordinal,
+                    uploaded = if (preKey.uploaded) 1 else 0,
+                    createdAtMillis = preKey.createdAtMillis,
+                    retiredAtMillis = null,
+                )
+            },
+        )
     }
 
     override suspend fun putOneTimePreKeys(preKeys: List<OneTimePreKeyStorage>) {
@@ -113,6 +253,17 @@ internal class KeyStoreImpl(
             },
         )
     }
+
+    override suspend fun getOneTimePreKeys(): List<OneTimePreKeyStorage> =
+        dao.getOneTimePreKeys().map { entity ->
+            OneTimePreKeyStorage(
+                preKeyId = entity.preKeyId,
+                publicKey = ImmutableBytes(entity.publicKey),
+                wrappedPrivateKey = ImmutableBytes(entity.wrappedPrivateKey),
+                wrapIv = ImmutableBytes(entity.wrapIv),
+                uploaded = entity.uploaded != 0,
+            )
+        }
 
     override suspend fun getOneTimePreKey(preKeyId: Int): OneTimePreKeyStorage? {
         val entity = dao.getOneTimePreKey(preKeyId) ?: return null
@@ -139,6 +290,21 @@ internal class KeyStoreImpl(
             retiredAtMillis = entity.retiredAtMillis,
         )
     }
+
+    override suspend fun getKyberPreKeys(): List<KyberPreKeyStorage> =
+        dao.getKyberPreKeys().map { entity ->
+            KyberPreKeyStorage(
+                preKeyId = entity.preKeyId,
+                publicKey = ImmutableBytes(entity.publicKey),
+                wrappedPrivateKey = ImmutableBytes(entity.wrappedPrivateKey),
+                wrapIv = ImmutableBytes(entity.wrapIv),
+                signature = ImmutableBytes(entity.signature),
+                role = KyberPreKeyRole.entries[entity.role],
+                uploaded = entity.uploaded != 0,
+                createdAtMillis = entity.createdAtMillis,
+                retiredAtMillis = entity.retiredAtMillis,
+            )
+        }
 
     override suspend fun getDeliveryKey(): DeliveryKeyStorage? {
         val entity = dao.getDeliveryKey() ?: return null
@@ -186,6 +352,9 @@ internal class KeyStoreImpl(
 
     override suspend fun purgeRetiredKyberPreKeys(retiredBeforeMillis: Long): Int =
         dao.purgeRetiredKyberPreKeys(retiredBeforeMillis)
+
+    override suspend fun purgeRetiredSignedPreKeys(retiredBeforeMillis: Long): Int =
+        dao.purgeRetiredSignedPreKeys(retiredBeforeMillis)
 }
 
 internal class SessionStoreImpl(
@@ -216,7 +385,9 @@ internal class SessionStoreImpl(
 }
 
 internal class ContactStoreImpl(
+    private val roomDatabase: RoomValenceDatabase,
     private val dao: ContactDao,
+    private val outboxDao: OutboxDao,
     private val mapper: ContactEntityMapper,
 ) : LocalContactStore {
     override fun observeContacts(): Flow<List<Contact>> =
@@ -225,12 +396,39 @@ internal class ContactStoreImpl(
     override suspend fun getContact(contactId: ContactId): Contact? =
         dao.getContact(contactId.value)?.let { mapper.toDomain(it) }
 
+    override suspend fun getSecurityByMailboxId(mailboxId: String): ContactSecurityStorage? {
+        val entity = dao.getContactByMailboxId(mailboxId) ?: return null
+        return ContactSecurityStorage(
+            contactId = ContactId(entity.contactId),
+            mailboxId = entity.mailboxId,
+            identityKey = ImmutableBytes(entity.identityKey),
+            deliveryKey = ImmutableBytes(entity.deliveryKey),
+            trustState = entity.trustState,
+        )
+    }
+
     override suspend fun putContact(
         contact: Contact,
         keys: ContactKeyStorage,
     ) {
         dao.insertContact(mapper.toEntity(contact, keys))
     }
+
+    override suspend fun updateDeliveryKeyAndResumeOutbox(
+        contactId: ContactId,
+        deliveryKey: ImmutableBytes,
+        nowMillis: Long,
+    ): ContactDeliveryKeyUpdateResult =
+        roomDatabase.withTransaction {
+            val updated = dao.updateDeliveryKey(contactId.value, deliveryKey.copyBytes())
+            if (updated == 0) {
+                ContactDeliveryKeyUpdateResult.UnknownContact
+            } else {
+                ContactDeliveryKeyUpdateResult.Updated(
+                    outboxDao.resumeForContact(contactId.value, nowMillis),
+                )
+            }
+        }
 }
 
 internal class ConversationStoreImpl(
@@ -345,35 +543,54 @@ internal class MessageStoreImpl(
         messageId: MessageId,
         session: SignalSessionStorage,
         envelope: ImmutableBytes,
-    ) {
+    ): MessageMutationResult =
         roomDatabase.withTransaction {
-            roomDatabase.sessionDao().insertSession(
-                SignalSessionEntity(
-                    contactId = session.contactId.value,
-                    recordBlob = session.recordBlob.copyBytes(),
-                    recordIv = session.recordIv.copyBytes(),
-                    recordVersion = session.recordVersion,
-                    updatedAtMillis = session.updatedAtMillis,
-                ),
-            )
-            roomDatabase.outboxDao().updateEnvelope(messageId.value, envelope.copyBytes())
+            if (roomDatabase.outboxDao().updateEnvelope(messageId.value, envelope.copyBytes()) == 0) {
+                MessageMutationResult.MissingOutbox
+            } else {
+                roomDatabase.sessionDao().insertSession(
+                    SignalSessionEntity(
+                        contactId = session.contactId.value,
+                        recordBlob = session.recordBlob.copyBytes(),
+                        recordIv = session.recordIv.copyBytes(),
+                        recordVersion = session.recordVersion,
+                        updatedAtMillis = session.updatedAtMillis,
+                    ),
+                )
+                MessageMutationResult.Updated
+            }
         }
-    }
 
+    @Suppress("SwallowedException")
     override suspend fun markSent(
         messageId: MessageId,
         serverTsMillis: Long,
-    ) {
-        roomDatabase.withTransaction {
-            roomDatabase.messageDao().updateSentStatus(
-                messageId = messageId.value,
-                status = MessageStatus.Sent.ordinal,
-                serverTsMillis = serverTsMillis,
-            )
-            roomDatabase.outboxDao().deleteOutbox(messageId.value)
+    ): MessageMutationResult =
+        try {
+            roomDatabase.withTransaction {
+                if (roomDatabase.messageDao().getMessage(messageId.value) == null) {
+                    return@withTransaction MessageMutationResult.MissingMessage
+                }
+                if (
+                    roomDatabase.messageDao().updateSentStatus(
+                        messageId = messageId.value,
+                        status = MessageStatus.Sent.ordinal,
+                        serverTsMillis = serverTsMillis,
+                    ) == 0
+                ) {
+                    return@withTransaction MessageMutationResult.MissingMessage
+                }
+                if (roomDatabase.outboxDao().deleteOutbox(messageId.value) == 0) {
+                    throw MissingOutboxRow()
+                }
+            }
+            MessageMutationResult.Updated
+        } catch (failure: MissingOutboxRow) {
+            MessageMutationResult.MissingOutbox
         }
-    }
 }
+
+private class MissingOutboxRow : RuntimeException()
 
 internal class OutboxStoreImpl(
     private val dao: OutboxDao,
@@ -394,6 +611,19 @@ internal class OutboxStoreImpl(
         contactId: ContactId,
         nowMillis: Long,
     ): Int = dao.resumeForContact(contactId.value, nowMillis)
+
+    override suspend fun scheduleRetry(
+        messageId: MessageId,
+        attemptCount: Int,
+        nextAttemptAtMillis: Long,
+        lastErrorCode: Int?,
+    ): Boolean =
+        dao.scheduleRetry(
+            messageId.value,
+            attemptCount,
+            nextAttemptAtMillis,
+            lastErrorCode,
+        ) == 1
 
     override suspend fun failExpired(nowMillis: Long): Int =
         dao.failExpiredItems(nowMillis, MessageStatus.Failed.ordinal)

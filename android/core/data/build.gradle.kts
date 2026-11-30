@@ -1,9 +1,14 @@
 plugins {
     id("valence.android.library")
+    id("valence.android.hilt")
 }
 
 android {
     namespace = "com.lnight.valence.core.data"
+
+    compileOptions {
+        isCoreLibraryDesugaringEnabled = true
+    }
 }
 
 dependencies {
@@ -12,4 +17,7 @@ dependencies {
     implementation(project(":core:crypto"))
     implementation(project(":core:database"))
     implementation(project(":core:network"))
+    coreLibraryDesugaring(libs.desugar.jdk.libs)
+
+    testImplementation(libs.junit)
 }
