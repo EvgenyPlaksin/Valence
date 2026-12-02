@@ -24,6 +24,24 @@ interface PreKeyProvider {
         oneTimeKyberPreKeyIds: List<Int>,
         createdAtMillis: Long,
     ): CryptoResult<RegistrationKeyMaterial>
+
+    fun createOneTimePreKeys(
+        stateStore: SignalStateStore,
+        ids: List<Int>,
+    ): CryptoResult<List<PublicPreKey>>
+
+    fun createOneTimeKyberPreKeys(
+        stateStore: SignalStateStore,
+        ids: List<Int>,
+        createdAtMillis: Long,
+    ): CryptoResult<List<PublicPreKey>>
+
+    fun createSignedKeyPair(
+        stateStore: SignalStateStore,
+        signedPreKeyId: Int,
+        lastResortKyberPreKeyId: Int,
+        createdAtMillis: Long,
+    ): CryptoResult<SignedKeyPairMaterial>
 }
 
 interface SessionCipher {
@@ -163,6 +181,8 @@ interface SignalStateStore {
 
 interface DeliveryKeyGenerator {
     fun generate(): CryptoResult<GeneratedDeliveryKey>
+
+    fun hash(key: ByteArray): CryptoResult<CryptoBytes>
 
     fun verify(
         key: ByteArray,

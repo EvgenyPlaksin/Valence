@@ -1,3 +1,4 @@
+import java.net.URI
 import java.util.Base64
 
 plugins {
@@ -8,6 +9,13 @@ plugins {
 }
 
 val configuredTrustRoot = providers.gradleProperty("valenceTrustRootPublicKey").orNull
+val configuredApiBaseUrl =
+    providers.gradleProperty("valenceApiBaseUrl").orNull
+        ?: "http://10.0.2.2:8080/"
+val configuredCertificatePins = providers.gradleProperty("valenceApiCertificatePins").orNull.orEmpty()
+val validReleaseBaseUrl =
+    configuredApiBaseUrl.startsWith("https://") &&
+        runCatching { URI(configuredApiBaseUrl) }.getOrNull()?.host?.isNotBlank() == true
 val validTrustRoot =
     configuredTrustRoot?.let { encoded ->
         try {
@@ -27,10 +35,23 @@ val validateReleaseTrustRoot =
             }
         }
     }
+val validateReleaseApiConfiguration =
+    tasks.register("validateReleaseApiConfiguration") {
+        doLast {
+            if (!validReleaseBaseUrl) {
+                throw GradleException("Set valenceApiBaseUrl to a valid https:// URL before building release variants.")
+            }
+        }
+    }
 
 tasks.configureEach {
-    if (name.contains("Release")) {
+    if (
+        name.contains("Release") &&
+        name != validateReleaseTrustRoot.name &&
+        name != validateReleaseApiConfiguration.name
+    ) {
         dependsOn(validateReleaseTrustRoot)
+        dependsOn(validateReleaseApiConfiguration)
     }
 }
 
@@ -44,6 +65,16 @@ android {
             "String",
             "TRUST_ROOT_PUBLIC_KEY_BASE64",
             "\"${configuredTrustRoot.orEmpty()}\"",
+        )
+        buildConfigField(
+            "String",
+            "API_BASE_URL",
+            "\"${configuredApiBaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"",
+        )
+        buildConfigField(
+            "String",
+            "API_CERTIFICATE_PINS",
+            "\"${configuredCertificatePins.replace("\\", "\\\\").replace("\"", "\\\"")}\"",
         )
     }
 
@@ -77,6 +108,8 @@ dependencies {
     implementation(project(":core:common"))
     implementation(project(":core:crypto"))
     implementation(project(":core:data"))
+    implementation(project(":core:network"))
+    implementation(project(":features:auth:impl"))
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

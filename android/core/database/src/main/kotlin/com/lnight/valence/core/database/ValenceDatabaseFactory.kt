@@ -93,8 +93,8 @@ object ValenceDatabaseFactory {
                     roomDatabase =
                         builder
                             .openHelperFactory(helperFactory)
-                            .addMigrations(MIGRATION_1_2)
-                            .addCallback(registrationIdConstraintCallback())
+                            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                            .addCallback(singletonConstraintCallback())
                             .build()
                     roomDatabase.openHelper.writableDatabase
                     val database = ValenceDatabaseImpl(roomDatabase, passphrase)
@@ -115,7 +115,7 @@ object ValenceDatabaseFactory {
         return result
     }
 
-    private fun registrationIdConstraintCallback(): RoomDatabase.Callback =
+    private fun singletonConstraintCallback(): RoomDatabase.Callback =
         object : RoomDatabase.Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 db.execSQL("DROP TABLE registration_id")
@@ -126,6 +126,32 @@ object ValenceDatabaseFactory {
                         registration_id INTEGER NOT NULL,
                         PRIMARY KEY(id)
                     )
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE account_state")
+                db.execSQL(
+                    """
+                    CREATE TABLE account_state (
+                        id INTEGER NOT NULL CHECK (id = 1),
+                        mailbox_id TEXT,
+                        registration_state TEXT NOT NULL,
+                        next_signed_prekey_id INTEGER NOT NULL,
+                        next_one_time_prekey_id INTEGER NOT NULL,
+                        next_kyber_prekey_id INTEGER NOT NULL,
+                        pending_delivery_key BLOB,
+                        pending_delivery_key_hash BLOB,
+                        pending_delivery_key_created_at INTEGER,
+                        PRIMARY KEY(id)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO account_state (
+                        id, mailbox_id, registration_state,
+                        next_signed_prekey_id, next_one_time_prekey_id, next_kyber_prekey_id,
+                        pending_delivery_key, pending_delivery_key_hash, pending_delivery_key_created_at
+                    ) VALUES (1, NULL, 'Unregistered', 1, 1, 1, NULL, NULL, NULL)
                     """.trimIndent(),
                 )
             }

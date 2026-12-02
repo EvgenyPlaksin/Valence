@@ -84,6 +84,78 @@ internal class LibsignalIdentitySigner
 internal class LibsignalPreKeyProvider
     @Inject
     constructor() : PreKeyProvider {
+        override fun createOneTimePreKeys(
+            stateStore: SignalStateStore,
+            ids: List<Int>,
+        ): CryptoResult<List<PublicPreKey>> =
+            if (ids.any { it <= 0 } || ids.size != ids.toSet().size) {
+                CryptoResult.Failure(CryptoFailure.InvalidInput)
+            } else {
+                try {
+                    val identityPair =
+                        ensureIdentityPair(stateStore)
+                            ?: return CryptoResult.Failure(CryptoFailure.MissingState)
+                    CryptoResult.Success(
+                        ids.map { id ->
+                            val record = PreKeyRecord(id, ECKeyPair.generate())
+                            stateStore.putPreKey(id, CryptoBytes(record.serialize()))
+                            PublicPreKey(id, CryptoBytes(record.keyPair.publicKey.serialize()), null)
+                        },
+                    )
+                } catch (failure: InvalidKeyException) {
+                    CryptoResult.Failure(CryptoFailure.InvalidKey)
+                } catch (failure: IllegalStateException) {
+                    CryptoResult.Failure(CryptoFailure.StorageFailure)
+                }
+            }
+
+        override fun createOneTimeKyberPreKeys(
+            stateStore: SignalStateStore,
+            ids: List<Int>,
+            createdAtMillis: Long,
+        ): CryptoResult<List<PublicPreKey>> =
+            if (ids.any { it <= 0 } || ids.size != ids.toSet().size || createdAtMillis <= 0) {
+                CryptoResult.Failure(CryptoFailure.InvalidInput)
+            } else {
+                try {
+                    val identityPair =
+                        ensureIdentityPair(stateStore)
+                            ?: return CryptoResult.Failure(CryptoFailure.MissingState)
+                    CryptoResult.Success(ids.map { createKyberPreKey(stateStore, it, createdAtMillis, identityPair) })
+                } catch (failure: InvalidKeyException) {
+                    CryptoResult.Failure(CryptoFailure.InvalidKey)
+                } catch (failure: IllegalStateException) {
+                    CryptoResult.Failure(CryptoFailure.StorageFailure)
+                }
+            }
+
+        override fun createSignedKeyPair(
+            stateStore: SignalStateStore,
+            signedPreKeyId: Int,
+            lastResortKyberPreKeyId: Int,
+            createdAtMillis: Long,
+        ): CryptoResult<SignedKeyPairMaterial> {
+            if (signedPreKeyId <= 0 || lastResortKyberPreKeyId <= 0 || createdAtMillis <= 0) {
+                return CryptoResult.Failure(CryptoFailure.InvalidInput)
+            }
+            return try {
+                val identityPair =
+                    ensureIdentityPair(stateStore)
+                        ?: return CryptoResult.Failure(CryptoFailure.MissingState)
+                CryptoResult.Success(
+                    SignedKeyPairMaterial(
+                        createSignedPreKey(stateStore, signedPreKeyId, createdAtMillis, identityPair),
+                        createKyberPreKey(stateStore, lastResortKyberPreKeyId, createdAtMillis, identityPair),
+                        createdAtMillis,
+                    ),
+                )
+            } catch (failure: InvalidKeyException) {
+                CryptoResult.Failure(CryptoFailure.InvalidKey)
+            } catch (failure: IllegalStateException) {
+                CryptoResult.Failure(CryptoFailure.StorageFailure)
+            }
+        }
+
         override fun createRegistrationMaterial(
             stateStore: SignalStateStore,
             signedPreKeyId: Int,
@@ -109,7 +181,7 @@ internal class LibsignalPreKeyProvider
                 val signedPreKey = createSignedPreKey(stateStore, signedPreKeyId, createdAtMillis, identityPair)
                 val lastResortKyberPreKey =
                     createKyberPreKey(stateStore, lastResortKyberPreKeyId, createdAtMillis, identityPair)
-                val oneTimePreKeys = createOneTimePreKeys(stateStore, oneTimePreKeyIds)
+                val oneTimePreKeys = createRegistrationOneTimePreKeys(stateStore, oneTimePreKeyIds)
                 val oneTimeKyberPreKeys =
                     oneTimeKyberPreKeyIds.map { id ->
                         createKyberPreKey(stateStore, id, createdAtMillis, identityPair)
@@ -160,7 +232,7 @@ internal class LibsignalPreKeyProvider
             return PublicPreKey(id, CryptoBytes(keyPair.publicKey.serialize()), CryptoBytes(signature))
         }
 
-        private fun createOneTimePreKeys(
+        private fun createRegistrationOneTimePreKeys(
             stateStore: SignalStateStore,
             ids: List<Int>,
         ): List<PublicPreKey> =

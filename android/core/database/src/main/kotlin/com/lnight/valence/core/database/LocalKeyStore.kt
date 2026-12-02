@@ -1,6 +1,28 @@
 package com.lnight.valence.core.database
 
 interface LocalKeyStore {
+    suspend fun getAccountState(): AccountStateStorage?
+
+    suspend fun persistRegistrationState(
+        mailboxId: String,
+        registrationState: RegistrationState,
+    )
+
+    suspend fun updateRegistrationState(registrationState: RegistrationState)
+
+    suspend fun reservePreKeyIds(
+        namespace: PreKeyNamespace,
+        count: Int,
+    ): PreKeyIdReservation
+
+    suspend fun setPendingDeliveryKey(
+        key: ImmutableBytes?,
+        hash: ImmutableBytes?,
+        createdAtMillis: Long?,
+    )
+
+    suspend fun promotePendingDeliveryKey()
+
     suspend fun getIdentityKey(): IdentityKeyStorage?
 
     suspend fun putIdentityKey(key: IdentityKeyStorage)
@@ -25,6 +47,27 @@ interface LocalKeyStore {
     suspend fun putOneTimeKyberPreKeys(preKeys: List<KyberPreKeyStorage>)
 
     suspend fun putOneTimePreKeys(preKeys: List<OneTimePreKeyStorage>)
+
+    suspend fun markOneTimePreKeysUploaded(preKeyIds: List<Int>)
+
+    suspend fun markOneTimeKyberPreKeysUploaded(preKeyIds: List<Int>)
+
+    suspend fun replaceSignedKeyPair(
+        signedPreKey: SignedPreKeyStorage,
+        lastResortKyberPreKey: KyberPreKeyStorage,
+        retiredAtMillis: Long,
+    )
+
+    suspend fun putPendingSignedKeyPair(
+        signedPreKey: SignedPreKeyStorage,
+        lastResortKyberPreKey: KyberPreKeyStorage,
+    )
+
+    suspend fun activateSignedKeyPair(
+        signedPreKeyId: Int,
+        kyberPreKeyId: Int,
+        retiredAtMillis: Long,
+    )
 
     suspend fun getOneTimePreKey(preKeyId: Int): OneTimePreKeyStorage?
 

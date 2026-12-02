@@ -221,6 +221,17 @@ internal class LibsignalDeliveryKeyGenerator
             return java.security.MessageDigest.isEqual(sha256(key), expectedSha256)
         }
 
+        override fun hash(key: ByteArray): CryptoResult<CryptoBytes> =
+            if (key.size != DELIVERY_KEY_SIZE) {
+                CryptoResult.Failure(CryptoFailure.InvalidInput)
+            } else {
+                try {
+                    CryptoResult.Success(CryptoBytes(sha256(key)))
+                } catch (failure: java.security.GeneralSecurityException) {
+                    CryptoResult.Failure(CryptoFailure.CryptographicOperation)
+                }
+            }
+
         private fun sha256(bytes: ByteArray): ByteArray =
             java.security.MessageDigest
                 .getInstance("SHA-256")

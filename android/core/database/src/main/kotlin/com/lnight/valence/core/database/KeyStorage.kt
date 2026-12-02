@@ -67,4 +67,6 @@ data class RegistrationKeySetStorage(
     val kyberPreKeys: List<KyberPreKeyStorage>,
     val oneTimePreKeys: List<OneTimePreKeyStorage>,
     val retiredAtMillis: Long,
+    val mailboxId: String,
+    val deliveryKey: ImmutableBytes,
 )

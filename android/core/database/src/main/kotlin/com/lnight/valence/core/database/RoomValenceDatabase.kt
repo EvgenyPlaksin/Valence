@@ -19,8 +19,9 @@ import androidx.room.TypeConverters
         OutboxEntity::class,
         SyncCursorEntity::class,
         RegistrationIdEntity::class,
+        AccountStateEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 @TypeConverters(
@@ -43,4 +44,6 @@ internal abstract class RoomValenceDatabase : RoomDatabase() {
     abstract fun syncCursorDao(): SyncCursorDao
 
     abstract fun registrationIdDao(): RegistrationIdDao
+
+    abstract fun accountStateDao(): AccountStateDao
 }

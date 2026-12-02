@@ -36,6 +36,7 @@ import org.junit.runner.RunWith
 import java.io.File
 
 @RunWith(AndroidJUnit4::class)
+@Suppress("LargeClass")
 class ValenceDatabaseInstrumentedTest {
     @get:Rule
     val helper: MigrationTestHelper =
@@ -123,11 +124,33 @@ class ValenceDatabaseInstrumentedTest {
                     ),
                     retiredAtMillis = 100L,
                 )
+                database.keyStore.putPendingSignedKeyPair(
+                    SignedPreKeyStorage(
+                        preKeyId = 5,
+                        publicKey = ImmutableBytes(byteArrayOf(17)),
+                        wrappedPrivateKey = ImmutableBytes(byteArrayOf(18)),
+                        wrapIv = ImmutableBytes(byteArrayOf(19)),
+                        signature = ImmutableBytes(byteArrayOf(20)),
+                        createdAtMillis = 101L,
+                        retiredAtMillis = Long.MIN_VALUE,
+                    ),
+                    KyberPreKeyStorage(
+                        preKeyId = 6,
+                        publicKey = ImmutableBytes(byteArrayOf(21)),
+                        wrappedPrivateKey = ImmutableBytes(byteArrayOf(22)),
+                        wrapIv = ImmutableBytes(byteArrayOf(23)),
+                        signature = ImmutableBytes(byteArrayOf(24)),
+                        role = KyberPreKeyRole.LastResort,
+                        uploaded = false,
+                        createdAtMillis = 101L,
+                        retiredAtMillis = Long.MIN_VALUE,
+                    ),
+                )
 
                 assertEquals(1, database.keyStore.purgeRetiredSignedPreKeys(101L))
                 assertEquals(1, database.keyStore.purgeRetiredKyberPreKeys(101L))
-                assertEquals(listOf(2), database.keyStore.getSignedPreKeys().map { it.preKeyId })
-                assertEquals(listOf(4), database.keyStore.getKyberPreKeys().map { it.preKeyId })
+                assertEquals(listOf(2, 5), database.keyStore.getSignedPreKeys().map { it.preKeyId })
+                assertEquals(listOf(4, 6), database.keyStore.getKyberPreKeys().map { it.preKeyId })
             } finally {
                 database.close()
             }
@@ -221,6 +244,83 @@ class ValenceDatabaseInstrumentedTest {
                 migrated.execSQL("INSERT INTO registration_id (id, registration_id) VALUES (2, 123)")
             }
             migrated.close()
+        }
+
+    @Test
+    fun accountStateMigrationSeedsMonotonicCountersAndEnforcesSingleton() =
+        runBlocking {
+            helper.createDatabase("account-v3-migration.db", 1).close()
+            val versionTwo =
+                helper.runMigrationsAndValidate(
+                    "account-v3-migration.db",
+                    2,
+                    true,
+                    MIGRATION_1_2,
+                )
+            versionTwo.execSQL(
+                "INSERT INTO signed_prekey VALUES (12, X'01', X'02', X'03', X'04', 1, NULL)",
+            )
+            versionTwo.execSQL("INSERT INTO one_time_prekey VALUES (32, X'01', X'02', X'03', 0)")
+            versionTwo.execSQL(
+                "INSERT INTO kyber_prekey VALUES (42, X'01', X'02', X'03', X'04', 1, 0, 1, NULL)",
+            )
+            versionTwo.close()
+
+            val versionThree =
+                helper.runMigrationsAndValidate(
+                    "account-v3-migration.db",
+                    3,
+                    true,
+                    MIGRATION_2_3,
+                )
+            versionThree
+                .query(
+                    """
+                    SELECT registration_state, next_signed_prekey_id, next_one_time_prekey_id, next_kyber_prekey_id
+                    FROM account_state
+                    WHERE id = 1
+                    """.trimIndent(),
+                ).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals("Unregistered", cursor.getString(0))
+                    assertEquals(13L, cursor.getLong(1))
+                    assertEquals(33L, cursor.getLong(2))
+                    assertEquals(43L, cursor.getLong(3))
+                }
+            assertThrows(android.database.sqlite.SQLiteConstraintException::class.java) {
+                versionThree.execSQL(
+                    """
+                    INSERT INTO account_state (
+                        id, mailbox_id, registration_state,
+                        next_signed_prekey_id, next_one_time_prekey_id, next_kyber_prekey_id
+                    ) VALUES (2, NULL, 'Unregistered', 1, 1, 1)
+                    """.trimIndent(),
+                )
+            }
+            versionThree.close()
+            context.deleteDatabase("account-v3-migration.db")
+        }
+
+    @Test
+    fun preKeyReservationsAdvanceWithoutReusingIds() =
+        runBlocking {
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            try {
+                assertEquals(
+                    PreKeyIdReservation.Reserved(listOf(1, 2, 3)),
+                    db.keyStore.reservePreKeyIds(PreKeyNamespace.OneTime, 3),
+                )
+                assertEquals(
+                    PreKeyIdReservation.Reserved(listOf(4, 5)),
+                    db.keyStore.reservePreKeyIds(PreKeyNamespace.OneTime, 2),
+                )
+                assertEquals(
+                    PreKeyIdReservation.Reserved(listOf(1)),
+                    db.keyStore.reservePreKeyIds(PreKeyNamespace.Kyber, 1),
+                )
+            } finally {
+                db.close()
+            }
         }
 
     @Test

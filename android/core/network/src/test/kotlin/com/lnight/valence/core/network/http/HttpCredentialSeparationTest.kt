@@ -1,0 +1,199 @@
+package com.lnight.valence.core.network.http
+
+import com.lnight.valence.core.common.DispatcherProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import okhttp3.Request
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
+
+class HttpCredentialSeparationTest {
+    private val dispatchers =
+        object : DispatcherProvider {
+            override val main: CoroutineContext = Dispatchers.Unconfined
+            override val io: CoroutineContext = Dispatchers.IO
+            override val default: CoroutineContext = Dispatchers.Default
+        }
+
+    @Test
+    fun `anonymous executor rejects authorization before sending`() =
+        runBlocking {
+            MockWebServer().use { server ->
+                server.start()
+                val executor = AnonymousRequestExecutor(clients(server), dispatchers)
+                val result =
+                    executor.execute(
+                        Request
+                            .Builder()
+                            .url(server.url("/v1/auth/challenge"))
+                            .header("Authorization", "Bearer must-not-leak")
+                            .build(),
+                    )
+
+                assertEquals(RawHttpResult.RejectedAuthorization, result)
+                assertEquals(0, server.requestCount)
+            }
+        }
+
+    @Test
+    fun `anonymous auth send and prekey requests never carry bearer credentials`() =
+        runBlocking {
+            MockWebServer().use { server ->
+                server.start()
+                server.enqueue(response(body = fixture("auth-challenge-response.json")))
+                server.enqueue(response(201, fixture("access-token-response.json")))
+                server.enqueue(response(201, fixture("send-message-response.json")))
+                server.enqueue(response(body = fixture("prekey-bundle.json")))
+
+                val clients = clients(server)
+                val executor = AnonymousRequestExecutor(clients, dispatchers)
+                val mapper = ProtocolNetworkMapper()
+                val auth = AnonymousAuthApiImpl(clients, executor, mapper)
+                assertTrue(auth.challenge() is NetworkResult.Success)
+                assertTrue(
+                    auth.register(
+                        RegistrationPayload(
+                            challenge = "challenge",
+                            mailboxId = "mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                            identityKey = byteArrayOf(1),
+                            signedPreKey = NetworkPreKey(1, byteArrayOf(2), byteArrayOf(3)),
+                            kyberPreKey = NetworkPreKey(2, byteArrayOf(4), byteArrayOf(5)),
+                            oneTimePreKeys = emptyList(),
+                            oneTimeKyberPreKeys = emptyList(),
+                            deliveryKeyHash = ByteArray(32),
+                            proof = byteArrayOf(6),
+                        ),
+                    ) is NetworkResult.Success,
+                )
+                val delivery = AnonymousDeliveryApiImpl(clients, executor, mapper)
+                assertTrue(
+                    delivery.send("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa", byteArrayOf(7), byteArrayOf(8))
+                        is NetworkResult.Success,
+                )
+                assertTrue(
+                    delivery.fetchPreKeyBundle("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa", byteArrayOf(7))
+                        is NetworkResult.Success,
+                )
+                repeat(4) {
+                    assertNull(server.takeRequest().headers["Authorization"])
+                }
+            }
+        }
+
+    @Test
+    fun `authenticated 401 refreshes once and retries without following redirects`() =
+        runBlocking {
+            MockWebServer().use { server ->
+                server.start()
+                server.enqueue(response(401))
+                server.enqueue(response(204))
+                val tokenProvider = SingleFlightTokenProvider()
+                val clients = clients(server)
+                val api =
+                    KeyManagementApiImpl(
+                        clients,
+                        AuthenticatedRequestExecutor(clients, tokenProvider, dispatchers),
+                        ProtocolNetworkMapper(),
+                    )
+
+                assertTrue(api.updateDeliveryKey(ByteArray(32)) is NetworkResult.Success)
+                assertEquals(1, tokenProvider.refreshCount.get())
+                assertEquals("Bearer initial", server.takeRequest().headers["Authorization"])
+                assertEquals("Bearer refreshed", server.takeRequest().headers["Authorization"])
+
+                server.enqueue(
+                    MockResponse
+                        .Builder()
+                        .code(302)
+                        .setHeader("Location", server.url("/redirect-target"))
+                        .build(),
+                )
+                val result = api.status()
+                assertTrue(result is NetworkResult.HttpFailure)
+                assertEquals(3, server.requestCount)
+            }
+        }
+
+    @Test
+    fun `concurrent unauthorized requests share token refresh`() =
+        runBlocking {
+            MockWebServer().use { server ->
+                server.start()
+                val initialRequests = CountDownLatch(2)
+                val requests = AtomicInteger()
+                server.dispatcher =
+                    object : Dispatcher() {
+                        override fun dispatch(request: RecordedRequest): MockResponse =
+                            if (requests.incrementAndGet() <= 2) {
+                                initialRequests.countDown()
+                                check(initialRequests.await(5, TimeUnit.SECONDS))
+                                response(401)
+                            } else {
+                                response(body = fixture("key-status-response.json"))
+                            }
+                    }
+                val provider = SingleFlightTokenProvider()
+                val clients = clients(server)
+                val api =
+                    KeyManagementApiImpl(
+                        clients,
+                        AuthenticatedRequestExecutor(clients, provider, dispatchers),
+                        ProtocolNetworkMapper(),
+                    )
+                val first = async { api.status() }
+                val second = async { api.status() }
+
+                assertTrue(first.await() is NetworkResult.Success)
+                assertTrue(second.await() is NetworkResult.Success)
+                assertEquals(1, provider.refreshCount.get())
+                assertEquals(4, server.requestCount)
+            }
+        }
+
+    private fun clients(server: MockWebServer): ValenceHttpClients =
+        ValenceHttpClients(NetworkConfiguration(server.url("/").toString(), emptyMap()))
+
+    private fun response(
+        code: Int = 200,
+        body: String = "",
+    ): MockResponse =
+        MockResponse
+            .Builder()
+            .code(code)
+            .body(body)
+            .build()
+
+    private fun fixture(name: String): String =
+        requireNotNull(javaClass.getResourceAsStream("/fixtures/$name"))
+            .bufferedReader()
+            .use { it.readText() }
+
+    private class SingleFlightTokenProvider : AuthenticatedTokenProvider {
+        private val mutex = Mutex()
+        private var value = "initial"
+        val refreshCount = AtomicInteger()
+
+        override suspend fun token(): String = mutex.withLock { value }
+
+        override suspend fun refreshAfterUnauthorized(rejectedToken: String): String =
+            mutex.withLock {
+                if (rejectedToken != value) return@withLock value
+                refreshCount.incrementAndGet()
+                value = "refreshed"
+                value
+            }
+    }
+}

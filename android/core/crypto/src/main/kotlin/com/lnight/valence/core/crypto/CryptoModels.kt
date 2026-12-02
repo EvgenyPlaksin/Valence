@@ -18,6 +18,12 @@ data class RegistrationKeyMaterial(
     val oneTimeKyberPreKeys: List<PublicPreKey>,
 )
 
+data class SignedKeyPairMaterial(
+    val signedPreKey: PublicPreKey,
+    val lastResortKyberPreKey: PublicPreKey,
+    val createdAtMillis: Long,
+)
+
 data class RemotePreKeyBundle(
     val registrationId: Int,
     val deviceId: Int,

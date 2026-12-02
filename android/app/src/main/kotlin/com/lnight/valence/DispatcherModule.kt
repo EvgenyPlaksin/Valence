@@ -1,5 +1,6 @@
 package com.lnight.valence
 
+import com.lnight.valence.core.common.Clock
 import com.lnight.valence.core.common.DispatcherProvider
 import com.lnight.valence.core.crypto.KeyMaterialWrapper
 import com.lnight.valence.core.crypto.PassphraseStorage
@@ -14,6 +15,13 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 internal object DispatcherModule {
+    @Provides
+    @Singleton
+    fun provideClock(): Clock =
+        object : Clock {
+            override fun nowMillis(): Long = System.currentTimeMillis()
+        }
+
     @Provides
     @Singleton
     fun provideDispatcherProvider(): DispatcherProvider =
