@@ -1,0 +1,110 @@
+@file:Suppress("MagicNumber")
+
+package com.lnight.valence.core.uitheme
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.PathParser
+
+private const val LOGO_L = "M36 10A18 18 0 0 1 54 28V68A18 18 0 0 1 36 86H22A4 4 0 0 1 18 82V28A18 18 0 0 1 36 10Z"
+private const val LOGO_R = "M64 10A18 18 0 0 1 82 28V82A4 4 0 0 1 78 86H64A18 18 0 0 1 46 68V28A18 18 0 0 1 64 10Z"
+
+@Composable
+fun ValenceLogo(modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val logoLink = LocalValenceThemeColors.current.logoLink
+    val left = remember { logoPath(LOGO_L) }
+    val right = remember { logoPath(LOGO_R) }
+    Canvas(modifier = modifier.aspectRatio(1f)) {
+        val scaleX = size.width / 100f
+        val scaleY = size.height / 100f
+        val leftGradient =
+            Brush.verticalGradient(
+                colors = listOf(lerp(scheme.primary, scheme.primaryContainer, 0.55f), scheme.primaryContainer),
+                startY = 10f,
+                endY = 86f,
+            )
+        val rightGradient =
+            Brush.verticalGradient(
+                colors = listOf(scheme.primary, lerp(scheme.primary, scheme.primaryContainer, 0.18f)),
+                startY = 10f,
+                endY = 86f,
+            )
+        drawLeftLogo(left, leftGradient, scaleX, scaleY)
+        drawRightLogo(right, rightGradient, scaleX, scaleY)
+        drawLogoLink(left, right, logoLink, scaleX, scaleY)
+    }
+}
+
+private fun DrawScope.drawLeftLogo(
+    path: Path,
+    brush: Brush,
+    scaleX: Float,
+    scaleY: Float,
+) {
+    withTransform({
+        scale(scaleX, scaleY)
+        translate(top = 2f)
+        rotate(-20f, pivot = Offset(36f, 48f))
+    }) {
+        drawPath(path, brush)
+    }
+}
+
+private fun DrawScope.drawRightLogo(
+    path: Path,
+    brush: Brush,
+    scaleX: Float,
+    scaleY: Float,
+) {
+    withTransform({
+        scale(scaleX, scaleY)
+        translate(top = 2f)
+        rotate(20f, pivot = Offset(64f, 48f))
+    }) {
+        drawPath(path, brush)
+    }
+}
+
+private fun DrawScope.drawLogoLink(
+    left: Path,
+    right: Path,
+    color: androidx.compose.ui.graphics.Color,
+    scaleX: Float,
+    scaleY: Float,
+) {
+    withTransform({
+        scale(scaleX, scaleY)
+        translate(top = 2f)
+        rotate(-20f, pivot = Offset(36f, 48f))
+    }) {
+        clipPath(left) {
+            withTransform({
+                rotate(20f, pivot = Offset(36f, 48f))
+                rotate(20f, pivot = Offset(64f, 48f))
+            }) {
+                drawPath(right, SolidColor(color))
+            }
+        }
+    }
+}
+
+private fun logoPath(pathData: String): Path =
+    PathParser()
+        .parsePathString(pathData)
+        .toPath()

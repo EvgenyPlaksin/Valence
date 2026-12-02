@@ -1,0 +1,169 @@
+@file:Suppress("MagicNumber")
+
+package com.lnight.valence.core.uitheme.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lnight.valence.core.uitheme.LocalValenceThemeColors
+import com.lnight.valence.core.uitheme.ValenceCloverShape
+import com.lnight.valence.core.uitheme.ValenceCookieShape
+import com.lnight.valence.core.uitheme.ValenceSquircleShape
+
+enum class ValenceAvatarShape {
+    Cookie,
+    Clover,
+    Squircle,
+    Pill,
+    Diamond,
+}
+
+enum class ValencePastel(
+    val background: Color,
+    val foreground: Color,
+) {
+    Periwinkle(Color(0xFFC9C4FF), Color(0xFF231B7A)),
+    Mint(Color(0xFF9FEBD4), Color(0xFF00382C)),
+    Coral(Color(0xFFFFB8A6), Color(0xFF5C1A0B)),
+    Amber(Color(0xFFFFD58C), Color(0xFF4A2C00)),
+    Lavender(Color(0xFFEBCBFF), Color(0xFF3F1667)),
+}
+
+enum class ValenceAvatarBadge {
+    Verified,
+    Changed,
+}
+
+@Composable
+fun ValenceAvatar(
+    initials: String,
+    modifier: Modifier = Modifier,
+    shape: ValenceAvatarShape = ValenceAvatarShape.Cookie,
+    pastel: ValencePastel = ValencePastel.Lavender,
+    badge: ValenceAvatarBadge? = null,
+    size: Dp = 48.dp,
+) {
+    Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
+        AvatarShape(shape, pastel.background, Modifier.fillMaxSize())
+        Text(
+            text = initials,
+            color = pastel.foreground,
+            fontSize = (size.value * 0.35f).sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            maxLines = 1,
+        )
+        when (badge) {
+            ValenceAvatarBadge.Verified -> VerifiedBadge()
+            ValenceAvatarBadge.Changed -> ChangedBadge()
+            null -> Unit
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.AvatarShape(
+    shape: ValenceAvatarShape,
+    color: Color,
+    modifier: Modifier,
+) {
+    val shapeModifier =
+        when (shape) {
+            ValenceAvatarShape.Cookie -> {
+                modifier.clip(ValenceCookieShape)
+            }
+
+            ValenceAvatarShape.Clover -> {
+                modifier.clip(ValenceCloverShape)
+            }
+
+            ValenceAvatarShape.Squircle -> {
+                modifier.clip(ValenceSquircleShape)
+            }
+
+            ValenceAvatarShape.Pill -> {
+                modifier
+                    .padding(horizontal = 4.dp)
+                    .rotate(-28f)
+                    .clip(CircleShape)
+            }
+
+            ValenceAvatarShape.Diamond -> {
+                modifier
+                    .padding(6.dp)
+                    .rotate(45f)
+                    .clip(RoundedCornerShape(percent = 32))
+            }
+        }
+    Box(
+        modifier =
+            shapeModifier
+                .align(Alignment.Center)
+                .background(color),
+    )
+}
+
+@Composable
+private fun BoxScope.VerifiedBadge() {
+    val themeColors = LocalValenceThemeColors.current
+    Box(
+        modifier =
+            Modifier
+                .align(Alignment.BottomEnd)
+                .size(18.dp)
+                .clip(CircleShape)
+                .background(themeColors.success)
+                .then(Modifier.padding(2.5.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val check =
+                Path().apply {
+                    moveTo(size.width * 0.22f, size.height * 0.52f)
+                    lineTo(size.width * 0.43f, size.height * 0.72f)
+                    lineTo(size.width * 0.8f, size.height * 0.3f)
+                }
+            drawPath(
+                path = check,
+                color = themeColors.onSuccess,
+                style = Stroke(width = size.minDimension * 0.15f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.ChangedBadge() {
+    val themeColors = LocalValenceThemeColors.current
+    Box(
+        modifier =
+            Modifier
+                .align(Alignment.BottomEnd)
+                .padding(1.dp)
+                .size(14.dp)
+                .clip(CircleShape)
+                .background(themeColors.warning)
+                .then(Modifier.background(MaterialTheme.colorScheme.surface, CircleShape))
+                .padding(2.dp)
+                .clip(CircleShape)
+                .background(themeColors.warning),
+    )
+}
