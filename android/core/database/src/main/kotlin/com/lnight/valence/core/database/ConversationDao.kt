@@ -24,6 +24,9 @@ internal interface ConversationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertConversation(entity: ConversationEntity)
 
+    @Insert
+    suspend fun insertConversationNew(entity: ConversationEntity)
+
     @Update
     suspend fun updateConversation(entity: ConversationEntity)
 

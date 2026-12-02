@@ -10,7 +10,9 @@ import com.lnight.valence.core.crypto.MailboxUuidMapper
 import com.lnight.valence.core.crypto.RegistrationKeyMaterial
 import com.lnight.valence.core.crypto.SignalStateStore
 import com.lnight.valence.core.crypto.WrappedKeyMaterial
+import com.lnight.valence.core.database.ContactIdentityUpdateResult
 import com.lnight.valence.core.database.ContactSecurityStorage
+import com.lnight.valence.core.database.ContactSessionCommitResult
 import com.lnight.valence.core.database.DatabaseOpenResult
 import com.lnight.valence.core.database.DatabaseOpenResult.OpenFailed
 import com.lnight.valence.core.database.DatabaseOpenResult.Opened
@@ -32,6 +34,9 @@ import com.lnight.valence.core.database.SignalSessionStorage
 import com.lnight.valence.core.database.ValenceDatabase
 import com.lnight.valence.core.database.ValenceDatabaseProvider
 import com.lnight.valence.core.model.ContactId
+import com.lnight.valence.core.model.ContactTrustState
+import com.lnight.valence.core.model.Conversation
+import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageDirection
@@ -70,6 +75,11 @@ internal class SignalStateOperationFactoryImpl
                                 ?: return@withContext SignalStateOperationResult.Failed(
                                     SignalStateOperationFailure.UnknownContact,
                                 )
+                        if (contact.trustState == ContactTrustState.CHANGED) {
+                            return@withContext SignalStateOperationResult.Failed(
+                                SignalStateOperationFailure.IdentityChanged,
+                            )
+                        }
                         val uuid =
                             mailboxUuidMapper.toUuid(MailboxId(contact.mailboxId))
                                 ?: return@withContext SignalStateOperationResult.Failed(
@@ -94,6 +104,7 @@ internal class SignalStateOperationFactoryImpl
             val store = InMemorySignalStateStore()
             val keyStore = database.keyStore
             val identity = keyStore.getIdentityKey()
+            val localMailboxId = keyStore.getAccountState()?.mailboxId?.let(::MailboxId)
             val identityLoaded =
                 identity == null ||
                     (identity.keyStoreAlias == MASTER_WRAPPING_KEY && storeIdentity(store, identity))
@@ -111,6 +122,7 @@ internal class SignalStateOperationFactoryImpl
                         database = database,
                         contactId = contact?.contactId,
                         sessionAddress = sessionAddress,
+                        localMailboxId = localMailboxId,
                         store = store,
                         recordMapper = recordMapper,
                         dispatchers = dispatchers,
@@ -162,7 +174,7 @@ internal class SignalStateOperationFactoryImpl
             store: InMemorySignalStateStore,
         ): Boolean {
             if (contact == null || sessionAddress == null) return true
-            store.saveRemoteIdentity(sessionAddress, CryptoBytes(contact.identityKey.copyBytes()))
+            contact.identityKey?.let { store.saveRemoteIdentity(sessionAddress, CryptoBytes(it.copyBytes())) }
             val session = database.sessionStore.getSession(contact.contactId)
             var loaded = true
             if (session != null) {
@@ -208,6 +220,7 @@ private class Operation(
     private val database: ValenceDatabase,
     private val contactId: ContactId?,
     private val sessionAddress: String?,
+    override val localMailboxId: MailboxId?,
     private val store: InMemorySignalStateStore,
     private val recordMapper: CryptoRecordStorageMapper,
     private val dispatchers: DispatcherProvider,
@@ -330,6 +343,57 @@ private class Operation(
                     InboundCommitResult.Stored -> SignalStateCommitResult.Committed
                     InboundCommitResult.Duplicate -> SignalStateCommitResult.Duplicate
                 }
+            }
+        } finally {
+            close()
+        }
+
+    override suspend fun commitSessionSetup(
+        identityKey: CryptoBytes,
+        conversationId: ConversationId,
+        nowMillis: Long,
+    ): ContactSessionCommitResult =
+        try {
+            withContext(dispatchers.io) {
+                val contact = contactId ?: return@withContext ContactSessionCommitResult.UnknownContact
+                val address = sessionAddress ?: return@withContext ContactSessionCommitResult.UnknownContact
+                val serializedSession =
+                    store.getSession(address) ?: return@withContext ContactSessionCommitResult.PersistenceFailure
+                val wrappedSession =
+                    recordMapper.wrap(serializedSession)
+                        ?: return@withContext ContactSessionCommitResult.PersistenceFailure
+                database.contactStore.commitSessionSetup(
+                    contactId = contact,
+                    session =
+                        SignalSessionStorage(
+                            contactId = contact,
+                            recordBlob = ImmutableBytes(wrappedSession.ciphertext.copyBytes()),
+                            recordIv = ImmutableBytes(wrappedSession.iv.copyBytes()),
+                            recordVersion = 1,
+                            updatedAtMillis = nowMillis,
+                        ),
+                    identityKey = ImmutableBytes(identityKey.copyBytes()),
+                    conversation =
+                        Conversation(
+                            id = conversationId,
+                            contactId = contact,
+                            lastMessageId = null,
+                            lastMessageAtMillis = null,
+                            unreadCount = 0,
+                            pinned = false,
+                            mutedUntilMillis = null,
+                        ),
+                )
+            }
+        } finally {
+            close()
+        }
+
+    override suspend fun recordPendingIdentity(identityKey: CryptoBytes): ContactIdentityUpdateResult =
+        try {
+            withContext(dispatchers.io) {
+                val contact = contactId ?: return@withContext ContactIdentityUpdateResult.UnknownContact
+                database.contactStore.recordPendingIdentity(contact, ImmutableBytes(identityKey.copyBytes()))
             }
         } finally {
             close()

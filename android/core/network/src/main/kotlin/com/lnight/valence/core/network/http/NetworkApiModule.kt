@@ -19,4 +19,7 @@ internal abstract class NetworkApiModule {
 
     @Binds
     abstract fun bindAnonymousDeliveryApi(implementation: AnonymousDeliveryApiImpl): AnonymousDeliveryApi
+
+    @Binds
+    abstract fun bindPreKeyApi(implementation: PreKeyApiImpl): PreKeyApi
 }

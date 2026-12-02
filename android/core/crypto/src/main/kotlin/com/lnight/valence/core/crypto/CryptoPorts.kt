@@ -70,6 +70,10 @@ interface SessionCipher {
     ): CryptoResult<ByteArray>
 }
 
+interface PreKeyBundleValidator {
+    fun validate(bundle: RemotePreKeyBundle): CryptoResult<Unit>
+}
+
 interface SealedSender {
     fun seal(
         stateStore: SignalStateStore,
@@ -100,6 +104,10 @@ interface SafetyNumberGenerator {
         remoteStableId: ByteArray,
         remoteIdentityKey: ByteArray,
     ): CryptoResult<SafetyNumber>
+}
+
+interface SafetyNumberFingerprintHasher {
+    fun sha256(scannableFingerprintBytes: ByteArray): CryptoResult<CryptoBytes>
 }
 
 interface SenderCertificateValidator {

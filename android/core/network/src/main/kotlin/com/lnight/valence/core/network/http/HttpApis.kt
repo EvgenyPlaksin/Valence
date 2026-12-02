@@ -53,11 +53,33 @@ interface AnonymousDeliveryApi {
         deliveryKey: ByteArray,
         envelope: ByteArray,
     ): NetworkResult<Long>
+}
 
+interface PreKeyApi {
     suspend fun fetchPreKeyBundle(
         mailboxId: String,
         deliveryKey: ByteArray,
-    ): NetworkResult<NetworkPreKeyBundle>
+    ): PreKeyApiResult
+}
+
+sealed interface PreKeyApiResult {
+    data class Success(
+        val bundle: NetworkPreKeyBundle,
+    ) : PreKeyApiResult
+
+    data object Unauthorized : PreKeyApiResult
+
+    data class RateLimited(
+        val retryAfterSeconds: Long?,
+    ) : PreKeyApiResult
+
+    data class HttpFailure(
+        val statusCode: Int,
+    ) : PreKeyApiResult
+
+    data object InvalidResponse : PreKeyApiResult
+
+    data object TransportFailure : PreKeyApiResult
 }
 
 data class NetworkPreKeyBundle(

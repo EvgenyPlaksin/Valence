@@ -10,6 +10,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.lnight.valence.core.common.DispatcherProvider
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
+import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.Conversation
 import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.MailboxId
@@ -247,7 +248,7 @@ class ValenceDatabaseInstrumentedTest {
         }
 
     @Test
-    fun accountStateMigrationSeedsMonotonicCountersAndEnforcesSingleton() =
+    fun accountStateMigrationSeedsMonotonicCountersAndEnforcesSingleton(): Unit =
         runBlocking {
             helper.createDatabase("account-v3-migration.db", 1).close()
             val versionTwo =
@@ -299,6 +300,76 @@ class ValenceDatabaseInstrumentedTest {
             }
             versionThree.close()
             context.deleteDatabase("account-v3-migration.db")
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun contactMigrationAddsPendingIdentityAndPreservesDependentRows(): Unit =
+        runBlocking {
+            val name = "contact-v4-migration.db"
+            helper.createDatabase(name, 1).close()
+            val versionTwo = helper.runMigrationsAndValidate(name, 2, true, MIGRATION_1_2)
+            versionTwo.close()
+            val versionThree = helper.runMigrationsAndValidate(name, 3, true, MIGRATION_2_3)
+            versionThree.execSQL(
+                """
+                INSERT INTO contact (
+                    contact_id, mailbox_id, display_name, identity_key, delivery_key,
+                    trust_state, safety_number_hash, created_at
+                ) VALUES ('c1', 'mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa', 'Alice', X'01', X'02', 0, NULL, 1)
+                """.trimIndent(),
+            )
+            versionThree.execSQL(
+                "INSERT INTO signal_session VALUES ('c1', X'03', X'04', 1, 2)",
+            )
+            versionThree.execSQL(
+                """
+                INSERT INTO conversation (
+                    conversation_id, contact_id, last_message_id, last_message_at,
+                    unread_count, pinned, muted_until
+                ) VALUES ('conv1', 'c1', 'm1', 3, 1, 0, NULL)
+                """.trimIndent(),
+            )
+            versionThree.execSQL(
+                """
+                INSERT INTO message (
+                    message_id, conversation_id, direction, status, kind, body, reply_to_id,
+                    sent_at, server_seq, server_ts, received_at, created_at
+                ) VALUES ('m1', 'conv1', 0, 2, 0, 'body', NULL, 3, 1, 3, 4, 4)
+                """.trimIndent(),
+            )
+            versionThree.execSQL(
+                """
+                INSERT INTO outbox (
+                    message_id, envelope_blob, attempt_count, next_attempt_at, state, expires_at, last_error
+                ) VALUES ('m1', X'05', 1, 5, 0, 6, NULL)
+                """.trimIndent(),
+            )
+            versionThree.close()
+
+            val versionFour = helper.runMigrationsAndValidate(name, 4, true, MIGRATION_3_4)
+            versionFour
+                .query(
+                    """
+                    SELECT identity_key, pending_identity_key, trust_state
+                    FROM contact WHERE contact_id = 'c1'
+                    """.trimIndent(),
+                ).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertArrayEquals(byteArrayOf(1), cursor.getBlob(0))
+                    assertNull(cursor.getBlob(1))
+                    assertEquals(1, cursor.getInt(2))
+                }
+            listOf("signal_session", "conversation", "message", "outbox").forEach { table ->
+                versionFour
+                    .query("SELECT COUNT(*) FROM $table")
+                    .use { cursor ->
+                        assertTrue(cursor.moveToFirst())
+                        assertEquals(1, cursor.getInt(0))
+                    }
+            }
+            versionFour.close()
+            context.deleteDatabase(name)
         }
 
     @Test
@@ -632,6 +703,136 @@ class ValenceDatabaseInstrumentedTest {
                     db.messageStore.markSent(message.id, 3000L),
                 )
                 assertEquals(MessageStatus.Pending, db.messageStore.getMessage(message.id)?.status)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun changedIdentityConfirmationPromotesPendingKeyAndDeletesOldSession() =
+        runBlocking {
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            try {
+                val oldIdentity = ImmutableBytes(byteArrayOf(1, 2, 3))
+                val newIdentity = ImmutableBytes(byteArrayOf(4, 5, 6))
+                val contactId = ContactId("changed-contact")
+                val contact =
+                    Contact(
+                        id = contactId,
+                        mailboxId = MailboxId("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa"),
+                        displayName = "Alice",
+                        createdAtMillis = 1000L,
+                        trustState = ContactTrustState.TOFU,
+                    )
+                db.contactStore.putContact(
+                    contact,
+                    ContactKeyStorage(
+                        contactId = contactId.value,
+                        identityKey = oldIdentity,
+                        deliveryKey = ImmutableBytes(ByteArray(16)),
+                        safetyNumberHash = null,
+                        trustState = ContactTrustState.TOFU,
+                    ),
+                )
+                assertEquals(
+                    ContactIdentityUpdateResult.Recorded,
+                    db.contactStore.recordPendingIdentity(contactId, newIdentity),
+                )
+                db.sessionStore.putSession(
+                    SignalSessionStorage(
+                        contactId = contactId,
+                        recordBlob = ImmutableBytes(byteArrayOf(7)),
+                        recordIv = ImmutableBytes(byteArrayOf(8)),
+                        recordVersion = 1,
+                        updatedAtMillis = 2000L,
+                    ),
+                )
+
+                assertEquals(
+                    ContactIdentityConfirmationStoreResult.Confirmed,
+                    db.contactStore.confirmPendingIdentity(
+                        contactId = contactId,
+                        expectedIdentityKey = newIdentity,
+                        trustState = ContactTrustState.VERIFIED,
+                        safetyNumberHash = ImmutableBytes(ByteArray(32) { 9 }),
+                    ),
+                )
+                val updated = db.contactStore.getSecurityByContactId(contactId)
+                assertArrayEquals(newIdentity.copyBytes(), updated?.identityKey?.copyBytes())
+                assertNull(updated?.pendingIdentityKey)
+                assertEquals(ContactTrustState.VERIFIED, updated?.trustState)
+                assertNull(db.sessionStore.getSession(contactId))
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun firstSessionCommitPinsVerifiedIdentityAndCreatesConversation() =
+        runBlocking {
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            try {
+                val contactId = ContactId("pending-contact")
+                val contact =
+                    Contact(
+                        id = contactId,
+                        mailboxId = MailboxId("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa"),
+                        displayName = "Alice",
+                        createdAtMillis = 1000L,
+                        trustState = ContactTrustState.PENDING_TOFU,
+                    )
+                db.contactStore.insertPendingContact(
+                    contact,
+                    ContactKeyStorage(
+                        contactId = contactId.value,
+                        identityKey = null,
+                        deliveryKey = ImmutableBytes(ByteArray(16)),
+                        safetyNumberHash = null,
+                        trustState = ContactTrustState.PENDING_TOFU,
+                    ),
+                )
+                assertNull(
+                    db.conversationStore
+                        .observeConversations()
+                        .first()
+                        .firstOrNull(),
+                )
+
+                assertEquals(
+                    ContactSessionCommitResult.Committed,
+                    db.contactStore.commitSessionSetup(
+                        contactId = contactId,
+                        session =
+                            SignalSessionStorage(
+                                contactId,
+                                ImmutableBytes(byteArrayOf(1)),
+                                ImmutableBytes(byteArrayOf(2)),
+                                1,
+                                2000L,
+                            ),
+                        identityKey = ImmutableBytes(byteArrayOf(3, 4, 5)),
+                        conversation =
+                            Conversation(
+                                id = ConversationId("pending-conversation"),
+                                contactId = contactId,
+                                lastMessageId = null,
+                                lastMessageAtMillis = null,
+                                unreadCount = 0,
+                                pinned = false,
+                                mutedUntilMillis = null,
+                            ),
+                    ),
+                )
+                val stored = db.contactStore.getSecurityByContactId(contactId)
+                assertArrayEquals(byteArrayOf(3, 4, 5), stored?.identityKey?.copyBytes())
+                assertEquals(ContactTrustState.TOFU, stored?.trustState)
+                assertNotNull(db.sessionStore.getSession(contactId))
+                assertNotNull(
+                    db.conversationStore
+                        .observeConversation(ConversationId("pending-conversation"))
+                        .first(),
+                )
             } finally {
                 db.close()
             }

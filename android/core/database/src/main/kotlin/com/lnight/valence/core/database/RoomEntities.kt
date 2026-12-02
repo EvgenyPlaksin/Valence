@@ -5,6 +5,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.lnight.valence.core.model.ContactTrustState
 
 @Entity(tableName = "identity_key")
 internal data class IdentityKeyEntity(
@@ -57,7 +58,8 @@ internal data class ContactEntity(
     @PrimaryKey @ColumnInfo(name = "contact_id") val contactId: String,
     @ColumnInfo(name = "mailbox_id") val mailboxId: String,
     @ColumnInfo(name = "display_name") val displayName: String,
-    @ColumnInfo(name = "identity_key") val identityKey: ByteArray,
+    @ColumnInfo(name = "identity_key") val identityKey: ByteArray?,
+    @ColumnInfo(name = "pending_identity_key") val pendingIdentityKey: ByteArray?,
     @ColumnInfo(name = "delivery_key") val deliveryKey: ByteArray,
     @ColumnInfo(name = "trust_state") val trustState: Int = 0,
     @ColumnInfo(name = "safety_number_hash") val safetyNumberHash: ByteArray?,

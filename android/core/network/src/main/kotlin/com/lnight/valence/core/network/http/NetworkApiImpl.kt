@@ -1,6 +1,7 @@
 package com.lnight.valence.core.network.http
 
 import com.lnight.valence.protocol.Base64Url
+import com.lnight.valence.protocol.ProtocolHeaders
 import com.lnight.valence.protocol.ProtocolRoutes
 import okhttp3.Request
 import javax.inject.Inject
@@ -297,18 +298,6 @@ internal class AnonymousDeliveryApiImpl
                     .jsonBody(mapper.encodeSend(envelope)),
             ) { mapper.decodeSend(it) }
 
-        override suspend fun fetchPreKeyBundle(
-            mailboxId: String,
-            deliveryKey: ByteArray,
-        ): NetworkResult<NetworkPreKeyBundle> =
-            execute(
-                Request
-                    .Builder()
-                    .url(clients.url("v1/prekeys/${mailboxId.encodeURLSegment()}"))
-                    .header("X-Delivery-Key", Base64Url.encode(deliveryKey))
-                    .get(),
-            ) { mapper.decodeBundle(it) }
-
         private suspend fun <T> execute(
             request: Request.Builder,
             decode: (String) -> T?,
@@ -334,10 +323,79 @@ internal class AnonymousDeliveryApiImpl
                             ?: if (response.isSuccessful) {
                                 NetworkResult.InvalidResponse
                             } else {
-                                NetworkResult.HttpFailure(
-                                    response.code,
+                                NetworkResult.HttpFailure(response.code)
+                            }
+                    }
+                }
+            }
+    }
+
+@Singleton
+internal class PreKeyApiImpl
+    @Inject
+    constructor(
+        private val clients: ValenceHttpClients,
+        private val executor: AnonymousRequestExecutor,
+        private val mapper: ProtocolNetworkMapper,
+    ) : PreKeyApi {
+        override suspend fun fetchPreKeyBundle(
+            mailboxId: String,
+            deliveryKey: ByteArray,
+        ): PreKeyApiResult =
+            when (
+                val result =
+                    executor.execute(
+                        Request
+                            .Builder()
+                            .url(
+                                clients.url(
+                                    ProtocolRoutes.PRE_KEYS.replace(
+                                        "{mailboxId}",
+                                        mailboxId.encodeURLSegment(),
+                                    ),
+                                ),
+                            ).header("X-Delivery-Key", Base64Url.encode(deliveryKey))
+                            .get()
+                            .build(),
+                    )
+            ) {
+                RawHttpResult.RejectedAuthorization -> {
+                    PreKeyApiResult.InvalidResponse
+                }
+
+                RawHttpResult.Unauthorized -> {
+                    PreKeyApiResult.Unauthorized
+                }
+
+                RawHttpResult.TransportFailure -> {
+                    PreKeyApiResult.TransportFailure
+                }
+
+                is RawHttpResult.Response -> {
+                    result.response.use { response ->
+                        when {
+                            response.code == HTTP_UNAUTHORIZED -> {
+                                PreKeyApiResult.Unauthorized
+                            }
+
+                            response.code == HTTP_TOO_MANY_REQUESTS -> {
+                                PreKeyApiResult.RateLimited(
+                                    response
+                                        .header(ProtocolHeaders.RETRY_AFTER)
+                                        ?.toLongOrNull()
+                                        ?.takeIf { it >= 0 },
                                 )
                             }
+
+                            !response.isSuccessful -> {
+                                PreKeyApiResult.HttpFailure(response.code)
+                            }
+
+                            else -> {
+                                val bundle = response.body?.string()?.let(mapper::decodeBundle)
+                                if (bundle == null) PreKeyApiResult.InvalidResponse else PreKeyApiResult.Success(bundle)
+                            }
+                        }
                     }
                 }
             }
@@ -361,6 +419,8 @@ private fun Int.isUnreservedUrlByte(): Boolean =
         this in '0'.code..'9'.code ||
         this == '_'.code ||
         this == '-'.code
+
+private const val HTTP_TOO_MANY_REQUESTS = 429
 
 private fun ByteArray.toRequestBody(mediaType: okhttp3.MediaType?): okhttp3.RequestBody =
     okhttp3.RequestBody.create(mediaType, this)

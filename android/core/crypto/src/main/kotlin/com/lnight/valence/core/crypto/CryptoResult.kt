@@ -17,6 +17,7 @@ enum class CryptoFailure {
     InvalidKey,
     InvalidCertificate,
     ExpiredCertificate,
+    InvalidSignature,
     UntrustedIdentity,
     IdentityChanged,
     DuplicateMessage,

@@ -54,3 +54,53 @@ internal val MIGRATION_2_3 =
             )
         }
     }
+
+internal val MIGRATION_3_4 =
+    object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            listOf("signal_session", "conversation", "message", "outbox").forEach { table ->
+                db.execSQL("CREATE TEMP TABLE ${table}_migration_backup AS SELECT * FROM $table")
+            }
+            db.execSQL(
+                """
+                CREATE TABLE contact_new (
+                    contact_id TEXT NOT NULL,
+                    mailbox_id TEXT NOT NULL,
+                    display_name TEXT NOT NULL,
+                    identity_key BLOB,
+                    pending_identity_key BLOB,
+                    delivery_key BLOB NOT NULL,
+                    trust_state INTEGER NOT NULL,
+                    safety_number_hash BLOB,
+                    created_at INTEGER NOT NULL,
+                    PRIMARY KEY(contact_id)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                INSERT INTO contact_new (
+                    contact_id, mailbox_id, display_name, identity_key, pending_identity_key,
+                    delivery_key, trust_state, safety_number_hash, created_at
+                )
+                SELECT contact_id, mailbox_id, display_name, identity_key, NULL,
+                    delivery_key,
+                    CASE WHEN trust_state = 0 AND length(identity_key) > 0 THEN 1 ELSE trust_state END,
+                    safety_number_hash, created_at
+                FROM contact
+                """.trimIndent(),
+            )
+            db.execSQL("DROP TABLE contact")
+            db.execSQL("ALTER TABLE contact_new RENAME TO contact")
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS index_contact_mailbox_id ON contact (mailbox_id)",
+            )
+            listOf("outbox", "message", "conversation", "signal_session").forEach { table ->
+                db.execSQL("DELETE FROM $table")
+            }
+            listOf("signal_session", "conversation", "message", "outbox").forEach { table ->
+                db.execSQL("INSERT INTO $table SELECT * FROM ${table}_migration_backup")
+                db.execSQL("DROP TABLE ${table}_migration_backup")
+            }
+        }
+    }
