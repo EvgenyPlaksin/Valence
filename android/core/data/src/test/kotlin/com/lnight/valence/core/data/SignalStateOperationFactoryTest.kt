@@ -219,13 +219,6 @@ class SignalStateOperationFactoryTest {
             object : LocalOutboxStore {
                 override suspend fun dueItems(nowMillis: Long): List<StoredOutboxItem> = emptyList()
 
-                override suspend fun pauseForContact(contactId: ContactId): Int = 0
-
-                override suspend fun resumeForContact(
-                    contactId: ContactId,
-                    nowMillis: Long,
-                ): Int = 0
-
                 override suspend fun scheduleRetry(
                     messageId: MessageId,
                     attemptCount: Int,
@@ -395,6 +388,7 @@ class SignalStateOperationFactoryTest {
             expectedIdentityKey: ImmutableBytes,
             trustState: ContactTrustState,
             safetyNumberHash: ImmutableBytes?,
+            nowMillis: Long,
         ) = com.lnight.valence.core.database.ContactIdentityConfirmationStoreResult.Confirmed
 
         override suspend fun updateDeliveryKeyAndResumeOutbox(
@@ -410,7 +404,10 @@ class SignalStateOperationFactoryTest {
         var sealCount = 0
         var lastEnvelope: ImmutableBytes? = null
 
-        override suspend fun enqueue(message: Message): MessageEnqueueResult =
+        override suspend fun enqueue(
+            contactId: ContactId,
+            message: Message,
+        ): MessageEnqueueResult =
             MessageEnqueueResult.Failed(
                 com.lnight.valence.core.model.repository.MessageEnqueueFailure.Persistence,
             )

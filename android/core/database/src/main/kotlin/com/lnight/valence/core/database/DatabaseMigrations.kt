@@ -104,3 +104,44 @@ internal val MIGRATION_3_4 =
             }
         }
     }
+
+internal val MIGRATION_4_5 =
+    object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE contact ADD COLUMN delivery_key_revision INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS index_conversation_contact_id ON conversation (contact_id)",
+            )
+            db.execSQL(
+                """
+                CREATE TABLE outbox_new (
+                    message_id TEXT NOT NULL,
+                    envelope_blob BLOB,
+                    attempt_count INTEGER NOT NULL,
+                    next_attempt_at INTEGER NOT NULL,
+                    state INTEGER NOT NULL CHECK (state IN (0, 1, 2)),
+                    expires_at INTEGER NOT NULL,
+                    last_error INTEGER,
+                    PRIMARY KEY(message_id),
+                    FOREIGN KEY(message_id) REFERENCES message(message_id) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                INSERT INTO outbox_new (
+                    message_id, envelope_blob, attempt_count, next_attempt_at, state, expires_at, last_error
+                )
+                SELECT message_id, envelope_blob, attempt_count, next_attempt_at, state, expires_at, last_error
+                FROM outbox
+                """.trimIndent(),
+            )
+            db.execSQL("DROP TABLE outbox")
+            db.execSQL("ALTER TABLE outbox_new RENAME TO outbox")
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS idx_outbox_due ON outbox (state, next_attempt_at)",
+            )
+        }
+    }

@@ -6,11 +6,13 @@ import com.lnight.valence.core.common.Clock
 import com.lnight.valence.core.common.IdGenerator
 import com.lnight.valence.core.common.PersistenceFailure
 import com.lnight.valence.core.common.ValidationFailure
-import com.lnight.valence.core.model.ConversationId
+import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageDirection
+import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.MessageStatus
+import com.lnight.valence.core.model.repository.MessageEnqueueFailure
 import com.lnight.valence.core.model.repository.MessageEnqueueResult
 import com.lnight.valence.core.model.repository.MessageRepository
 import javax.inject.Inject
@@ -23,8 +25,9 @@ class SendMessageUseCase
         private val clock: Clock,
     ) {
         suspend operator fun invoke(
-            conversationId: ConversationId,
+            contactId: ContactId,
             text: String,
+            replyToId: MessageId? = null,
         ): AppResult<Message> {
             if (text.isBlank()) {
                 return AppResult.Failure(AppError.Validation(ValidationFailure.BlankMessageText))
@@ -34,12 +37,12 @@ class SendMessageUseCase
             val message =
                 Message(
                     id = idGenerator.newMessageId(),
-                    conversationId = conversationId,
+                    conversationId = idGenerator.newConversationId(),
                     direction = MessageDirection.Outbound,
                     status = MessageStatus.Pending,
                     kind = MessageKind.Text,
                     body = text,
-                    replyToId = null,
+                    replyToId = replyToId,
                     sentAtMillis = nowMillis,
                     serverSeq = null,
                     serverTsMillis = null,
@@ -47,13 +50,17 @@ class SendMessageUseCase
                     createdAtMillis = nowMillis,
                 )
 
-            return when (messageRepository.enqueue(message)) {
-                MessageEnqueueResult.Enqueued -> {
-                    AppResult.Success(message)
+            return when (val result = messageRepository.enqueue(contactId, message)) {
+                is MessageEnqueueResult.Enqueued -> {
+                    AppResult.Success(result.message)
                 }
 
                 is MessageEnqueueResult.Failed -> {
-                    AppResult.Failure(AppError.Persistence(PersistenceFailure.WriteFailed))
+                    if (result.reason == MessageEnqueueFailure.UnknownContact) {
+                        AppResult.Failure(AppError.Validation(ValidationFailure.UnknownContact))
+                    } else {
+                        AppResult.Failure(AppError.Persistence(PersistenceFailure.WriteFailed))
+                    }
                 }
             }
         }

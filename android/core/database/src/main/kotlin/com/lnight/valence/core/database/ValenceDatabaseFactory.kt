@@ -93,7 +93,7 @@ object ValenceDatabaseFactory {
                     roomDatabase =
                         builder
                             .openHelperFactory(helperFactory)
-                            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                             .addCallback(singletonConstraintCallback())
                             .build()
                     roomDatabase.openHelper.writableDatabase
@@ -152,6 +152,26 @@ object ValenceDatabaseFactory {
                         next_signed_prekey_id, next_one_time_prekey_id, next_kyber_prekey_id,
                         pending_delivery_key, pending_delivery_key_hash, pending_delivery_key_created_at
                     ) VALUES (1, NULL, 'Unregistered', 1, 1, 1, NULL, NULL, NULL)
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TRIGGER outbox_state_insert_guard
+                    BEFORE INSERT ON outbox
+                    WHEN NEW.state NOT IN (0, 1, 2)
+                    BEGIN
+                        SELECT RAISE(ABORT, 'invalid outbox state');
+                    END
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TRIGGER outbox_state_update_guard
+                    BEFORE UPDATE OF state ON outbox
+                    WHEN NEW.state NOT IN (0, 1, 2)
+                    BEGIN
+                        SELECT RAISE(ABORT, 'invalid outbox state');
+                    END
                     """.trimIndent(),
                 )
             }

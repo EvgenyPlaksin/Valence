@@ -1,12 +1,16 @@
 package com.lnight.valence.core.model.repository
 
+import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageId
 import kotlinx.coroutines.flow.Flow
 
 interface MessageRepository {
-    suspend fun enqueue(message: Message): MessageEnqueueResult
+    suspend fun enqueue(
+        contactId: ContactId,
+        message: Message,
+    ): MessageEnqueueResult
 
     fun observeMessages(conversationId: ConversationId): Flow<List<Message>>
 
@@ -14,7 +18,9 @@ interface MessageRepository {
 }
 
 sealed interface MessageEnqueueResult {
-    data object Enqueued : MessageEnqueueResult
+    data class Enqueued(
+        val message: Message,
+    ) : MessageEnqueueResult
 
     data class Failed(
         val reason: MessageEnqueueFailure,
@@ -23,4 +29,5 @@ sealed interface MessageEnqueueResult {
 
 enum class MessageEnqueueFailure {
     Persistence,
+    UnknownContact,
 }

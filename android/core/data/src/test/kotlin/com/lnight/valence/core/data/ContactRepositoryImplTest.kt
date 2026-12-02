@@ -4,6 +4,7 @@ import com.lnight.valence.core.common.Clock
 import com.lnight.valence.core.common.DispatcherProvider
 import com.lnight.valence.core.crypto.MailboxUuidMapper
 import com.lnight.valence.core.database.AccountStateStorage
+import com.lnight.valence.core.database.ContactDeliveryKeyUpdateResult
 import com.lnight.valence.core.database.ContactInsertResult
 import com.lnight.valence.core.database.ContactKeyStorage
 import com.lnight.valence.core.database.ContactSecurityStorage
@@ -18,6 +19,7 @@ import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactImportResult
 import com.lnight.valence.core.model.ContactTrustState
+import com.lnight.valence.core.model.repository.OutboundWorkScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
@@ -52,7 +54,7 @@ class ContactRepositoryImplTest {
         }
 
     @Test
-    fun `invite import rejects self and duplicate mailbox ids`() =
+    fun `invite import rejects self and updates existing mailbox delivery keys`() =
         runBlocking {
             val self = harness(ownMailboxId = mailboxId)
             assertEquals(
@@ -63,10 +65,12 @@ class ContactRepositoryImplTest {
 
             val duplicate = harness(existingMailboxId = mailboxId)
             assertEquals(
-                ContactImportResult.Duplicate,
+                ContactImportResult.Updated(ContactId("existing"), 2),
                 duplicate.repository.importInvite("valence://invite/v1?m=$mailboxId&d=$encodedDeliveryKey"),
             )
             assertEquals(0, duplicate.insertCount)
+            assertEquals(1, duplicate.deliveryKeyUpdateCount)
+            assertArrayEquals(ByteArray(16) { it.toByte() }, duplicate.updatedDeliveryKey?.copyBytes())
         }
 
     @Suppress("LongMethod", "ThrowsCount")
@@ -78,9 +82,11 @@ class ContactRepositoryImplTest {
         var insertedKeys: ContactKeyStorage? = null
         var insertCount = 0
         var conversationAccessCount = 0
+        var deliveryKeyUpdateCount = 0
+        var updatedDeliveryKey: ImmutableBytes? = null
         val localKeyStore =
             proxy(LocalKeyStore::class.java) { method, _ ->
-                when (method.name) {
+                when (method.name.substringBefore('-')) {
                     "getAccountState" -> {
                         AccountStateStorage(
                             mailboxId = ownMailboxId,
@@ -101,7 +107,7 @@ class ContactRepositoryImplTest {
             }
         val localContactStore =
             proxy(LocalContactStore::class.java) { method, arguments ->
-                when (method.name) {
+                when (method.name.substringBefore('-')) {
                     "getSecurityByMailboxId" -> {
                         existingMailboxId
                             ?.takeIf { it == arguments?.firstOrNull() }
@@ -122,6 +128,12 @@ class ContactRepositoryImplTest {
                         insertedKeys = arguments.getOrNull(1) as ContactKeyStorage
                         insertCount += 1
                         ContactInsertResult.Inserted
+                    }
+
+                    "updateDeliveryKeyAndResumeOutbox" -> {
+                        deliveryKeyUpdateCount += 1
+                        updatedDeliveryKey = arguments?.getOrNull(1) as ImmutableBytes
+                        ContactDeliveryKeyUpdateResult.Updated(2)
                     }
 
                     else -> {
@@ -183,6 +195,12 @@ class ContactRepositoryImplTest {
                         override val default = Dispatchers.Unconfined
                     },
                 mailboxUuidMapper = MailboxUuidMapper(),
+                outboundWorkScheduler =
+                    object : OutboundWorkScheduler {
+                        override fun scheduleNow() = Unit
+
+                        override fun scheduleAt(epochMillis: Long) = Unit
+                    },
             )
         return Harness(
             repository,
@@ -190,6 +208,8 @@ class ContactRepositoryImplTest {
             { insertedKeys },
             { insertCount },
             { conversationAccessCount },
+            { deliveryKeyUpdateCount },
+            { updatedDeliveryKey },
         )
     }
 
@@ -215,10 +235,14 @@ class ContactRepositoryImplTest {
         private val keys: () -> ContactKeyStorage?,
         private val inserts: () -> Int,
         private val conversationAccesses: () -> Int,
+        private val deliveryKeyUpdates: () -> Int,
+        private val updatedKey: () -> ImmutableBytes?,
     ) {
         val insertedContact get() = contact()
         val insertedKeys get() = keys()
         val insertCount get() = inserts()
         val conversationAccessCount get() = conversationAccesses()
+        val deliveryKeyUpdateCount get() = deliveryKeyUpdates()
+        val updatedDeliveryKey get() = updatedKey()
     }
 }

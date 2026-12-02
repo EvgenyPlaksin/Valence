@@ -21,7 +21,7 @@ import androidx.room.TypeConverters
         RegistrationIdEntity::class,
         AccountStateEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 @TypeConverters(

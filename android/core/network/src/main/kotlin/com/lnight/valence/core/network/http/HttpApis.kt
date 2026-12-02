@@ -52,7 +52,31 @@ interface AnonymousDeliveryApi {
         mailboxId: String,
         deliveryKey: ByteArray,
         envelope: ByteArray,
-    ): NetworkResult<Long>
+    ): AnonymousSendResult
+}
+
+sealed interface AnonymousSendResult {
+    data class Accepted(
+        val serverTsMillis: Long,
+    ) : AnonymousSendResult
+
+    data object Unauthorized : AnonymousSendResult
+
+    data class RateLimited(
+        val retryAfterSeconds: Long?,
+    ) : AnonymousSendResult
+
+    data class PermanentFailure(
+        val statusCode: Int,
+    ) : AnonymousSendResult
+
+    data class TransientFailure(
+        val statusCode: Int?,
+    ) : AnonymousSendResult
+
+    data object TransportFailure : AnonymousSendResult
+
+    data object InvalidResponse : AnonymousSendResult
 }
 
 interface PreKeyApi {

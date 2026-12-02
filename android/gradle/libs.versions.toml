@@ -19,6 +19,8 @@ kotlinx-coroutines = "1.11.0"
 libsignal = "0.108.7"
 desugar-jdk-libs = "2.1.5"
 okhttp = "5.5.1"
+androidx-work = "2.12.0"
+androidx-hilt-work = "1.4.0"
 
 [libraries]
 android-gradlePlugin = { group = "com.android.tools.build", name = "gradle", version.ref = "agp" }
@@ -53,6 +55,10 @@ libsignal-client = { group = "org.signal", name = "libsignal-client", version.re
 desugar-jdk-libs = { group = "com.android.tools", name = "desugar_jdk_libs", version.ref = "desugar-jdk-libs" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 mockwebserver3 = { group = "com.squareup.okhttp3", name = "mockwebserver3", version.ref = "okhttp" }
+androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "androidx-work" }
+androidx-work-testing = { group = "androidx.work", name = "work-testing", version.ref = "androidx-work" }
+androidx-hilt-work = { group = "androidx.hilt", name = "hilt-work", version.ref = "androidx-hilt-work" }
+androidx-hilt-compiler = { group = "androidx.hilt", name = "hilt-compiler", version.ref = "androidx-hilt-work" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

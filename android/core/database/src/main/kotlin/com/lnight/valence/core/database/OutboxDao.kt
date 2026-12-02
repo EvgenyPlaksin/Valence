@@ -7,14 +7,37 @@ import androidx.room.Query
 import androidx.room.Transaction
 
 @Dao
+@Suppress("TooManyFunctions")
 internal interface OutboxDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOutbox(entity: OutboxEntity)
 
-    @Query("SELECT * FROM outbox WHERE state = 0 AND next_attempt_at <= :nowMillis ORDER BY next_attempt_at ASC")
+    @Query(
+        """
+        SELECT * FROM outbox
+        WHERE state = 0 AND next_attempt_at <= :nowMillis
+        ORDER BY next_attempt_at ASC
+        """,
+    )
     suspend fun getDueOutboxItems(nowMillis: Long): List<OutboxEntity>
 
-    @Query("UPDATE outbox SET envelope_blob = :envelopeBlob WHERE message_id = :messageId")
+    @Query(
+        "SELECT * FROM outbox WHERE message_id = :messageId AND state = 0 AND next_attempt_at <= :nowMillis",
+    )
+    suspend fun getDueOutboxItem(
+        messageId: String,
+        nowMillis: Long,
+    ): OutboxEntity?
+
+    @Query("SELECT MIN(next_attempt_at) FROM outbox WHERE state = 0")
+    suspend fun getNextAttemptAt(): Long?
+
+    @Query(
+        """
+        UPDATE outbox SET envelope_blob = :envelopeBlob
+        WHERE message_id = :messageId AND envelope_blob IS NULL AND state = 0
+        """,
+    )
     suspend fun updateEnvelope(
         messageId: String,
         envelopeBlob: ByteArray,
@@ -56,7 +79,38 @@ internal interface OutboxDao {
     @Query(
         """
         UPDATE outbox
-        SET state = 0, next_attempt_at = :nowMillis
+        SET state = 2
+        WHERE message_id IN (
+            SELECT m.message_id
+            FROM message m
+            JOIN conversation c ON m.conversation_id = c.conversation_id
+            WHERE c.contact_id = :contactId
+        ) AND state IN (0, 1)
+        """,
+    )
+    suspend fun pauseForIdentityChange(contactId: String): Int
+
+    @Query(
+        """
+        UPDATE outbox
+        SET state = 0, envelope_blob = NULL, next_attempt_at = :nowMillis, last_error = NULL
+        WHERE message_id IN (
+            SELECT m.message_id
+            FROM message m
+            JOIN conversation c ON m.conversation_id = c.conversation_id
+            WHERE c.contact_id = :contactId
+        ) AND state IN (0, 1, 2)
+        """,
+    )
+    suspend fun resumeAfterIdentityConfirmation(
+        contactId: String,
+        nowMillis: Long,
+    ): Int
+
+    @Query(
+        """
+        UPDATE outbox
+        SET state = 0, next_attempt_at = :nowMillis, last_error = NULL
         WHERE message_id IN (
             SELECT m.message_id
             FROM message m
@@ -65,10 +119,19 @@ internal interface OutboxDao {
         ) AND state = 1
         """,
     )
-    suspend fun resumeForContact(
+    suspend fun resumeDeliveryKeyPausedForContact(
         contactId: String,
         nowMillis: Long,
     ): Int
+
+    @Query("UPDATE message SET status = :failedStatus WHERE message_id = :messageId")
+    suspend fun markMessageFailed(
+        messageId: String,
+        failedStatus: Int,
+    ): Int
+
+    @Query("DELETE FROM outbox WHERE message_id = :messageId")
+    suspend fun deleteOutboxForMessage(messageId: String): Int
 
     @Transaction
     suspend fun failExpiredItems(

@@ -82,7 +82,7 @@ class HttpCredentialSeparationTest {
                 val delivery = AnonymousDeliveryApiImpl(clients, executor, mapper)
                 assertTrue(
                     delivery.send("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa", byteArrayOf(7), byteArrayOf(8))
-                        is NetworkResult.Success,
+                        is AnonymousSendResult.Accepted,
                 )
                 assertTrue(
                     preKeys.fetchPreKeyBundle("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa", byteArrayOf(7))
@@ -136,6 +136,95 @@ class HttpCredentialSeparationTest {
                     assertEquals(null, request.headers["Authorization"])
                     assertEquals("Aw", request.headers["X-Delivery-Key"])
                 }
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `anonymous send maps status outcomes enforces envelope limit and sends fixed ttl`() =
+        runBlocking {
+            MockWebServer().use { server ->
+                server.start()
+                server.enqueue(response(201, fixture("send-message-response.json")))
+                server.enqueue(response(401))
+                server.enqueue(
+                    MockResponse
+                        .Builder()
+                        .code(429)
+                        .setHeader("Retry-After", "9")
+                        .build(),
+                )
+                server.enqueue(response(400))
+                server.enqueue(response(413))
+                server.enqueue(response(503))
+                server.enqueue(response(201, """{"v":3,"serverTs":100}"""))
+                val clients = clients(server)
+                val api =
+                    AnonymousDeliveryApiImpl(
+                        clients,
+                        AnonymousRequestExecutor(clients, dispatchers),
+                        ProtocolNetworkMapper(),
+                    )
+
+                assertEquals(
+                    AnonymousSendResult.Accepted(1_760_000_000_123L),
+                    api.send("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa", byteArrayOf(1), byteArrayOf(2)),
+                )
+                assertEquals(
+                    AnonymousSendResult.Unauthorized,
+                    api.send("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa", byteArrayOf(1), byteArrayOf(2)),
+                )
+                assertEquals(
+                    AnonymousSendResult.RateLimited(9),
+                    api.send("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa", byteArrayOf(1), byteArrayOf(2)),
+                )
+                assertEquals(
+                    AnonymousSendResult.PermanentFailure(400),
+                    api.send("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa", byteArrayOf(1), byteArrayOf(2)),
+                )
+                assertEquals(
+                    AnonymousSendResult.PermanentFailure(413),
+                    api.send("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa", byteArrayOf(1), byteArrayOf(2)),
+                )
+                assertEquals(
+                    AnonymousSendResult.TransientFailure(503),
+                    api.send("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa", byteArrayOf(1), byteArrayOf(2)),
+                )
+                assertEquals(
+                    AnonymousSendResult.InvalidResponse,
+                    api.send("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa", byteArrayOf(1), byteArrayOf(2)),
+                )
+                assertEquals(
+                    AnonymousSendResult.PermanentFailure(413),
+                    api.send("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa", byteArrayOf(1), ByteArray(65_537)),
+                )
+                assertEquals(7, server.requestCount)
+                repeat(7) {
+                    val request = server.takeRequest()
+                    assertEquals(null, request.headers["Authorization"])
+                    assertEquals("AQ", request.headers["X-Delivery-Key"])
+                }
+            }
+        }
+
+    @Test
+    fun `send request includes configured delivery ttl`() =
+        runBlocking {
+            MockWebServer().use { server ->
+                server.start()
+                server.enqueue(response(201, fixture("send-message-response.json")))
+                val clients = clients(server)
+                val api =
+                    AnonymousDeliveryApiImpl(
+                        clients,
+                        AnonymousRequestExecutor(clients, dispatchers),
+                        ProtocolNetworkMapper(),
+                    )
+
+                api.send("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa", byteArrayOf(1), byteArrayOf(2, 3))
+
+                val request = server.takeRequest()
+                assertTrue(requireNotNull(request.body).utf8().contains("\"ttlSeconds\":2592000"))
             }
         }
 

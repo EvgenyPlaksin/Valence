@@ -32,6 +32,7 @@ import com.lnight.valence.core.model.ContactSafetyNumberResult
 import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.SessionSetupResult
+import com.lnight.valence.core.model.repository.OutboundWorkScheduler
 import com.lnight.valence.core.network.http.NetworkPreKey
 import com.lnight.valence.core.network.http.NetworkPreKeyBundle
 import com.lnight.valence.core.network.http.PreKeyApi
@@ -305,6 +306,13 @@ class SessionRepositoryImplTest {
                         override val main = Dispatchers.Unconfined
                         override val io = Dispatchers.Unconfined
                         override val default = Dispatchers.Unconfined
+                    },
+                contactOperations = ContactOperationCoordinator(),
+                outboundWorkScheduler =
+                    object : OutboundWorkScheduler {
+                        override fun scheduleNow() = Unit
+
+                        override fun scheduleAt(epochMillis: Long) = Unit
                     },
             )
         return Harness(repository, operationFactory) { fetchCount }

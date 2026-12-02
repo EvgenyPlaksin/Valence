@@ -70,7 +70,14 @@ internal interface ContactDao {
         changedState: Int,
     ): Int
 
-    @Query("UPDATE contact SET delivery_key = :deliveryKey WHERE contact_id = :contactId")
+    @Query(
+        """
+        UPDATE contact
+        SET delivery_key = :deliveryKey,
+            delivery_key_revision = delivery_key_revision + 1
+        WHERE contact_id = :contactId
+        """,
+    )
     suspend fun updateDeliveryKey(
         contactId: String,
         deliveryKey: ByteArray,
