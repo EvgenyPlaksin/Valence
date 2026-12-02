@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1.17 |
+| **Status** | Draft v1.18 |
 | **Scope** | System contracts, module boundaries, data design, concurrency model |
 | **Out of scope** | Application code, UI design, push-notification vendor integration |
 | **Audience** | Maintainers, security reviewers, contributors |
@@ -112,6 +112,12 @@ The identity key always comes from the server's own record, never from the reque
 
 **Access tokens.** An access token is a JWT with the claims `sub` (the mailbox ID), `iat`, and `exp`, which follow the JWT convention of Unix seconds. Tokens are valid for one hour and signed with HMAC-SHA256 (`HS256`) under a server key that is separate from the challenge key. Only the server verifies tokens, so a symmetric key suffices. The server refuses to start if the two keys are identical. There are no refresh tokens: a client whose token expired logs in again. A token is presented as `Authorization: Bearer <token>`. The server accepts only `HS256`, so a token that claims `none` or any other algorithm is rejected. It compares the signature in constant time and checks `exp` against its own clock. A missing, invalid, or expired token returns `401` with no body. A login needs an identity-key signature without user interaction, so the Android Keystore key that wraps the identity key must not require user authentication per use.
 
+**Android account lifecycle.** Before registration is sent, the client atomically persists the identity and prekey material, delivery key, mailbox ID, and `PENDING` registration state. If the response is lost, it first attempts signed login with the stored identity; success promotes the account to `REGISTERED`. A `409` followed by an unauthorized login is treated as a mailbox collision or incomplete registration and permits one retry with a fresh mailbox ID and challenge. The old private material remains local until the replacement registration is committed.
+
+The client holds the one-hour JWT in memory only. On expiry or an authenticated `401`, it obtains a fresh challenge and signs a login request without user interaction. Concurrent refresh requests share one `Mutex`-guarded login; each failed request is retried at most once. Anonymous challenge, registration, message-send, and prekey-fetch requests use a separate HTTP client and request executor that reject `Authorization` headers. The authenticated client has cross-origin redirects disabled; neither client logs headers or bodies.
+
+**Prekey maintenance.** The client checks `GET /v1/keys/status`, uploads EC and Kyber one-time prekeys when the corresponding remote count falls below 25, in batches of at most 100 and no more than 200 queued remotely, and keeps monotonic local IDs even when keys are consumed or rejected. A signed EC prekey and the last-resort Kyber prekey rotate together every seven days. The prior private records remain for 30 days. Ambiguous signed-key replacement retries reuse the same pending IDs; a `409` on one-time upload causes status reconciliation and fresh IDs for any remaining shortage. Delivery-key rotation persists a candidate key and hash before `PUT /v1/keys/delivery`, promotes it only on `204`, and is not exposed to UI until encrypted contact notices are implemented.
+
 **Properties.** A challenge is not single-use within its 60 seconds. Replaying a captured registration returns `409`, because the mailbox already exists. Replaying a captured login signature would require breaking TLS, which would expose tokens directly anyway. If strict single use is wanted later, a small shared cache of used nonces adds it.
 
 ### 1.4 Session Establishment (PQXDH)
@@ -203,7 +209,7 @@ valence/
 │   │   ├── common/                       Result types, dispatchers, clock, id generators
 │   │   ├── crypto/                       Key management, session cipher, Sealed Sender (libsignal lives only here)
 │   │   ├── database/                     Room, DAOs, SQLCipher, migrations
-│   │   ├── network/                      Ktor/OkHttp client, WebSocket transport, mapping from protocol DTOs
+│   │   ├── network/                      OkHttp HTTP/WebSocket transport, mapping from protocol DTOs
 │   │   ├── data/                         Repository implementations
 │   │   └── ui-theme/                     Material 3 theme, design tokens, shared composables
 │   └── features/
@@ -237,7 +243,7 @@ It contains no cryptography, no Android code, and no Ktor code. Wire DTOs are de
 | `:core:common` | `DispatcherProvider`, `Clock`, `IdGenerator`, `AppResult<T>`, error taxonomy | Interfaces | Implementations |
 | `:core:crypto` | Key generation, Keystore wrapping, session establishment, message encryption, Sealed Sender, safety numbers | `KeyStore`, `SessionCipher`, `SealedSender`, `PreKeyProvider`, `SafetyNumberGenerator`, and the `SignalStateStore` port | libsignal and all of its types, raw key bytes, ratchet internals |
 | `:core:database` | Room schema, DAOs, SQLCipher integration, migrations, type converters | `ValenceDatabase`, local-store facades, storage DTOs | Room entities and `@Dao` interfaces are `internal` and mapped at the boundary |
-| `:core:network` | HTTP client, WebSocket transport, reconnection, auth interceptor, mapping between `protocol` DTOs and domain types | `MessageTransport`, `PreKeyApi`, `RegistrationApi`, `SenderCertificateApi` interfaces | OkHttp/Ktor client types, retry policy, TLS pinning, `protocol` DTOs |
+| `:core:network` | HTTP client, WebSocket transport, reconnection, authenticated and anonymous request executors, mapping between `protocol` DTOs and domain types | HTTP API interfaces used by `:core:data` | OkHttp client types, retry policy, TLS pinning, `protocol` DTOs |
 | `:core:data` | Repository implementations binding crypto, database, and network; the adapter implementing `SignalStateStore` over the DAOs | `MessageRepository`, `ContactRepository`, `SessionRepository` | Orchestration, inbound pipeline, outbox |
 | `:core:ui-theme` | Theme, typography, spacing tokens, reusable stateless composables | `ValenceTheme`, shared components | Nothing business-related |
 
@@ -792,7 +798,21 @@ CREATE TABLE registration_id (
     id              INTEGER PRIMARY KEY CHECK (id = 1),
     registration_id INTEGER NOT NULL
 );
+
+CREATE TABLE account_state (
+    id                              INTEGER PRIMARY KEY CHECK (id = 1),
+    mailbox_id                      TEXT,
+    registration_state              TEXT NOT NULL,
+    next_signed_prekey_id           INTEGER NOT NULL,
+    next_one_time_prekey_id         INTEGER NOT NULL,
+    next_kyber_prekey_id             INTEGER NOT NULL,
+    pending_delivery_key            BLOB,
+    pending_delivery_key_hash       BLOB,
+    pending_delivery_key_created_at INTEGER
+);
 ```
+
+Schema version 3 adds this singleton account row. Migration `2 → 3` starts accounts as `UNREGISTERED` and seeds each 64-bit next-ID counter from `max(existing id) + 1`, with a minimum of 1. EC signed, EC one-time, and the shared Kyber key namespace are monotonic and are never reset after deletion; exhaustion at the positive 32-bit wire-ID limit is explicit rather than wrapping. The nullable pending delivery-key fields allow rotation to recover after a process interruption.
 
 `direction`: `0 = INBOUND`, `1 = OUTBOUND`.
 `status`: `0 = PENDING`, `1 = SENT` (server accepted), `2 = DELIVERED`, `3 = READ`, `4 = FAILED`.
@@ -1052,11 +1072,13 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 
 **Observability.** The server emits only aggregate counters (connections, enqueue rate, queue depth, error codes). No identifiers or payload fields are logged. The counters are HTTP responses by scope (`challenge`, `register`, `login`, `bundle`, `send`, `keys`, `certificate`, `socket`, `health`, `metrics`, `other`) and status code; `PUT /v1/keys/delivery` is counted under `keys`. Other counters cover socket connections opened, messages handed to sockets, invalid frames, messages purged, Redis publish failures and queue overflows, plus the gauges queue depth, active connections, and Redis subscriber connectivity. PostgreSQL-backed instances also expose the label-free Hikari gauges `valence_hikari_connections_active`, `valence_hikari_connections_idle`, `valence_hikari_connections_total`, `valence_hikari_connections_max`, and `valence_hikari_threads_awaiting_connection`, plus the counters `valence_hikari_connection_acquire_attempts_total`, `valence_hikari_connection_acquire_nanos_total` (nanoseconds), and `valence_hikari_connection_timeouts_total`. The scopes are a fixed list; `/ready` is counted under `health`, so cardinality is bounded and no path, mailbox ID, key, or token ever appears. `GET /metrics` exposes them in the Prometheus text format. It exists only when `VALENCE_METRICS_TOKEN` is set, and it requires that token as a bearer token. Client logging is compiled out in release builds for all `:core:crypto` and `:core:data` packages.
 
-**Versioning and migration.** Wire bodies carry `v`. The server supports N and N-1. Room schema version 2 adds the singleton `registration_id` table and migrates version 1 with a `CHECK (id = 1)` constraint. Room schemas are exported and every migration is covered by `MigrationTestHelper`. Session records carry `record_version` for forward-compatible deserialisation.
+**Versioning and migration.** Wire bodies carry `v`. The server supports N and N-1. The network boundary validates the raw JSON `v` as an integer in `1..2` before DTO decoding; it does not rely on serialization coercion/defaults. Room schema version 2 adds singleton `registration_id`; version 3 adds `account_state` and monotonic counters. Room schemas are exported and every migration is covered by `MigrationTestHelper`. Session records carry `record_version` for forward-compatible deserialisation.
 
 **Local key protection.** The 32-byte SQLCipher passphrase is generated randomly, wrapped by Android Keystore AES-256-GCM, and stored with its IV in `noBackupFilesDir`. The async database opener takes ownership of a fresh mutable passphrase array, opens SQLCipher eagerly on `DispatcherProvider.io`, and zeroes that array after terminal close or any open failure. `:app` disables backup; the wrapped passphrase file is not included in device or cloud backup.
 
 **Trust-root pinning.** Release builds require the Gradle property `valenceTrustRootPublicKey`, containing the Base64-encoded serialized Signal EC public key. Release tasks reject a missing or malformed value; there is no release placeholder. Debug builds may omit it during development, in which case certificate validation fails explicitly at runtime. Tests provide ceremony-generated trust roots through the `TrustRootProvider` interface.
+
+**HTTP transport.** The Android client uses OkHttp 5.5.1 under the project's AGPL-3.0-compatible dependency policy; MockWebServer 5.5.1 is test-only. Release builds require an HTTPS `valenceApiBaseUrl`; cleartext is disabled by the main manifest. Debug builds may use the emulator's local host through a debug-only network security configuration. Optional SPKI pins are configured in the app and consumed inside `:core:network`. The anonymous and authenticated executors are structurally separate so a JWT cannot reach send or prekey-fetch requests.
 
 **Supply chain.** Dependencies are pinned through version catalogs. The server build has Gradle dependency verification metadata; `android/gradle/verification-metadata.xml` is not present, so Android artifact checksums are not yet enforced by Gradle dependency verification. Adding and reviewing Android verification metadata is a supply-chain action required before release. libsignal is the highest-risk dependency: both the Android and server builds pin it to the exact version 0.108.7, its official archives are inspected, desktop native libraries are excluded from the APK, and upgrades happen only through a reviewed pull request that includes a reading of its changelog. The Android archive contains Android ABI `libsignal_jni.so` libraries and `libsignal_jni_testing.so`; the JVM archive contains desktop native libraries that must not be packaged in the APK. `libsignal-android` requires core library desugaring; the app enables it with `com.android.tools:desugar_jdk_libs:2.1.5`. libsignal is published for Signal's own use and its use outside Signal is not supported upstream. Valence contains that risk by confining it behind the `:core:crypto` interfaces.
 
@@ -1227,3 +1249,37 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 - Supersession notices are hints verified against PostgreSQL. Stale sockets do not confirm unacknowledged messages, which remain available for replay by the replacement connection.
 - Expiry purging is coordinated with a non-blocking PostgreSQL transaction-level advisory lock.
 - Redis startup and connectivity are optional for message correctness; deployment security, connection budgeting, mixed-version rollout, and Redis 8 AGPLv3 use are recorded.
+
+## Appendix S: Baseline Multi-Instance Load Harness
+
+- Added an opt-in load/soak environment with two Ktor instances, HAProxy, PostgreSQL 17, Redis 8, and containerized k6.
+- The harness exercises soak, graceful shutdown, Redis outage recovery, socket-generation fencing, quota behavior, expiry-purge coordination, and WebSocket memory calibration without changing application modules.
+
+## Appendix T: Server Drain and Hikari Observability
+
+- Added bounded shutdown draining and readiness behavior, with active/idle/total/max Hikari gauges, waiting-thread gauges, acquisition counters, and timeout counters.
+- Metrics remain aggregate and label-bounded; no mailbox identifiers, credentials, or message content are exposed.
+
+## Appendix U: Kyber One-Time Prekeys and Wire Version 2
+
+- Added signed one-time Kyber prekeys, one-time consumption with last-resort fallback, and protocol version 2 DTOs and golden fixtures.
+- Kyber IDs share a namespace with the last-resort key; consumed one-time keys are removed only in the same transaction that stores the inbound message and updated session.
+
+## Appendix V: Delivery-Key Rotation
+
+- Added authenticated `PUT /v1/keys/delivery` with idempotent replacement of the stored delivery-key hash.
+- Bundle fetch and anonymous send validate the key under the same mailbox lock as their state changes, so an old key cannot consume prekeys or enqueue messages after rotation commits.
+- Contact notification remains an encrypted client-message responsibility.
+
+## Appendix W: Android Slices 1–4b
+
+- Added the Android multi-module foundation and architecture enforcement, then introduced libsignal-backed crypto ports and Android Keystore wrapping behind `:core:crypto`.
+- Added SQLCipher persistence, Room-backed operation-scoped Signal state snapshots, atomic message/session/outbox commits, passphrase ownership and zeroization, and release trust-root configuration.
+- Desktop libsignal native resources are excluded from the APK; protocol and server builds remain independent of Android implementations.
+
+## Appendix X: Android Slice 5 Auth, Networking, and Key Lifecycle
+
+- Added OkHttp-based authenticated and anonymous API pipelines, release HTTPS validation, optional certificate pinning, raw wire-version validation, and golden-fixture/HTTP credential-separation tests.
+- Added core-model authentication contracts, auth feature state/use cases, one-hour in-memory JWT refresh, registration recovery, sender-certificate validation, prekey replenishment and rotation, and delivery-key rotation persistence.
+- Room schema version 3 persists mailbox/registration state, pending delivery-key candidates, and monotonic per-namespace prekey ID counters; migration `2 → 3` seeds the counters from existing records.
+- `:core:data` implements repository orchestration without depending on `:features:auth:api`; `:core:network` alone maps protocol DTOs, and features cannot import network or data infrastructure.

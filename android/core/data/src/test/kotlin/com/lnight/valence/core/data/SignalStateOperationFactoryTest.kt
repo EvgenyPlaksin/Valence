@@ -137,7 +137,10 @@ class SignalStateOperationFactoryTest {
                         listOf(PublicPreKey(3, CryptoBytes(byteArrayOf(15)), CryptoBytes(byteArrayOf(16)))),
                 )
 
-            assertEquals(SignalStateCommitResult.Committed, operation.persistRegistrationMaterial(material))
+            assertEquals(
+                SignalStateCommitResult.Committed,
+                operation.persistRegistrationMaterial(material, mailboxId.value, CryptoBytes(byteArrayOf(21))),
+            )
             val saved = database.keyStore.registrationKeySet
             assertEquals(41, saved?.registrationId)
             assertEquals(KyberPreKeyRole.LastResort, saved?.kyberPreKeys?.first()?.role)
@@ -237,6 +240,32 @@ class SignalStateOperationFactoryTest {
     private class FakeKeyStore : LocalKeyStore {
         var registrationKeySet: RegistrationKeySetStorage? = null
 
+        override suspend fun getAccountState(): com.lnight.valence.core.database.AccountStateStorage? = null
+
+        override suspend fun persistRegistrationState(
+            mailboxId: String,
+            registrationState: com.lnight.valence.core.database.RegistrationState,
+        ) = Unit
+
+        override suspend fun updateRegistrationState(
+            registrationState: com.lnight.valence.core.database.RegistrationState,
+        ) = Unit
+
+        override suspend fun reservePreKeyIds(
+            namespace: com.lnight.valence.core.database.PreKeyNamespace,
+            count: Int,
+        ): com.lnight.valence.core.database.PreKeyIdReservation =
+            com.lnight.valence.core.database.PreKeyIdReservation
+                .Reserved((1..count).toList())
+
+        override suspend fun setPendingDeliveryKey(
+            key: ImmutableBytes?,
+            hash: ImmutableBytes?,
+            createdAtMillis: Long?,
+        ) = Unit
+
+        override suspend fun promotePendingDeliveryKey() = Unit
+
         override suspend fun getIdentityKey(): IdentityKeyStorage? = null
 
         override suspend fun putIdentityKey(key: IdentityKeyStorage) = Unit
@@ -263,6 +292,27 @@ class SignalStateOperationFactoryTest {
         override suspend fun putOneTimeKyberPreKeys(preKeys: List<KyberPreKeyStorage>) = Unit
 
         override suspend fun putOneTimePreKeys(preKeys: List<OneTimePreKeyStorage>) = Unit
+
+        override suspend fun markOneTimePreKeysUploaded(preKeyIds: List<Int>) = Unit
+
+        override suspend fun markOneTimeKyberPreKeysUploaded(preKeyIds: List<Int>) = Unit
+
+        override suspend fun replaceSignedKeyPair(
+            signedPreKey: SignedPreKeyStorage,
+            lastResortKyberPreKey: KyberPreKeyStorage,
+            retiredAtMillis: Long,
+        ) = Unit
+
+        override suspend fun putPendingSignedKeyPair(
+            signedPreKey: SignedPreKeyStorage,
+            lastResortKyberPreKey: KyberPreKeyStorage,
+        ) = Unit
+
+        override suspend fun activateSignedKeyPair(
+            signedPreKeyId: Int,
+            kyberPreKeyId: Int,
+            retiredAtMillis: Long,
+        ) = Unit
 
         override suspend fun getOneTimePreKey(preKeyId: Int): OneTimePreKeyStorage? = null
 

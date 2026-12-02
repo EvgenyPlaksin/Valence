@@ -9,7 +9,11 @@ android {
 
 dependencies {
     implementation(project(":core:model"))
+    implementation(project(":core:common"))
     implementation("com.lnight.valence:protocol")
+    implementation(libs.okhttp)
 
     testImplementation(libs.junit)
+    testImplementation(libs.mockwebserver3)
+    testImplementation(testFixtures("com.lnight.valence:protocol"))
 }

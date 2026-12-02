@@ -1,7 +1,10 @@
 package com.lnight.valence.core.data
 
+import com.lnight.valence.core.crypto.CryptoBytes
 import com.lnight.valence.core.crypto.RegistrationKeyMaterial
 import com.lnight.valence.core.crypto.SignalStateStore
+import com.lnight.valence.core.database.PreKeyIdReservation
+import com.lnight.valence.core.database.PreKeyNamespace
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageId
@@ -46,7 +49,16 @@ interface SignalStateOperationFactory {
 interface SignalStateOperation : AutoCloseable {
     val stateStore: SignalStateStore
 
-    suspend fun persistRegistrationMaterial(material: RegistrationKeyMaterial): SignalStateCommitResult
+    suspend fun reservePreKeyIds(
+        namespace: PreKeyNamespace,
+        count: Int,
+    ): PreKeyIdReservation
+
+    suspend fun persistRegistrationMaterial(
+        material: RegistrationKeyMaterial,
+        mailboxId: String,
+        deliveryKey: CryptoBytes,
+    ): SignalStateCommitResult
 
     suspend fun commitInbound(message: Message): SignalStateCommitResult
 

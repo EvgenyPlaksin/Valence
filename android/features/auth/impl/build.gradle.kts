@@ -1,5 +1,5 @@
 plugins {
-    id("valence.android.compose")
+    id("valence.android.library")
     id("valence.android.hilt")
 }
 

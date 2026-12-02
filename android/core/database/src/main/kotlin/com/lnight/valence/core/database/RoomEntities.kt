@@ -192,3 +192,16 @@ internal data class RegistrationIdEntity(
     @PrimaryKey val id: Int = 1,
     @ColumnInfo(name = "registration_id") val registrationId: Int,
 )
+
+@Entity(tableName = "account_state")
+internal data class AccountStateEntity(
+    @PrimaryKey val id: Int = 1,
+    @ColumnInfo(name = "mailbox_id") val mailboxId: String?,
+    @ColumnInfo(name = "registration_state") val registrationState: String,
+    @ColumnInfo(name = "next_signed_prekey_id") val nextSignedPreKeyId: Long,
+    @ColumnInfo(name = "next_one_time_prekey_id") val nextOneTimePreKeyId: Long,
+    @ColumnInfo(name = "next_kyber_prekey_id") val nextKyberPreKeyId: Long,
+    @ColumnInfo(name = "pending_delivery_key") val pendingDeliveryKey: ByteArray?,
+    @ColumnInfo(name = "pending_delivery_key_hash") val pendingDeliveryKeyHash: ByteArray?,
+    @ColumnInfo(name = "pending_delivery_key_created_at") val pendingDeliveryKeyCreatedAt: Long?,
+)

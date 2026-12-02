@@ -24,7 +24,10 @@ import com.lnight.valence.core.database.KyberPreKeyStorage
 import com.lnight.valence.core.database.LocalKeyStore
 import com.lnight.valence.core.database.MessageMutationResult
 import com.lnight.valence.core.database.OneTimePreKeyStorage
+import com.lnight.valence.core.database.PreKeyIdReservation
+import com.lnight.valence.core.database.PreKeyNamespace
 import com.lnight.valence.core.database.RegistrationKeySetStorage
+import com.lnight.valence.core.database.RegistrationState
 import com.lnight.valence.core.database.SignalSessionStorage
 import com.lnight.valence.core.database.ValenceDatabase
 import com.lnight.valence.core.database.ValenceDatabaseProvider
@@ -217,7 +220,19 @@ private class Operation(
             return store
         }
 
-    override suspend fun persistRegistrationMaterial(material: RegistrationKeyMaterial): SignalStateCommitResult =
+    override suspend fun reservePreKeyIds(
+        namespace: PreKeyNamespace,
+        count: Int,
+    ): PreKeyIdReservation =
+        withContext(dispatchers.io) {
+            database.keyStore.reservePreKeyIds(namespace, count)
+        }
+
+    override suspend fun persistRegistrationMaterial(
+        material: RegistrationKeyMaterial,
+        mailboxId: String,
+        deliveryKey: CryptoBytes,
+    ): SignalStateCommitResult =
         try {
             withContext(dispatchers.io) {
                 val identityPair =
@@ -268,6 +283,8 @@ private class Operation(
                         kyberPreKeys = wrappedKyber,
                         oneTimePreKeys = oneTimePreKeys,
                         retiredAtMillis = material.createdAtMillis,
+                        mailboxId = mailboxId,
+                        deliveryKey = ImmutableBytes(deliveryKey.copyBytes()),
                     ),
                 )
                 SignalStateCommitResult.Committed

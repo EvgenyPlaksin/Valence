@@ -44,6 +44,7 @@ internal class ValenceDatabaseImpl(
             roomDatabase,
             roomDatabase.keyDao(),
             roomDatabase.registrationIdDao(),
+            roomDatabase.accountStateDao(),
         )
     override val sessionStore: LocalSessionStore = SessionStoreImpl(roomDatabase.sessionDao())
     override val contactStore: LocalContactStore =
@@ -75,7 +76,160 @@ internal class KeyStoreImpl(
     private val roomDatabase: RoomValenceDatabase,
     private val dao: KeyDao,
     private val registrationIdDao: RegistrationIdDao,
+    private val accountStateDao: AccountStateDao,
 ) : LocalKeyStore {
+    override suspend fun getAccountState(): AccountStateStorage? = accountStateDao.get()?.toStorage()
+
+    override suspend fun persistRegistrationState(
+        mailboxId: String,
+        registrationState: RegistrationState,
+    ) {
+        roomDatabase.withTransaction {
+            val existing = accountStateDao.get()
+            accountStateDao.put(
+                (
+                    existing ?: AccountStateEntity(
+                        mailboxId = null,
+                        registrationState = RegistrationState.Unregistered.name,
+                        nextSignedPreKeyId = 1,
+                        nextOneTimePreKeyId = 1,
+                        nextKyberPreKeyId = 1,
+                        pendingDeliveryKey = null,
+                        pendingDeliveryKeyHash = null,
+                        pendingDeliveryKeyCreatedAt = null,
+                    )
+                ).copy(mailboxId = mailboxId, registrationState = registrationState.name),
+            )
+        }
+    }
+
+    override suspend fun updateRegistrationState(registrationState: RegistrationState) {
+        accountStateDao.updateRegistrationState(registrationState.name)
+    }
+
+    override suspend fun reservePreKeyIds(
+        namespace: PreKeyNamespace,
+        count: Int,
+    ): PreKeyIdReservation = accountStateDao.reserve(namespace, count)
+
+    override suspend fun setPendingDeliveryKey(
+        key: ImmutableBytes?,
+        hash: ImmutableBytes?,
+        createdAtMillis: Long?,
+    ) {
+        accountStateDao.setPendingDeliveryKey(key?.copyBytes(), hash?.copyBytes(), createdAtMillis)
+    }
+
+    override suspend fun promotePendingDeliveryKey() {
+        roomDatabase.withTransaction {
+            val account = accountStateDao.get() ?: return@withTransaction
+            val pending = account.pendingDeliveryKey ?: return@withTransaction
+            val createdAt = account.pendingDeliveryKeyCreatedAt ?: return@withTransaction
+            dao.insertDeliveryKey(DeliveryKeyEntity(id = 1, keyBytes = pending, createdAtMillis = createdAt))
+            accountStateDao.setPendingDeliveryKey(null, null, null)
+        }
+    }
+
+    override suspend fun replaceSignedKeyPair(
+        signedPreKey: SignedPreKeyStorage,
+        lastResortKyberPreKey: KyberPreKeyStorage,
+        retiredAtMillis: Long,
+    ) {
+        roomDatabase.withTransaction {
+            dao.retireActiveSignedPreKeys(retiredAtMillis)
+            dao.insertSignedPreKey(
+                SignedPreKeyEntity(
+                    preKeyId = signedPreKey.preKeyId,
+                    publicKey = signedPreKey.publicKey.copyBytes(),
+                    wrappedPrivateKey = signedPreKey.wrappedPrivateKey.copyBytes(),
+                    wrapIv = signedPreKey.wrapIv.copyBytes(),
+                    signature = signedPreKey.signature.copyBytes(),
+                    createdAtMillis = signedPreKey.createdAtMillis,
+                    retiredAtMillis = null,
+                ),
+            )
+            dao.replaceLastResortKyberPreKey(
+                KyberPreKeyEntity(
+                    preKeyId = lastResortKyberPreKey.preKeyId,
+                    publicKey = lastResortKyberPreKey.publicKey.copyBytes(),
+                    wrappedPrivateKey = lastResortKyberPreKey.wrappedPrivateKey.copyBytes(),
+                    wrapIv = lastResortKyberPreKey.wrapIv.copyBytes(),
+                    signature = lastResortKyberPreKey.signature.copyBytes(),
+                    role = KyberPreKeyRole.LastResort.ordinal,
+                    uploaded = 1,
+                    createdAtMillis = lastResortKyberPreKey.createdAtMillis,
+                    retiredAtMillis = null,
+                ),
+                retiredAtMillis,
+            )
+        }
+    }
+
+    override suspend fun putPendingSignedKeyPair(
+        signedPreKey: SignedPreKeyStorage,
+        lastResortKyberPreKey: KyberPreKeyStorage,
+    ) {
+        roomDatabase.withTransaction {
+            dao.insertSignedPreKey(
+                SignedPreKeyEntity(
+                    preKeyId = signedPreKey.preKeyId,
+                    publicKey = signedPreKey.publicKey.copyBytes(),
+                    wrappedPrivateKey = signedPreKey.wrappedPrivateKey.copyBytes(),
+                    wrapIv = signedPreKey.wrapIv.copyBytes(),
+                    signature = signedPreKey.signature.copyBytes(),
+                    createdAtMillis = signedPreKey.createdAtMillis,
+                    retiredAtMillis = Long.MIN_VALUE,
+                ),
+            )
+            dao.insertKyberPreKey(
+                KyberPreKeyEntity(
+                    preKeyId = lastResortKyberPreKey.preKeyId,
+                    publicKey = lastResortKyberPreKey.publicKey.copyBytes(),
+                    wrappedPrivateKey = lastResortKyberPreKey.wrappedPrivateKey.copyBytes(),
+                    wrapIv = lastResortKyberPreKey.wrapIv.copyBytes(),
+                    signature = lastResortKyberPreKey.signature.copyBytes(),
+                    role = KyberPreKeyRole.LastResort.ordinal,
+                    uploaded = 0,
+                    createdAtMillis = lastResortKyberPreKey.createdAtMillis,
+                    retiredAtMillis = Long.MIN_VALUE,
+                ),
+            )
+        }
+    }
+
+    override suspend fun activateSignedKeyPair(
+        signedPreKeyId: Int,
+        kyberPreKeyId: Int,
+        retiredAtMillis: Long,
+    ) {
+        roomDatabase.withTransaction {
+            dao.retireActiveSignedPreKeys(retiredAtMillis)
+            dao.retireActiveLastResortKyberPreKeys(retiredAtMillis)
+            dao.activateSignedPreKey(signedPreKeyId)
+            dao.activateLastResortKyberPreKey(kyberPreKeyId)
+        }
+    }
+
+    override suspend fun markOneTimePreKeysUploaded(preKeyIds: List<Int>) {
+        if (preKeyIds.isNotEmpty()) dao.markOneTimePreKeysUploaded(preKeyIds)
+    }
+
+    override suspend fun markOneTimeKyberPreKeysUploaded(preKeyIds: List<Int>) {
+        if (preKeyIds.isNotEmpty()) dao.markOneTimeKyberPreKeysUploaded(preKeyIds)
+    }
+
+    private fun AccountStateEntity.toStorage(): AccountStateStorage =
+        AccountStateStorage(
+            mailboxId = mailboxId,
+            registrationState = RegistrationState.valueOf(registrationState),
+            nextSignedPreKeyId = nextSignedPreKeyId,
+            nextOneTimePreKeyId = nextOneTimePreKeyId,
+            nextKyberPreKeyId = nextKyberPreKeyId,
+            pendingDeliveryKey = pendingDeliveryKey?.let(::ImmutableBytes),
+            pendingDeliveryKeyHash = pendingDeliveryKeyHash?.let(::ImmutableBytes),
+            pendingDeliveryKeyCreatedAtMillis = pendingDeliveryKeyCreatedAt,
+        )
+
     override suspend fun getIdentityKey(): IdentityKeyStorage? {
         val entity = dao.getIdentityKey() ?: return null
         return IdentityKeyStorage(
@@ -106,6 +260,7 @@ internal class KeyStoreImpl(
         registrationIdDao.putRegistrationId(RegistrationIdEntity(registrationId = registrationId))
     }
 
+    @Suppress("LongMethod")
     override suspend fun putRegistrationKeySet(keys: RegistrationKeySetStorage) {
         roomDatabase.withTransaction {
             dao.insertIdentityKey(
@@ -159,6 +314,34 @@ internal class KeyStoreImpl(
                         uploaded = if (key.uploaded) 1 else 0,
                     )
                 },
+            )
+            dao.insertDeliveryKey(
+                DeliveryKeyEntity(
+                    id = 1,
+                    keyBytes = keys.deliveryKey.copyBytes(),
+                    createdAtMillis = keys.retiredAtMillis,
+                ),
+            )
+            val currentAccountState = accountStateDao.get()
+            accountStateDao.put(
+                (
+                    currentAccountState ?: AccountStateEntity(
+                        mailboxId = null,
+                        registrationState = RegistrationState.Unregistered.name,
+                        nextSignedPreKeyId = 1,
+                        nextOneTimePreKeyId = 1,
+                        nextKyberPreKeyId = 1,
+                        pendingDeliveryKey = null,
+                        pendingDeliveryKeyHash = null,
+                        pendingDeliveryKeyCreatedAt = null,
+                    )
+                ).copy(
+                    mailboxId = keys.mailboxId,
+                    registrationState = RegistrationState.Pending.name,
+                    pendingDeliveryKey = null,
+                    pendingDeliveryKeyHash = null,
+                    pendingDeliveryKeyCreatedAt = null,
+                ),
             )
         }
     }
