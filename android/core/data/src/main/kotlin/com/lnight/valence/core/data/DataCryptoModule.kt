@@ -1,9 +1,11 @@
 package com.lnight.valence.core.data
 
+import com.lnight.valence.core.common.IdGenerator
 import com.lnight.valence.core.database.DatabasePassphraseProvider
 import com.lnight.valence.core.model.repository.AuthRepository
 import com.lnight.valence.core.model.repository.ContactRepository
 import com.lnight.valence.core.model.repository.IdentityChangeObserver
+import com.lnight.valence.core.model.repository.InboundConnectionController
 import com.lnight.valence.core.model.repository.MessageRepository
 import com.lnight.valence.core.model.repository.OutboundDrainCoordinator
 import com.lnight.valence.core.model.repository.SessionRepository
@@ -15,6 +17,7 @@ import dagger.hilt.components.SingletonComponent
 
 @Module
 @InstallIn(SingletonComponent::class)
+@Suppress("TooManyFunctions")
 internal abstract class DataCryptoModule {
     @Binds
     abstract fun bindDatabasePassphraseProvider(
@@ -39,7 +42,10 @@ internal abstract class DataCryptoModule {
     abstract fun bindSessionRepository(implementation: SessionRepositoryImpl): SessionRepository
 
     @Binds
-    abstract fun bindIdentityChangeObserver(implementation: SessionRepositoryImpl): IdentityChangeObserver
+    abstract fun bindIdentityChangeObserver(implementation: IdentityChangeEventHub): IdentityChangeObserver
+
+    @Binds
+    abstract fun bindInboundQuarantineReplayer(implementation: InboundFrameProcessor): InboundQuarantineReplayer
 
     @Binds
     abstract fun bindMessageRepository(implementation: MessageRepositoryImpl): MessageRepository
@@ -48,7 +54,15 @@ internal abstract class DataCryptoModule {
     abstract fun bindOutboundDrainCoordinator(implementation: OutboundDrainCoordinatorImpl): OutboundDrainCoordinator
 
     @Binds
+    abstract fun bindInboundConnectionController(
+        implementation: InboundConnectionControllerImpl,
+    ): InboundConnectionController
+
+    @Binds
     abstract fun bindContactIdentifierGenerator(
         implementation: UuidContactIdentifierGenerator,
     ): ContactIdentifierGenerator
+
+    @Binds
+    abstract fun bindIdGenerator(implementation: UuidIdGenerator): IdGenerator
 }

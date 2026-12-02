@@ -35,6 +35,9 @@ internal interface KeyDao {
     @Query("SELECT * FROM kyber_prekey WHERE prekey_id = :preKeyId")
     suspend fun getKyberPreKey(preKeyId: Int): KyberPreKeyEntity?
 
+    @Query("SELECT * FROM kyber_prekey WHERE prekey_id = :preKeyId AND role = 1")
+    suspend fun getOneTimeKyberPreKey(preKeyId: Int): KyberPreKeyEntity?
+
     @Query("SELECT * FROM kyber_prekey")
     suspend fun getKyberPreKeys(): List<KyberPreKeyEntity>
 

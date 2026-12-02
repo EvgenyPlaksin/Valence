@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1.20 |
+| **Status** | Draft v1.21 |
 | **Scope** | System contracts, module boundaries, data design, concurrency model |
 | **Out of scope** | Application code, UI design, push-notification vendor integration |
 | **Audience** | Maintainers, security reviewers, contributors |
@@ -161,7 +161,7 @@ The server is restricted to the following operations on message traffic:
 - **Inner layer:** a libsignal session message (a pre-key message or an ordinary message) encrypted for the recipient's session.
 - **Outer layer:** sealed to the recipient's identity key. It contains the sender certificate and the inner message. Only the recipient can open it, and opening it reveals the sender's mailbox ID and identity key to the recipient and to nobody else.
 
-**Sender certificates.** A mailbox obtains a certificate with `GET /v1/sender-certificate` (JWT-authenticated). The certificate binds the mailbox ID and the identity key, expires after 24 hours, and is signed by a server certificate key chained to a trust root whose public key is pinned in the client. Recipients reject envelopes whose certificate is missing, expired, invalidly signed, or whose identity key does not match the session.
+**Sender certificates.** A mailbox obtains a certificate with `GET /v1/sender-certificate` (JWT-authenticated). The certificate binds the mailbox ID and the identity key, expires after 24 hours, and is signed by a server certificate key chained to a trust root whose public key is pinned in the client. Recipients validate it at the delivery's authenticated `serverTs`, not at local receipt time, so an offline recipient can accept a message that was valid when enqueued within the 30-day inbox TTL. A missing, expired-at-`serverTs`, or invalidly signed certificate is rejected; a changed identity is surfaced only after the certificate signature is verified.
 
 **Certificate format and keys.** A sender certificate is libsignal's `SenderCertificate`. Its sender identifier is the UUID form of the mailbox ID, its device id is the fixed value 1 in v1, its identity key is the key stored for the mailbox, and its expiry is 24 hours after issue in Unix milliseconds. The chain has three levels: a trust root key pair, a server certificate, and the sender certificates. The trust root private key is kept offline and never reaches the server. It signs one server certificate, which carries a key id and the server's certificate signing public key. The server holds only the serialised server certificate and the signing private key, configured as `VALENCE_SERVER_CERTIFICATE` and `VALENCE_CERTIFICATE_KEY`, and it signs every sender certificate with that key. The server refuses to start if the signing key does not match the key inside the server certificate. The client pins the trust root public key. A new server signing key needs only a new server certificate signed offline by the trust root, with no app update. Replacing the trust root requires an app update. `GET /v1/sender-certificate` answers `200` with `{ v, certificate, expiresAt }`, and `401` when the token is missing, invalid, or expired or when its mailbox no longer exists.
 
@@ -713,7 +713,8 @@ CREATE TABLE signal_session (
     record_blob       BLOB    NOT NULL,
     record_iv         BLOB    NOT NULL,
     record_version    INTEGER NOT NULL,
-    updated_at        INTEGER NOT NULL
+    updated_at        INTEGER NOT NULL,
+    session_revision  INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE delivery_key (
@@ -801,6 +802,25 @@ CREATE TABLE sync_cursor (
     last_confirmed_seq INTEGER NOT NULL
 );
 
+CREATE TABLE inbound_disposition (
+    server_seq   INTEGER PRIMARY KEY,
+    disposition  INTEGER NOT NULL,
+    created_at   INTEGER NOT NULL
+);
+
+CREATE TABLE quarantined_inbound (
+    server_seq        INTEGER PRIMARY KEY,
+    sender_mailbox_id TEXT    NOT NULL,
+    server_ts         INTEGER NOT NULL,
+    envelope          BLOB    NOT NULL,
+    reason            INTEGER NOT NULL,
+    expires_at        INTEGER NOT NULL
+);
+
+CREATE UNIQUE INDEX index_quarantined_inbound_sender_mailbox_id_server_seq
+    ON quarantined_inbound (sender_mailbox_id, server_seq);
+CREATE INDEX index_quarantined_inbound_expires_at ON quarantined_inbound (expires_at);
+
 CREATE TABLE registration_id (
     id              INTEGER PRIMARY KEY CHECK (id = 1),
     registration_id INTEGER NOT NULL
@@ -824,6 +844,8 @@ Schema version 3 adds this singleton account row. Migration `2 → 3` starts acc
 Schema version 4 makes `contact.identity_key` nullable and adds `pending_identity_key`. Migration `3 → 4` preserves existing contacts and their session, conversation, message, and outbox rows; existing contacts with an identity key and legacy trust state `0` become `TOFU`. New invite imports keep the identity key absent until a signature-verified first session. A pending changed identity is never substituted for the pinned identity before explicit confirmation.
 
 Schema version 5 adds `contact.delivery_key_revision`, incremented atomically whenever a contact's delivery key changes, including invite re-import. Migration `4 → 5` also adds the unique index on `conversation.contact_id` and rebuilds `outbox` with the expanded state constraint. It preserves all existing rows and initializes the revision to 0. `outbox.state` is `0 = READY`, `1 = PAUSED_DELIVERY_KEY`, or `2 = PAUSED_IDENTITY_CHANGED`.
+
+Schema version 6 adds `signal_session.session_revision`, separate from `record_version`, and the durable `inbound_disposition` and bounded `quarantined_inbound` tables. Migration `5 → 6` initializes session revisions to 0 and marks already-stored inbound messages as settled dispositions. A sequence disposition is durable even when it is beyond a gap, but `sync_cursor.last_confirmed_seq` advances only across a contiguous sequence of settled frames. Quarantine is limited to 65,536 bytes per envelope, 200 rows total, 100 rows per sender, and 30 days. Invalid-certificate frames are never quarantined. Quarantined envelopes are replayed after identity confirmation or import of the matching sender invite.
 
 `direction`: `0 = INBOUND`, `1 = OUTBOUND`.
 `status`: `0 = PENDING`, `1 = SENT` (server accepted), `2 = DELIVERED`, `3 = READ`, `4 = FAILED`.
@@ -853,18 +875,7 @@ sealed interface InboundResult {
     data class IdentityChanged(val contactId: ContactId) : InboundResult
 }
 
-class UnsealedFrame(
-    val serverSeq: Long,
-    val senderMailboxId: MailboxId,
-    val innerMessage: ByteArray
-) {
-    val shardKey: Int get() = senderMailboxId.hashCode()
-}
-
-sealed interface UnsealResult {
-    data class Unsealed(val frame: UnsealedFrame) : UnsealResult
-    data class Rejected(val reason: UnsealFailure) : UnsealResult
-}
+enum class InboundDisposition { Stored, Duplicate, Rejected, Quarantined }
 ```
 
 ---
@@ -948,86 +959,45 @@ The health endpoint is never limited. A recipient mailbox bucket is charged only
 ### 4.2 Android Client: Pipeline Overview
 
 ```
-OkHttp WebSocket thread
-        │  callbackFlow
+Authenticated OkHttp WebSocket (JWT; 20 s ping)
+        │  sync.resume(last_confirmed_seq)
         ▼
-  Transport Flow<InboundFrame>                       Dispatchers.IO
-        │  buffer(capacity = 512, SUSPEND)
-        ▼
-  Frame Router ─────────────► control frames (error, ping)
+Frame decoder ──► ignore ServerFrame.Unknown; reject malformed/binary frames
         │
         ▼
-  Unseal (stateless, outer layer only)               Dispatchers.Default
-        │  senderMailboxId + inner message
-        ▼
-  Sharded Dispatch: hash(senderMailboxId) mod K
-        │
-   ┌────┴─────┬──────────┬──────────┐
-   ▼          ▼          ▼          ▼
- Channel₀  Channel₁   Channel₂   Channel₃                  one consumer coroutine per shard
-   │          │          │          │
-   ▼          ▼          ▼          ▼
- Decrypt → Persist(txn) → Emit domain event               Dispatchers.Default.limitedParallelism(K)
+Pre-decrypt settled-sequence check
         │
         ▼
- Batched delivery.confirm (debounced 250 ms)
+SealedSessionCipher.decrypt(K = 1, certificate time = serverTs)
+        │
+        ├── rejected/duplicate ──► durable disposition
+        ├── unknown sender ──────► bounded quarantine
+        ├── verified identity change ─► pending key + pause + quarantine + event
+        ▼
+Lazy on-demand key unwrap → message decode → Room transaction
+        │                         session_revision CAS; reload and retry on conflict
+        ▼
+Contiguous sync_cursor watermark → delivery.confirm (250 ms batch)
         │
         ▼
- Room Flow<List<Message>> ─► ViewModel (stateIn) ─► Compose     Main dispatcher only at collection
+Room Flow<List<Message>> ─► ViewModel (stateIn) ─► Compose
 ```
 
 ### 4.3 Stage Details
 
-**Ingestion.** The transport exposes inbound frames as a cold `Flow` built with `callbackFlow`. The OkHttp listener uses `trySend` into a buffered channel and closes the flow on failure, which drives reconnection logic in the `ConnectionManager`.
+**Ingestion.** The authenticated socket upgrades with the current bearer token. A `401` causes one single-flight token refresh and one retry. On each successful connection the client sends exactly one `sync.resume` using `sync_cursor.last_confirmed_seq`. A 20-second OkHttp ping detects dead peers and the server closes after 40 seconds without a pong. The client ignores `ServerFrame.Unknown`, validates raw integer versions for `message.deliver` and `error`, and reconnects on malformed text or binary frames without advancing the cursor. Backoff uses full jitter, caps at 60 seconds, and resets after 30 seconds of stability.
 
-**Unsealing.** The outer Sealed Sender layer is opened with the recipient's identity key. In libsignal 0.108.7, the public `SealedSessionCipher.decrypt` API verifies the sender certificate, opens the outer layer, and decrypts the inner session message as one operation; it does not expose a separate public unseal operation. The pipeline therefore runs with K = 1 (fully sequential) until libsignal exposes that split. Frames whose outer layer or sender certificate is invalid are recorded as failures and confirmed, so the server can delete them.
+**Sequential unsealing.** In libsignal 0.108.7, `SealedSessionCipher.decrypt` verifies the sender certificate, opens the outer envelope, and decrypts the inner session message in one operation. It does not expose the sender mailbox before decryption, so inbound processing remains K = 1. The certificate validator receives the authenticated `serverTs`, not local receipt time; a certificate that was valid when the server accepted the message remains valid when an offline recipient receives it later.
 
-**Ordered parallelism.** A Double Ratchet session is a strict state machine, so messages from the same contact must be decrypted **sequentially**, while different contacts can proceed in parallel. The pipeline therefore shards by sender mailbox: a stable hash selects one of K worker channels (K = `min(cores, 4)`). Within a shard, ordering is preserved; across shards, work is concurrent. A global `Mutex` is deliberately avoided.
+Before decrypting, the pipeline skips any sequence with a durable settled disposition. The operation snapshot loads wrapped session/prekey rows from Room and unwraps a particular session or prekey only when libsignal requests its ID. It tracks mutated sessions and exact consumed EC/Kyber one-time prekey IDs. A consumed Kyber key with `role = 0` (last-resort) is never deleted.
 
-```kotlin
-class InboundPipeline @Inject constructor(
-    private val dispatchers: DispatcherProvider,
-    private val unsealer: InboundUnsealer,
-    private val decryptor: InboundDecryptor,
-    private val ledger: MessageLedger,
-    private val confirmations: ConfirmationBatcher,
-    @InboundShardCount private val shardCount: Int
-) {
-    private val shards = List(shardCount) { Channel<UnsealedFrame>(capacity = 128) }
+**Concurrency and ordered persistence.** Since the sender is not known before `decrypt`, inbound processing cannot take the per-contact lock before snapshot loading. Instead, the snapshot includes `session_revision`; the commit takes the shared per-contact lock and compares that revision in the final Room transaction. A mismatch discards the entire snapshot, reloads current wrapped state, and retries. Outbound sealing and session setup use the same lock. No stale snapshot can overwrite a newer ratchet state.
 
-    fun start(scope: CoroutineScope, frames: Flow<InboundFrame>) {
-        shards.forEach { channel -> scope.launch(dispatchers.default) { consume(channel) } }
-        scope.launch(dispatchers.default) {
-            frames
-                .buffer(512)
-                .collect { frame -> route(frame) }
-        }
-    }
+**Atomic persistence and failure disposition.** A successful valid decrypt is committed in one Room transaction: CAS-write the wrapped advanced `signal_session`, delete consumed one-time EC/Kyber prekeys, transition `PENDING_TOFU` to `TOFU` after the first validated identity, lazily create/update the conversation, idempotently insert by `message_id` and unique inbound `server_seq`, store a durable sequence disposition, and advance `sync_cursor` only over a contiguous settled prefix. A duplicate `message_id` or invalid decoded plaintext after a valid decrypt still commits the advanced ratchet and consumed-key deletions; the rejected/duplicate message body is not inserted. Any failed transaction rolls back all state.
 
-    private suspend fun route(frame: InboundFrame) {
-        when (val result = unsealer.unseal(frame)) {
-            is UnsealResult.Unsealed -> shards[result.frame.shardKey.mod(shardCount)].send(result.frame)
-            is UnsealResult.Rejected -> {
-                ledger.recordRejected(frame, result.reason)
-                confirmations.record(frame.serverSeq)
-            }
-        }
-    }
+Unknown senders and verified identity changes are stored in bounded quarantine, at most 64 KiB per envelope, 200 rows total, 100 per sender, with 30-day expiry. Invalid-certificate envelopes are never quarantined. `IdentityChanged` is emitted and the contact is marked `CHANGED` only after libsignal has verified the sender certificate signature; that transition also stores `pending_identity_key` and pauses the contact's outbox. Quarantined messages are replayed after identity confirmation or the matching invite is imported.
 
-    private suspend fun consume(channel: Channel<UnsealedFrame>) {
-        for (frame in channel) {
-            when (val result = decryptor.decryptAndPersist(frame)) {
-                is InboundResult.Stored,
-                is InboundResult.Duplicate -> confirmations.record(frame.serverSeq)
-                is InboundResult.DecryptionFailed,
-                is InboundResult.IdentityChanged -> ledger.recordFailure(frame, result)
-            }
-        }
-    }
-}
-```
-
-**Atomic persistence.** `:core:data` opens an operation-scoped state snapshot, loads and unwraps its records on `DispatcherProvider.io`, and passes the in-memory `SignalStateStore` to synchronous libsignal operations. After success, it wraps updated records on `DispatcherProvider.io` and commits them with the corresponding Room operation. Inbound persistence is one Room transaction containing: write the advanced session record, delete any consumed one-time EC or Kyber prekey (never the retained last-resort Kyber key), insert the message (idempotent on `message_id`), update the conversation summary, and advance `sync_cursor`. If any step fails the transaction rolls back and the snapshot is discarded. A replayed envelope is rejected by the ratchet and reported as `Duplicate`. Confirmation is sent to the server **only after commit**.
+The server's `delivery.confirm(upToServerSeq)` is cumulative, so a later successful frame may not confirm past an unresolved lower sequence. Durable dispositions beyond a gap are retained; only a contiguous watermark is sent. Invalid-certificate or malformed plaintext frames receive a durable rejected disposition so they do not replay forever, while retryable local failures and CAS conflicts do not advance the watermark. Confirmation is sent only after the Room commit.
 
 Session establishment uses the same operation-scoped snapshot rule. It commits the wrapped session, the first signature-verified identity key and `TOFU` state, and the lazily created conversation in one transaction. If a session already exists, bundle fetching is skipped so a contact's one-time prekeys are not needlessly consumed. Changed identity confirmation atomically promotes the expected pending identity, deletes the stale session, clears the candidate, and stores either `TOFU` with no safety hash or `VERIFIED` with the SHA-256 hash of the scannable safety fingerprint.
 
@@ -1313,3 +1283,11 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 - The shared foreground/WorkManager drain coordinator serializes by contact with session setup, calls `SealedSender.seal` once, and commits the advanced session and envelope atomically.
 - Anonymous sends enforce the 64 KiB envelope limit, use a 30-day TTL and no JWT, and validate response versions. Retries reuse persisted ciphertext with bounded jittered backoff; delivery-key 401 handling is revision-guarded and changed identities pause queued sends.
 - WorkManager schedules connected-only retries without placing credentials or message content in WorkData. Encrypted delivery-key rotation notices remain outside this slice.
+
+## Appendix AA: Android Slice 8 Inbound Delivery
+
+- Added the authenticated `/v1/socket` transport with one JWT refresh retry, raw-version validation, `sync.resume`, unknown-server-frame ignoring, full-jitter reconnect backoff, and application-scoped connection state.
+- Slice 8 uses sequential `K = 1` inbound processing because libsignal 0.108.7 exposes certificate validation, outer Sealed Sender opening, and inner ratchet decryption through one `SealedSessionCipher.decrypt` call. Certificate validation uses `serverTs`, so offline delivery remains valid for inbox messages accepted within the certificate and 30-day TTL windows.
+- Added operation snapshots for lazy key unwrapping, shared per-contact locks, and `session_revision` CAS conflict retry. Room commits advanced sessions, consumed EC/one-time-Kyber deletions, trust transitions, messages, conversations, dispositions, and the contiguous sync cursor in one transaction.
+- Added schema version 6 with `session_revision`, durable sequence dispositions, and bounded quarantine. Quarantine stores at most 200 envelopes, 100 per sender, 64 KiB per envelope, and 30 days; invalid certificates are never quarantined. Replays occur after identity confirmation or matching invite import.
+- Contiguous confirmation never crosses an unresolved server sequence. Duplicate `messageId`, duplicate ratchet messages, post-decrypt plaintext rejection, and verified identity changes preserve durable session/key effects or quarantine state without advancing a lower-gap watermark.

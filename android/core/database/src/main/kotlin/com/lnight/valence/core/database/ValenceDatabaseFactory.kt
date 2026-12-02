@@ -93,8 +93,13 @@ object ValenceDatabaseFactory {
                     roomDatabase =
                         builder
                             .openHelperFactory(helperFactory)
-                            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
-                            .addCallback(singletonConstraintCallback())
+                            .addMigrations(
+                                MIGRATION_1_2,
+                                MIGRATION_2_3,
+                                MIGRATION_3_4,
+                                MIGRATION_4_5,
+                                MIGRATION_5_6,
+                            ).addCallback(singletonConstraintCallback())
                             .build()
                     roomDatabase.openHelper.writableDatabase
                     val database = ValenceDatabaseImpl(roomDatabase, passphrase)

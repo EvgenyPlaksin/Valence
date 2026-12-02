@@ -25,6 +25,7 @@ interface ValenceDatabase {
     val contactStore: LocalContactStore
     val conversationStore: LocalConversationStore
     val messageStore: LocalMessageStore
+    val inboundStore: LocalInboundStore
     val outboxStore: LocalOutboxStore
 
     fun close()
@@ -62,6 +63,7 @@ internal class ValenceDatabaseImpl(
         ConversationStoreImpl(roomDatabase.conversationDao(), conversationMapper)
     override val messageStore: LocalMessageStore =
         MessageStoreImpl(roomDatabase, messageMapper)
+    override val inboundStore: LocalInboundStore = InboundStoreImpl(roomDatabase)
     override val outboxStore: LocalOutboxStore =
         OutboxStoreImpl(
             roomDatabase,
@@ -561,8 +563,21 @@ internal class SessionStoreImpl(
             recordIv = ImmutableBytes(entity.recordIv),
             recordVersion = entity.recordVersion,
             updatedAtMillis = entity.updatedAtMillis,
+            sessionRevision = entity.sessionRevision,
         )
     }
+
+    override suspend fun getSessions(): List<SignalSessionStorage> =
+        dao.getSessions().map { entity ->
+            SignalSessionStorage(
+                contactId = ContactId(entity.contactId),
+                recordBlob = ImmutableBytes(entity.recordBlob),
+                recordIv = ImmutableBytes(entity.recordIv),
+                recordVersion = entity.recordVersion,
+                updatedAtMillis = entity.updatedAtMillis,
+                sessionRevision = entity.sessionRevision,
+            )
+        }
 
     override suspend fun putSession(session: SignalSessionStorage) {
         dao.insertSession(
@@ -572,6 +587,7 @@ internal class SessionStoreImpl(
                 recordIv = session.recordIv.copyBytes(),
                 recordVersion = session.recordVersion,
                 updatedAtMillis = session.updatedAtMillis,
+                sessionRevision = session.sessionRevision,
             ),
         )
     }
@@ -599,6 +615,9 @@ internal class ContactStoreImpl(
 
     override suspend fun getSecurityByContactId(contactId: ContactId): ContactSecurityStorage? =
         dao.getContact(contactId.value)?.let(mapper::toSecurityStorage)
+
+    override suspend fun getAllSecurity(): List<ContactSecurityStorage> =
+        dao.getAllContacts().map(mapper::toSecurityStorage)
 
     override suspend fun putContact(
         contact: Contact,
@@ -653,6 +672,7 @@ internal class ContactStoreImpl(
                     recordIv = session.recordIv.copyBytes(),
                     recordVersion = session.recordVersion,
                     updatedAtMillis = session.updatedAtMillis,
+                    sessionRevision = 0,
                 ),
             )
             if (conversationDao.getConversationByContactId(contactId.value) == null) {
@@ -835,50 +855,172 @@ internal class MessageStoreImpl(
     override suspend fun getMessage(messageId: MessageId): Message? =
         roomDatabase.messageDao().getMessage(messageId.value)?.let { messageMapper.toDomain(it) }
 
+    @Suppress("LongMethod", "CyclomaticComplexMethod", "ComplexCondition")
     override suspend fun commitInbound(commit: InboundMessageCommit): InboundCommitResult {
-        require(commit.message.direction == MessageDirection.Inbound) {
+        require(commit.message == null || commit.message.direction == MessageDirection.Inbound) {
             "commitInbound requires an inbound message"
         }
 
         return roomDatabase.withTransaction {
-            val inserted = roomDatabase.messageDao().insertMessage(messageMapper.toEntity(commit.message))
-            if (inserted == -1L) {
-                InboundCommitResult.Duplicate
-            } else {
-                roomDatabase.sessionDao().insertSession(
-                    SignalSessionEntity(
-                        contactId = commit.session.contactId.value,
-                        recordBlob = commit.session.recordBlob.copyBytes(),
-                        recordIv = commit.session.recordIv.copyBytes(),
-                        recordVersion = commit.session.recordVersion,
-                        updatedAtMillis = commit.session.updatedAtMillis,
-                    ),
+            val inboundDao = roomDatabase.inboundDao()
+            val cursor = roomDatabase.syncCursorDao().getLastConfirmedSeq() ?: 0
+            val replayingQuarantined =
+                commit.allowSettledReplay &&
+                    commit.quarantinedServerSeq == commit.serverSeq &&
+                    inboundDao.getQuarantine(commit.serverSeq) != null
+            if (
+                !replayingQuarantined &&
+                (
+                    commit.serverSeq <= cursor ||
+                        inboundDao.getDisposition(commit.serverSeq) != null ||
+                        roomDatabase.messageDao().getMessageByServerSeq(commit.serverSeq) != null
                 )
-
-                commit.consumedOneTimePreKeyId?.let { id ->
-                    roomDatabase.keyDao().deleteOneTimePreKey(id)
-                }
-
-                commit.consumedOneTimeKyberPreKeyId?.let { id ->
-                    roomDatabase.keyDao().deleteOneTimeKyberPreKey(id)
-                }
-
-                roomDatabase.conversationDao().updateSummary(
-                    conversationId = commit.message.conversationId.value,
-                    lastMessageId = commit.message.id.value,
-                    lastMessageAtMillis = commit.message.sentAtMillis,
-                    unreadDelta = 1,
-                )
-
-                commit.message.serverSeq?.let { seq ->
-                    roomDatabase.syncCursorDao().setLastConfirmedSeq(
-                        SyncCursorEntity(id = 1, lastConfirmedSeq = seq),
-                    )
-                }
-
-                InboundCommitResult.Stored
+            ) {
+                return@withTransaction InboundCommitResult.AlreadySettled(cursor)
             }
+            val contact =
+                roomDatabase.contactDao().getContact(commit.contactId.value)
+                    ?: return@withTransaction InboundCommitResult.UnknownContact
+            if (contact.trustState == ContactTrustState.CHANGED.ordinal) {
+                return@withTransaction InboundCommitResult.IdentityChanged
+            }
+            val pinnedIdentity = contact.identityKey
+            if (pinnedIdentity != null && !pinnedIdentity.contentEquals(commit.identityKey.copyBytes())) {
+                return@withTransaction InboundCommitResult.IdentityChanged
+            }
+            val storedSession = roomDatabase.sessionDao().getSession(commit.contactId.value)
+            if (
+                (commit.expectedSessionRevision == null && storedSession != null) ||
+                (
+                    commit.expectedSessionRevision != null &&
+                        storedSession?.sessionRevision != commit.expectedSessionRevision
+                )
+            ) {
+                return@withTransaction InboundCommitResult.SessionConflict
+            }
+            if (
+                commit.consumedOneTimePreKeyId?.let {
+                    roomDatabase.keyDao().getOneTimePreKey(it) == null
+                } == true ||
+                commit.consumedOneTimeKyberPreKeyId?.let {
+                    roomDatabase.keyDao().getOneTimeKyberPreKey(it) == null
+                } == true
+            ) {
+                return@withTransaction InboundCommitResult.MissingConsumedPreKey
+            }
+            val duplicateMessage =
+                commit.message?.let { roomDatabase.messageDao().getMessage(it.id.value) != null } == true
+            val disposition =
+                if (duplicateMessage) InboundDisposition.Duplicate else commit.disposition
+            if (replayingQuarantined) {
+                inboundDao.deleteDisposition(commit.serverSeq)
+            }
+            check(updateSessionForInbound(commit)) { "Session revision changed during inbound transaction" }
+            if (pinnedIdentity == null) {
+                check(
+                    roomDatabase.contactDao().pinFirstIdentity(
+                        contactId = commit.contactId.value,
+                        identityKey = commit.identityKey.copyBytes(),
+                        trustState = ContactTrustState.TOFU.ordinal,
+                        pendingState = ContactTrustState.PENDING_TOFU.ordinal,
+                    ) == 1,
+                ) { "First inbound identity could not be pinned" }
+            }
+            commit.consumedOneTimePreKeyId?.let { id ->
+                check(roomDatabase.keyDao().deleteOneTimePreKey(id) == 1) { "Consumed EC prekey is missing" }
+            }
+            commit.consumedOneTimeKyberPreKeyId?.let { id ->
+                check(roomDatabase.keyDao().deleteOneTimeKyberPreKey(id) == 1) {
+                    "Consumed one-time Kyber prekey is missing"
+                }
+            }
+
+            val message = commit.message
+            if (message != null && !duplicateMessage) {
+                val conversationDao = roomDatabase.conversationDao()
+                var conversation = conversationDao.getConversationByContactId(commit.contactId.value)
+                if (conversation == null) {
+                    conversationDao.insertConversationIfAbsent(
+                        ConversationEntity(
+                            conversationId = message.conversationId.value,
+                            contactId = commit.contactId.value,
+                            lastMessageId = null,
+                            lastMessageAtMillis = null,
+                            unreadCount = 0,
+                            pinned = 0,
+                            mutedUntilMillis = null,
+                        ),
+                    )
+                    conversation = conversationDao.getConversationByContactId(commit.contactId.value)
+                }
+                val localConversation = checkNotNull(conversation) { "Conversation creation failed" }
+                val localMessage =
+                    message.copy(conversationId = ConversationId(localConversation.conversationId))
+                check(roomDatabase.messageDao().insertMessage(messageMapper.toEntity(localMessage)) != -1L) {
+                    "Inbound message insertion failed"
+                }
+                check(
+                    conversationDao.updateSummary(
+                        conversationId = localConversation.conversationId,
+                        lastMessageId = localMessage.id.value,
+                        lastMessageAtMillis = localMessage.sentAtMillis,
+                        unreadDelta = 1,
+                    ) == 1,
+                ) { "Conversation summary update failed" }
+            }
+            check(
+                inboundDao.insertDisposition(
+                    InboundDispositionEntity(
+                        serverSeq = commit.serverSeq,
+                        disposition = disposition.storageValue,
+                        createdAtMillis = commit.committedAtMillis,
+                    ),
+                ) != -1L,
+            ) { "Inbound sequence disposition already exists" }
+            commit.quarantinedServerSeq?.let { serverSeq -> inboundDao.deleteQuarantine(serverSeq) }
+            InboundCommitResult.Committed(disposition, advanceInboundCursor(cursor))
         }
+    }
+
+    private suspend fun updateSessionForInbound(commit: InboundMessageCommit): Boolean {
+        val sessionDao = roomDatabase.sessionDao()
+        val storage = commit.session
+        val blob = storage.recordBlob.copyBytes()
+        val iv = storage.recordIv.copyBytes()
+        return if (commit.expectedSessionRevision == null) {
+            sessionDao.insertSessionIfAbsent(
+                SignalSessionEntity(
+                    contactId = storage.contactId.value,
+                    recordBlob = blob,
+                    recordIv = iv,
+                    recordVersion = storage.recordVersion,
+                    updatedAtMillis = storage.updatedAtMillis,
+                    sessionRevision = 0,
+                ),
+            ) != -1L
+        } else {
+            sessionDao.updateSessionIfRevision(
+                contactId = storage.contactId.value,
+                expectedRevision = commit.expectedSessionRevision,
+                recordBlob = blob,
+                recordIv = iv,
+                recordVersion = storage.recordVersion,
+                updatedAtMillis = storage.updatedAtMillis,
+            ) == 1
+        }
+    }
+
+    private suspend fun advanceInboundCursor(current: Long): Long {
+        var cursor = current
+        val inboundDao = roomDatabase.inboundDao()
+        while (inboundDao.getDisposition(cursor + 1) != null) {
+            cursor += 1
+        }
+        if (cursor > current) {
+            roomDatabase.syncCursorDao().setLastConfirmedSeq(SyncCursorEntity(lastConfirmedSeq = cursor))
+            inboundDao.deleteDispositionsThrough(cursor)
+        }
+        return cursor
     }
 
     override suspend fun sealOutbound(
@@ -887,18 +1029,24 @@ internal class MessageStoreImpl(
         envelope: ImmutableBytes,
     ): MessageMutationResult =
         roomDatabase.withTransaction {
-            if (roomDatabase.outboxDao().updateEnvelope(messageId.value, envelope.copyBytes()) == 0) {
+            val outbox = roomDatabase.outboxDao().getOutbox(messageId.value)
+            if (outbox == null || outbox.envelopeBlob != null || outbox.state != OutboxState.Ready.ordinal) {
                 MessageMutationResult.MissingOutbox
+            } else if (
+                roomDatabase.sessionDao().updateSessionIfRevision(
+                    contactId = session.contactId.value,
+                    expectedRevision = session.sessionRevision,
+                    recordBlob = session.recordBlob.copyBytes(),
+                    recordIv = session.recordIv.copyBytes(),
+                    recordVersion = session.recordVersion,
+                    updatedAtMillis = session.updatedAtMillis,
+                ) == 0
+            ) {
+                MessageMutationResult.SessionConflict
             } else {
-                roomDatabase.sessionDao().insertSession(
-                    SignalSessionEntity(
-                        contactId = session.contactId.value,
-                        recordBlob = session.recordBlob.copyBytes(),
-                        recordIv = session.recordIv.copyBytes(),
-                        recordVersion = session.recordVersion,
-                        updatedAtMillis = session.updatedAtMillis,
-                    ),
-                )
+                check(roomDatabase.outboxDao().updateEnvelope(messageId.value, envelope.copyBytes()) == 1) {
+                    "Outbox envelope changed during seal transaction"
+                }
                 MessageMutationResult.Updated
             }
         }

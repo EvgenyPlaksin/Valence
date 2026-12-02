@@ -387,6 +387,20 @@ class ValenceDatabaseInstrumentedTest {
                 versionFive.execSQL("UPDATE outbox SET state = 3 WHERE message_id = 'm1'")
             }
             versionFive.close()
+            val versionSix = helper.runMigrationsAndValidate(name, 6, true, MIGRATION_5_6)
+            versionSix
+                .query("PRAGMA table_info(signal_session)")
+                .use { cursor ->
+                    var hasSessionRevision = false
+                    while (cursor.moveToNext()) {
+                        if (cursor.getString(1) == "session_revision") hasSessionRevision = true
+                    }
+                    assertTrue(hasSessionRevision)
+                }
+            versionSix
+                .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'quarantined_inbound'")
+                .use { cursor -> assertTrue(cursor.moveToFirst()) }
+            versionSix.close()
             context.deleteDatabase(name)
         }
 
@@ -446,14 +460,21 @@ class ValenceDatabaseInstrumentedTest {
                     )
                 val commit =
                     InboundMessageCommit(
+                        serverSeq = 1L,
+                        serverTsMillis = 2005L,
+                        contactId = ContactId("c1"),
+                        identityKey = ImmutableBytes(byteArrayOf(1)),
+                        expectedSessionRevision = null,
                         message = message,
                         session = session,
+                        disposition = InboundDisposition.Stored,
                         consumedOneTimePreKeyId = 10,
                         consumedOneTimeKyberPreKeyId = 98,
+                        committedAtMillis = 2010L,
                     )
 
                 val result = db.messageStore.commitInbound(commit)
-                assertEquals(InboundCommitResult.Stored, result)
+                assertTrue(result is InboundCommitResult.Committed)
                 assertNull(db.keyStore.getOneTimePreKey(10))
                 assertNull(db.keyStore.getKyberPreKey(98))
                 assertNotNull(db.keyStore.getKyberPreKey(99))
@@ -480,16 +501,18 @@ class ValenceDatabaseInstrumentedTest {
                 val duplicateResult =
                     db.messageStore.commitInbound(
                         commit.copy(
+                            serverSeq = 2L,
                             session = session.copy(recordBlob = ImmutableBytes(byteArrayOf(8, 8, 8))),
+                            expectedSessionRevision = 0,
                             consumedOneTimePreKeyId = 11,
-                            consumedOneTimeKyberPreKeyId = 99,
+                            consumedOneTimeKyberPreKeyId = null,
                         ),
                     )
-                assertEquals(InboundCommitResult.Duplicate, duplicateResult)
-                assertNotNull(db.keyStore.getOneTimePreKey(11))
+                assertTrue(duplicateResult is InboundCommitResult.Committed)
+                assertNull(db.keyStore.getOneTimePreKey(11))
                 assertNotNull(db.keyStore.getKyberPreKey(99))
                 assertArrayEquals(
-                    byteArrayOf(5, 5, 5),
+                    byteArrayOf(8, 8, 8),
                     db.sessionStore
                         .getSession(ContactId("c1"))
                         ?.recordBlob
@@ -629,6 +652,7 @@ class ValenceDatabaseInstrumentedTest {
                         recordVersion = 1,
                         updatedAtMillis = 1050L,
                     )
+                db.sessionStore.putSession(session)
                 val envelope = ImmutableBytes(byteArrayOf(9, 9, 9))
                 assertEquals(
                     MessageMutationResult.Updated,
@@ -904,6 +928,7 @@ class ValenceDatabaseInstrumentedTest {
                         recordVersion = 1,
                         updatedAtMillis = 2000L,
                     )
+                db.sessionStore.putSession(session)
                 assertEquals(
                     MessageMutationResult.Updated,
                     db.messageStore.sealOutbound(

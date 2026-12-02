@@ -84,6 +84,7 @@ internal data class SignalSessionEntity(
     @ColumnInfo(name = "record_iv") val recordIv: ByteArray,
     @ColumnInfo(name = "record_version") val recordVersion: Int,
     @ColumnInfo(name = "updated_at") val updatedAtMillis: Long,
+    @ColumnInfo(name = "session_revision", defaultValue = "0") val sessionRevision: Long = 0,
 )
 
 @Entity(tableName = "delivery_key")
@@ -189,6 +190,33 @@ internal data class OutboxEntity(
 internal data class SyncCursorEntity(
     @PrimaryKey val id: Int = 1,
     @ColumnInfo(name = "last_confirmed_seq") val lastConfirmedSeq: Long,
+)
+
+@Entity(tableName = "inbound_disposition")
+internal data class InboundDispositionEntity(
+    @PrimaryKey @ColumnInfo(name = "server_seq") val serverSeq: Long,
+    val disposition: Int,
+    @ColumnInfo(name = "created_at") val createdAtMillis: Long,
+)
+
+@Entity(
+    tableName = "quarantined_inbound",
+    indices = [
+        Index(
+            value = ["sender_mailbox_id", "server_seq"],
+            unique = true,
+            name = "index_quarantined_inbound_sender_mailbox_id_server_seq",
+        ),
+        Index(value = ["expires_at"]),
+    ],
+)
+internal data class QuarantinedInboundEntity(
+    @PrimaryKey @ColumnInfo(name = "server_seq") val serverSeq: Long,
+    @ColumnInfo(name = "sender_mailbox_id") val senderMailboxId: String,
+    @ColumnInfo(name = "server_ts") val serverTsMillis: Long,
+    val envelope: ByteArray,
+    val reason: Int,
+    @ColumnInfo(name = "expires_at") val expiresAtMillis: Long,
 )
 
 @Entity(tableName = "registration_id")

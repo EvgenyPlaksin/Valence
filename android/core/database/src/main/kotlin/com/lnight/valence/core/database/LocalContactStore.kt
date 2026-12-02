@@ -15,6 +15,8 @@ interface LocalContactStore {
 
     suspend fun getSecurityByContactId(contactId: ContactId): ContactSecurityStorage?
 
+    suspend fun getAllSecurity(): List<ContactSecurityStorage>
+
     suspend fun putContact(
         contact: Contact,
         keys: ContactKeyStorage,

@@ -8,4 +8,5 @@ data class SignalSessionStorage(
     val recordIv: ImmutableBytes,
     val recordVersion: Int,
     val updatedAtMillis: Long,
+    val sessionRevision: Long = 0,
 )

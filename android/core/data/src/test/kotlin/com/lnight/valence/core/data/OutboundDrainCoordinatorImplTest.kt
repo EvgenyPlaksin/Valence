@@ -271,6 +271,7 @@ class OutboundDrainCoordinatorImplTest {
                 override val contactStore = contactStore
                 override val conversationStore = conversationStore
                 override val messageStore = messageStore
+                override val inboundStore = NoOpInboundStore
                 override val outboxStore = outboxStore
 
                 override fun close() = Unit
@@ -410,7 +411,7 @@ class OutboundDrainCoordinatorImplTest {
         override suspend fun getMessage(messageId: MessageId): Message? = null
 
         override suspend fun commitInbound(commit: com.lnight.valence.core.database.InboundMessageCommit) =
-            InboundCommitResult.Stored
+            InboundCommitResult.Committed(com.lnight.valence.core.database.InboundDisposition.Stored, 0)
 
         override suspend fun sealOutbound(
             messageId: MessageId,
@@ -454,12 +455,16 @@ class OutboundDrainCoordinatorImplTest {
             openCount += 1
             return SignalStateOperationResult.Opened(operation)
         }
+
+        override suspend fun openInboundSnapshot(): SignalStateOperationResult = error("unused")
     }
 
     private inner class RecordingOperation(
         override val localMailboxId: MailboxId,
         private val envelope: ByteArray,
     ) : SignalStateOperation {
+        override val hasKeyMaterialFailure = false
+
         override val stateStore: SignalStateStore =
             proxy(SignalStateStore::class.java) { method, _ ->
                 when (method.name.substringBefore('-')) {
@@ -469,6 +474,8 @@ class OutboundDrainCoordinatorImplTest {
             }
         var sealCommitCount = 0
         var committedEnvelope: ByteArray? = null
+
+        override fun contactForMailbox(mailboxId: MailboxId): ContactSecurityStorage? = null
 
         override suspend fun reservePreKeyIds(
             namespace: PreKeyNamespace,
@@ -481,7 +488,7 @@ class OutboundDrainCoordinatorImplTest {
             deliveryKey: CryptoBytes,
         ): SignalStateCommitResult = error("unused")
 
-        override suspend fun commitInbound(message: Message): SignalStateCommitResult = error("unused")
+        override suspend fun commitInbound(request: InboundCommitRequest): SignalStateCommitResult = error("unused")
 
         override suspend fun commitSessionSetup(
             identityKey: CryptoBytes,
@@ -489,8 +496,10 @@ class OutboundDrainCoordinatorImplTest {
             nowMillis: Long,
         ): ContactSessionCommitResult = error("unused")
 
-        override suspend fun recordPendingIdentity(identityKey: CryptoBytes): ContactIdentityUpdateResult =
-            error("unused")
+        override suspend fun recordPendingIdentity(
+            contactId: ContactId,
+            identityKey: CryptoBytes,
+        ): ContactIdentityUpdateResult = error("unused")
 
         override suspend fun sealOutbound(
             messageId: MessageId,
@@ -525,8 +534,11 @@ class OutboundDrainCoordinatorImplTest {
             stateStore: SignalStateStore,
             localMailboxId: MailboxId,
             envelope: ByteArray,
-            nowMillis: Long,
-        ): CryptoResult<UnsealedMessage> = error("unused")
+            serverTsMillis: Long,
+        ): com.lnight.valence.core.crypto.SealedUnsealResult =
+            com.lnight.valence.core.crypto.SealedUnsealResult.Rejected(
+                com.lnight.valence.core.crypto.CryptoFailure.InvalidInput,
+            )
     }
 
     private object UnusedAuthRepository : AuthRepository {

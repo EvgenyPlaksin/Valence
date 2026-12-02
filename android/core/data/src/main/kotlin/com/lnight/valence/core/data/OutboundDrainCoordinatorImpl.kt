@@ -266,6 +266,8 @@ internal class OutboundDrainCoordinatorImpl
                 -> Unit
 
                 MessageMutationResult.MissingMessage -> error("Accepted message is missing locally")
+
+                MessageMutationResult.SessionConflict -> error("Accepted message session changed unexpectedly")
             }
         }
 
@@ -389,6 +391,8 @@ internal class OutboundDrainCoordinatorImpl
                     -> SealResult.MissingOutbox
 
                     SignalStateCommitResult.KeyMaterialUnavailable -> SealResult.Retry
+
+                    SignalStateCommitResult.SessionConflict -> SealResult.Retry
                 }
             } finally {
                 sealedEnvelope.fill(0)

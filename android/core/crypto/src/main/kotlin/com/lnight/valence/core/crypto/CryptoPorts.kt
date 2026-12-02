@@ -87,8 +87,25 @@ interface SealedSender {
         stateStore: SignalStateStore,
         localMailboxId: MailboxId,
         envelope: ByteArray,
-        nowMillis: Long,
-    ): CryptoResult<UnsealedMessage>
+        serverTsMillis: Long,
+    ): SealedUnsealResult
+}
+
+sealed interface SealedUnsealResult {
+    data class Decrypted(
+        val message: UnsealedMessage,
+    ) : SealedUnsealResult
+
+    data class IdentityChanged(
+        val senderMailboxId: MailboxId,
+        val verifiedIdentityKey: CryptoBytes,
+    ) : SealedUnsealResult
+
+    data object Duplicate : SealedUnsealResult
+
+    data class Rejected(
+        val reason: CryptoFailure,
+    ) : SealedUnsealResult
 }
 
 data class UnsealedMessage(

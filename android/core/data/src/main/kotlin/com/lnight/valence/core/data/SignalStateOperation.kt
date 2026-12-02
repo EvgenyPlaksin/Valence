@@ -4,9 +4,13 @@ import com.lnight.valence.core.crypto.CryptoBytes
 import com.lnight.valence.core.crypto.RegistrationKeyMaterial
 import com.lnight.valence.core.crypto.SignalStateStore
 import com.lnight.valence.core.database.ContactIdentityUpdateResult
+import com.lnight.valence.core.database.ContactSecurityStorage
 import com.lnight.valence.core.database.ContactSessionCommitResult
+import com.lnight.valence.core.database.InboundDisposition
 import com.lnight.valence.core.database.PreKeyIdReservation
 import com.lnight.valence.core.database.PreKeyNamespace
+import com.lnight.valence.core.database.QuarantinedInboundStorage
+import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.Message
@@ -42,17 +46,36 @@ sealed interface SignalStateCommitResult {
     data object MissingOutbox : SignalStateCommitResult
 
     data object KeyMaterialUnavailable : SignalStateCommitResult
+
+    data object SessionConflict : SignalStateCommitResult
 }
+
+data class InboundCommitRequest(
+    val serverSeq: Long,
+    val serverTsMillis: Long,
+    val contact: ContactSecurityStorage,
+    val identityKey: CryptoBytes,
+    val message: Message?,
+    val disposition: InboundDisposition,
+    val committedAtMillis: Long,
+    val quarantinedServerSeq: Long? = null,
+    val allowSettledReplay: Boolean = false,
+)
 
 interface SignalStateOperationFactory {
     suspend fun openLocal(): SignalStateOperationResult
 
     suspend fun openForContact(mailboxId: MailboxId): SignalStateOperationResult
+
+    suspend fun openInboundSnapshot(): SignalStateOperationResult
 }
 
 interface SignalStateOperation : AutoCloseable {
     val stateStore: SignalStateStore
     val localMailboxId: MailboxId?
+    val hasKeyMaterialFailure: Boolean
+
+    fun contactForMailbox(mailboxId: MailboxId): ContactSecurityStorage?
 
     suspend fun reservePreKeyIds(
         namespace: PreKeyNamespace,
@@ -65,7 +88,7 @@ interface SignalStateOperation : AutoCloseable {
         deliveryKey: CryptoBytes,
     ): SignalStateCommitResult
 
-    suspend fun commitInbound(message: Message): SignalStateCommitResult
+    suspend fun commitInbound(request: InboundCommitRequest): SignalStateCommitResult
 
     suspend fun commitSessionSetup(
         identityKey: CryptoBytes,
@@ -73,7 +96,10 @@ interface SignalStateOperation : AutoCloseable {
         nowMillis: Long,
     ): ContactSessionCommitResult
 
-    suspend fun recordPendingIdentity(identityKey: CryptoBytes): ContactIdentityUpdateResult
+    suspend fun recordPendingIdentity(
+        contactId: ContactId,
+        identityKey: CryptoBytes,
+    ): ContactIdentityUpdateResult
 
     suspend fun sealOutbound(
         messageId: MessageId,

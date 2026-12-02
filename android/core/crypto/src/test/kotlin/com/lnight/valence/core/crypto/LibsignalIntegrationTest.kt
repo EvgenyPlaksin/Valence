@@ -465,10 +465,11 @@ class LibsignalIntegrationTest {
 
         val sealed = sender.seal(aliceStore, aliceMailbox, bobMailbox, senderCertificate.serialized, plaintext)
         assertTrue(sealed is CryptoResult.Success)
-        val unsealed = recipient.unseal(bobStore, bobMailbox, (sealed as CryptoResult.Success).value, now)
+        val serverTs = now + 60 * 60 * 1000L
+        val unsealed = recipient.unseal(bobStore, bobMailbox, (sealed as CryptoResult.Success).value, serverTs)
 
-        assertTrue(unsealed is CryptoResult.Success)
-        val message = (unsealed as CryptoResult.Success).value
+        assertTrue(unsealed is SealedUnsealResult.Decrypted)
+        val message = (unsealed as SealedUnsealResult.Decrypted).message
         assertEquals(aliceMailbox, message.senderMailboxId)
         assertEquals(CryptoBytes(aliceIdentity.publicKey.serialize()), message.senderIdentityKey)
         assertArrayEquals(plaintext, message.plaintext.copyBytes())
@@ -484,16 +485,22 @@ class LibsignalIntegrationTest {
         val third = sender.seal(aliceStore, aliceMailbox, bobMailbox, senderCertificate.serialized, byteArrayOf(26, 27))
         assertTrue(second is CryptoResult.Success)
         assertTrue(third is CryptoResult.Success)
-        val thirdMessage = recipient.unseal(bobStore, bobMailbox, third.successValue(), now)
+        val thirdMessage = recipient.unseal(bobStore, bobMailbox, third.successValue(), serverTs)
         val secondEnvelope = second.successValue()
-        val secondMessage = recipient.unseal(bobStore, bobMailbox, secondEnvelope, now)
-        assertTrue(thirdMessage is CryptoResult.Success)
-        assertTrue(secondMessage is CryptoResult.Success)
-        assertArrayEquals(byteArrayOf(26, 27), thirdMessage.successValue().plaintext.copyBytes())
-        assertArrayEquals(byteArrayOf(24, 25), secondMessage.successValue().plaintext.copyBytes())
+        val secondMessage = recipient.unseal(bobStore, bobMailbox, secondEnvelope, serverTs)
+        assertTrue(thirdMessage is SealedUnsealResult.Decrypted)
+        assertTrue(secondMessage is SealedUnsealResult.Decrypted)
+        assertArrayEquals(
+            byteArrayOf(26, 27),
+            (thirdMessage as SealedUnsealResult.Decrypted).message.plaintext.copyBytes(),
+        )
+        assertArrayEquals(
+            byteArrayOf(24, 25),
+            (secondMessage as SealedUnsealResult.Decrypted).message.plaintext.copyBytes(),
+        )
         assertEquals(
-            CryptoResult.Failure(CryptoFailure.DuplicateMessage),
-            recipient.unseal(bobStore, bobMailbox, secondEnvelope, now),
+            SealedUnsealResult.Duplicate,
+            recipient.unseal(bobStore, bobMailbox, secondEnvelope, serverTs),
         )
     }
 

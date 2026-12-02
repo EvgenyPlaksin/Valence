@@ -12,6 +12,9 @@ internal interface OutboxDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOutbox(entity: OutboxEntity)
 
+    @Query("SELECT * FROM outbox WHERE message_id = :messageId")
+    suspend fun getOutbox(messageId: String): OutboxEntity?
+
     @Query(
         """
         SELECT * FROM outbox

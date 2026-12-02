@@ -17,6 +17,9 @@ internal interface ContactDao {
     @Query("SELECT * FROM contact WHERE mailbox_id = :mailboxId")
     suspend fun getContactByMailboxId(mailboxId: String): ContactEntity?
 
+    @Query("SELECT * FROM contact")
+    suspend fun getAllContacts(): List<ContactEntity>
+
     @Insert
     suspend fun insertContact(entity: ContactEntity)
 

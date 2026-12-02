@@ -20,6 +20,7 @@ import com.lnight.valence.core.database.DatabaseOpenResult.PassphraseUnavailable
 import com.lnight.valence.core.database.IdentityKeyStorage
 import com.lnight.valence.core.database.ImmutableBytes
 import com.lnight.valence.core.database.InboundCommitResult
+import com.lnight.valence.core.database.InboundDisposition
 import com.lnight.valence.core.database.InboundMessageCommit
 import com.lnight.valence.core.database.KyberPreKeyRole
 import com.lnight.valence.core.database.KyberPreKeyStorage
@@ -31,6 +32,7 @@ import com.lnight.valence.core.database.PreKeyNamespace
 import com.lnight.valence.core.database.RegistrationKeySetStorage
 import com.lnight.valence.core.database.RegistrationState
 import com.lnight.valence.core.database.SignalSessionStorage
+import com.lnight.valence.core.database.SignedPreKeyStorage
 import com.lnight.valence.core.database.ValenceDatabase
 import com.lnight.valence.core.database.ValenceDatabaseProvider
 import com.lnight.valence.core.model.ContactId
@@ -85,7 +87,35 @@ internal class SignalStateOperationFactoryImpl
                                 ?: return@withContext SignalStateOperationResult.Failed(
                                     SignalStateOperationFailure.InvalidContact,
                                 )
-                        loadOperation(databaseResult.database, contact, uuid.toString())
+                        val session = databaseResult.database.sessionStore.getSession(contact.contactId)
+                        loadOperation(
+                            databaseResult.database,
+                            contact,
+                            uuid.toString(),
+                            listOf(contact),
+                            listOfNotNull(session),
+                        )
+                    }
+
+                    is OpenFailed,
+                    PassphraseUnavailable,
+                    -> {
+                        SignalStateOperationResult.Failed(SignalStateOperationFailure.DatabaseUnavailable)
+                    }
+                }
+            }
+
+        override suspend fun openInboundSnapshot(): SignalStateOperationResult =
+            withContext(dispatchers.io) {
+                when (val databaseResult = databaseProvider.open()) {
+                    is Opened -> {
+                        val database = databaseResult.database
+                        loadOperation(
+                            database = database,
+                            contact = null,
+                            contacts = database.contactStore.getAllSecurity(),
+                            sessions = database.sessionStore.getSessions(),
+                        )
                     }
 
                     is OpenFailed,
@@ -100,8 +130,10 @@ internal class SignalStateOperationFactoryImpl
             database: ValenceDatabase,
             contact: ContactSecurityStorage?,
             sessionAddress: String? = null,
+            contacts: List<ContactSecurityStorage> = listOfNotNull(contact),
+            sessions: List<com.lnight.valence.core.database.SignalSessionStorage> = emptyList(),
         ): SignalStateOperationResult {
-            val store = InMemorySignalStateStore()
+            val store = LazySignalStateStore(wrapper)
             val keyStore = database.keyStore
             val identity = keyStore.getIdentityKey()
             val localMailboxId = keyStore.getAccountState()?.mailboxId?.let(::MailboxId)
@@ -112,7 +144,7 @@ internal class SignalStateOperationFactoryImpl
             val stateLoaded =
                 identityLoaded &&
                     loadPreKeys(keyStore, store) &&
-                    loadContactSession(database, contact, sessionAddress, store)
+                    loadContactSessions(contacts, sessions, store)
             return if (!stateLoaded) {
                 store.clear()
                 SignalStateOperationResult.Failed(SignalStateOperationFailure.KeyMaterialUnavailable)
@@ -126,6 +158,9 @@ internal class SignalStateOperationFactoryImpl
                         store = store,
                         recordMapper = recordMapper,
                         dispatchers = dispatchers,
+                        sessionRevisions = sessions.associate { it.contactId to it.sessionRevision },
+                        contactsByMailboxId = contacts.associateBy { it.mailboxId },
+                        mailboxUuidMapper = mailboxUuidMapper,
                     ),
                 )
             }
@@ -133,63 +168,45 @@ internal class SignalStateOperationFactoryImpl
 
         private suspend fun loadPreKeys(
             keyStore: LocalKeyStore,
-            store: InMemorySignalStateStore,
+            store: LazySignalStateStore,
         ): Boolean {
-            var loaded = true
             for (record in keyStore.getOneTimePreKeys()) {
-                val value = unwrap(record.wrappedPrivateKey, record.wrapIv)
-                if (value == null) {
-                    loaded = false
-                    break
-                }
-                store.putPreKey(record.preKeyId, value)
+                store.addPreKey(record)
             }
-            if (loaded) {
-                for (record in keyStore.getSignedPreKeys()) {
-                    val value = unwrap(record.wrappedPrivateKey, record.wrapIv)
-                    if (value == null) {
-                        loaded = false
-                        break
-                    }
-                    store.putSignedPreKey(record.preKeyId, value)
-                }
+            for (record in keyStore.getSignedPreKeys()) {
+                store.addSignedPreKey(record)
             }
-            if (loaded) {
-                for (record in keyStore.getKyberPreKeys()) {
-                    val value = unwrap(record.wrappedPrivateKey, record.wrapIv)
-                    if (value == null) {
-                        loaded = false
-                        break
-                    }
-                    store.putKyberPreKey(record.preKeyId, value, record.role)
-                }
+            for (record in keyStore.getKyberPreKeys()) {
+                store.addKyberPreKey(record)
             }
-            return loaded
+            return true
         }
 
-        private suspend fun loadContactSession(
-            database: ValenceDatabase,
-            contact: ContactSecurityStorage?,
-            sessionAddress: String?,
-            store: InMemorySignalStateStore,
+        @Suppress("ReturnCount")
+        private fun loadContactSessions(
+            contacts: List<ContactSecurityStorage>,
+            sessions: List<com.lnight.valence.core.database.SignalSessionStorage>,
+            store: LazySignalStateStore,
         ): Boolean {
-            if (contact == null || sessionAddress == null) return true
-            contact.identityKey?.let { store.saveRemoteIdentity(sessionAddress, CryptoBytes(it.copyBytes())) }
-            val session = database.sessionStore.getSession(contact.contactId)
-            var loaded = true
-            if (session != null) {
-                val value = unwrap(session.recordBlob, session.recordIv)
-                if (value == null) {
-                    loaded = false
-                } else {
-                    store.putSession(sessionAddress, value)
-                }
+            for (contact in contacts) {
+                val address =
+                    mailboxUuidMapper.toUuid(MailboxId(contact.mailboxId))?.toString()
+                        ?: return false
+                contact.identityKey?.let { store.saveRemoteIdentity(address, CryptoBytes(it.copyBytes())) }
             }
-            return loaded
+            val contactsById = contacts.associateBy { it.contactId }
+            for (session in sessions) {
+                val contact = contactsById[session.contactId] ?: return false
+                val address =
+                    mailboxUuidMapper.toUuid(MailboxId(contact.mailboxId))?.toString()
+                        ?: return false
+                store.addSession(address, session)
+            }
+            return true
         }
 
         private fun storeIdentity(
-            store: InMemorySignalStateStore,
+            store: LazySignalStateStore,
             identity: IdentityKeyStorage,
         ): Boolean {
             val value = unwrap(identity.wrappedPrivateKey, identity.wrapIv) ?: return false
@@ -221,9 +238,12 @@ private class Operation(
     private val contactId: ContactId?,
     private val sessionAddress: String?,
     override val localMailboxId: MailboxId?,
-    private val store: InMemorySignalStateStore,
+    private val store: LazySignalStateStore,
     private val recordMapper: CryptoRecordStorageMapper,
     private val dispatchers: DispatcherProvider,
+    private val sessionRevisions: Map<ContactId, Long>,
+    private val contactsByMailboxId: Map<String, ContactSecurityStorage>,
+    private val mailboxUuidMapper: MailboxUuidMapper,
 ) : SignalStateOperation {
     private var closed = false
 
@@ -232,6 +252,11 @@ private class Operation(
             check(!closed)
             return store
         }
+
+    override val hasKeyMaterialFailure: Boolean
+        get() = store.hasKeyMaterialFailure
+
+    override fun contactForMailbox(mailboxId: MailboxId): ContactSecurityStorage? = contactsByMailboxId[mailboxId.value]
 
     override suspend fun reservePreKeyIds(
         namespace: PreKeyNamespace,
@@ -306,14 +331,14 @@ private class Operation(
             close()
         }
 
-    override suspend fun commitInbound(message: Message): SignalStateCommitResult =
+    override suspend fun commitInbound(request: InboundCommitRequest): SignalStateCommitResult =
         try {
             withContext(dispatchers.io) {
-                if (store.identityChanged) return@withContext SignalStateCommitResult.IdentityChanged
-                val contact = contactId ?: return@withContext SignalStateCommitResult.KeyMaterialUnavailable
-                val address = sessionAddress ?: return@withContext SignalStateCommitResult.KeyMaterialUnavailable
+                val address =
+                    mailboxUuidMapper.toUuid(request.contact.mailboxId.let(::MailboxId))?.toString()
+                        ?: return@withContext SignalStateCommitResult.KeyMaterialUnavailable
                 val serializedSession =
-                    store.getSession(address)
+                    store.mutatedSession(address)
                         ?: return@withContext SignalStateCommitResult.KeyMaterialUnavailable
                 val wrappedSession =
                     recordMapper.wrap(serializedSession)
@@ -326,22 +351,41 @@ private class Operation(
                 when (
                     database.messageStore.commitInbound(
                         InboundMessageCommit(
-                            message = message,
+                            serverSeq = request.serverSeq,
+                            serverTsMillis = request.serverTsMillis,
+                            contactId = request.contact.contactId,
+                            identityKey = ImmutableBytes(request.identityKey.copyBytes()),
+                            expectedSessionRevision = sessionRevisions[request.contact.contactId],
                             session =
                                 SignalSessionStorage(
-                                    contactId = contact,
+                                    contactId = request.contact.contactId,
                                     recordBlob = ImmutableBytes(wrappedSession.ciphertext.copyBytes()),
                                     recordIv = ImmutableBytes(wrappedSession.iv.copyBytes()),
                                     recordVersion = 1,
-                                    updatedAtMillis = message.receivedAtMillis ?: message.createdAtMillis,
+                                    updatedAtMillis = request.committedAtMillis,
+                                    sessionRevision = sessionRevisions[request.contact.contactId] ?: 0,
                                 ),
+                            message = request.message,
+                            disposition = request.disposition,
                             consumedOneTimePreKeyId = consumedEc,
                             consumedOneTimeKyberPreKeyId = consumedKyber,
+                            quarantinedServerSeq = request.quarantinedServerSeq,
+                            committedAtMillis = request.committedAtMillis,
+                            allowSettledReplay = request.allowSettledReplay,
                         ),
                     )
                 ) {
-                    InboundCommitResult.Stored -> SignalStateCommitResult.Committed
-                    InboundCommitResult.Duplicate -> SignalStateCommitResult.Duplicate
+                    is InboundCommitResult.Committed -> SignalStateCommitResult.Committed
+
+                    is InboundCommitResult.AlreadySettled -> SignalStateCommitResult.Duplicate
+
+                    InboundCommitResult.SessionConflict -> SignalStateCommitResult.SessionConflict
+
+                    InboundCommitResult.IdentityChanged -> SignalStateCommitResult.IdentityChanged
+
+                    InboundCommitResult.UnknownContact,
+                    InboundCommitResult.MissingConsumedPreKey,
+                    -> SignalStateCommitResult.KeyMaterialUnavailable
                 }
             }
         } finally {
@@ -371,6 +415,7 @@ private class Operation(
                             recordIv = ImmutableBytes(wrappedSession.iv.copyBytes()),
                             recordVersion = 1,
                             updatedAtMillis = nowMillis,
+                            sessionRevision = sessionRevisions[contact] ?: 0,
                         ),
                     identityKey = ImmutableBytes(identityKey.copyBytes()),
                     conversation =
@@ -389,11 +434,13 @@ private class Operation(
             close()
         }
 
-    override suspend fun recordPendingIdentity(identityKey: CryptoBytes): ContactIdentityUpdateResult =
+    override suspend fun recordPendingIdentity(
+        contactId: ContactId,
+        identityKey: CryptoBytes,
+    ): ContactIdentityUpdateResult =
         try {
             withContext(dispatchers.io) {
-                val contact = contactId ?: return@withContext ContactIdentityUpdateResult.UnknownContact
-                database.contactStore.recordPendingIdentity(contact, ImmutableBytes(identityKey.copyBytes()))
+                database.contactStore.recordPendingIdentity(contactId, ImmutableBytes(identityKey.copyBytes()))
             }
         } finally {
             close()
@@ -424,6 +471,7 @@ private class Operation(
                             recordIv = ImmutableBytes(wrappedSession.iv.copyBytes()),
                             recordVersion = 1,
                             updatedAtMillis = updatedAtMillis,
+                            sessionRevision = sessionRevisions[contact] ?: 0,
                         ),
                         ImmutableBytes(envelope),
                     )
@@ -431,6 +479,7 @@ private class Operation(
                     MessageMutationResult.Updated -> SignalStateCommitResult.Committed
                     MessageMutationResult.MissingMessage -> SignalStateCommitResult.MissingMessage
                     MessageMutationResult.MissingOutbox -> SignalStateCommitResult.MissingOutbox
+                    MessageMutationResult.SessionConflict -> SignalStateCommitResult.SessionConflict
                 }
             }
         } finally {
@@ -446,18 +495,27 @@ private class Operation(
 }
 
 @Suppress("TooManyFunctions")
-private class InMemorySignalStateStore : SignalStateStore {
+private class LazySignalStateStore(
+    private val wrapper: KeyMaterialWrapper,
+) : SignalStateStore {
     private var identityKeyPair: ByteArray? = null
     private var registrationId: Int? = null
     private val remoteIdentities = mutableMapOf<String, ByteArray>()
+    private val sessionRecords = mutableMapOf<String, SignalSessionStorage>()
     private val sessions = mutableMapOf<String, ByteArray>()
+    private val mutatedSessions = mutableSetOf<String>()
+    private val preKeyRecords = mutableMapOf<Int, OneTimePreKeyStorage>()
     private val preKeys = mutableMapOf<Int, ByteArray>()
+    private val signedPreKeyRecords = mutableMapOf<Int, SignedPreKeyStorage>()
     private val signedPreKeys = mutableMapOf<Int, ByteArray>()
+    private val kyberPreKeyRecords = mutableMapOf<Int, KyberPreKeyStorage>()
     private val kyberPreKeys = mutableMapOf<Int, ByteArray>()
     private val kyberRoles = mutableMapOf<Int, KyberPreKeyRole>()
     private val removedOneTimePreKeys = mutableSetOf<Int>()
     private val usedKyberPreKeys = mutableSetOf<Int>()
     var identityChanged = false
+        private set
+    var hasKeyMaterialFailure = false
         private set
 
     val consumedOneTimePreKeyIds: Set<Int>
@@ -494,20 +552,46 @@ private class InMemorySignalStateStore : SignalStateStore {
         return false
     }
 
-    override fun getSession(address: String): CryptoBytes? = sessions[address]?.let(::CryptoBytes)
+    override fun getSession(address: String): CryptoBytes? = loadSession(address)?.let(::CryptoBytes)
+
+    fun addSession(
+        address: String,
+        record: SignalSessionStorage,
+    ) {
+        sessionRecords[address] = record
+    }
+
+    fun mutatedSession(address: String): CryptoBytes? {
+        if (address !in mutatedSessions) return null
+        return getSession(address)
+    }
+
+    @Suppress("ReturnCount")
+    private fun loadSession(address: String): ByteArray? {
+        sessions[address]?.let { return it }
+        val record = sessionRecords[address] ?: return null
+        return unwrap(record.recordBlob, record.recordIv)?.copyBytes()?.also { sessions[address] = it }
+    }
 
     override fun putSession(
         address: String,
         serialized: CryptoBytes,
     ) {
         sessions.putAndWipe(address, serialized.copyBytes())
+        mutatedSessions += address
     }
 
     override fun deleteSession(address: String) {
         sessions.remove(address)?.fill(0)
+        mutatedSessions += address
     }
 
-    override fun getPreKey(id: Int): CryptoBytes? = preKeys[id]?.let(::CryptoBytes)
+    override fun getPreKey(id: Int): CryptoBytes? =
+        loadKey(id, preKeyRecords[id]?.let { it.wrappedPrivateKey to it.wrapIv }, preKeys)?.let(::CryptoBytes)
+
+    fun addPreKey(record: OneTimePreKeyStorage) {
+        preKeyRecords[record.preKeyId] = record
+    }
 
     override fun putPreKey(
         id: Int,
@@ -517,12 +601,22 @@ private class InMemorySignalStateStore : SignalStateStore {
     }
 
     override fun removePreKey(id: Int) {
-        if (preKeys.remove(id) != null) removedOneTimePreKeys.add(id)
+        if (preKeyRecords.remove(id) != null || preKeys.containsKey(id)) removedOneTimePreKeys.add(id)
+        preKeys.remove(id)?.fill(0)
     }
 
-    override fun getSignedPreKey(id: Int): CryptoBytes? = signedPreKeys[id]?.let(::CryptoBytes)
+    override fun getSignedPreKey(id: Int): CryptoBytes? =
+        loadKey(
+            id,
+            signedPreKeyRecords[id]?.let { it.wrappedPrivateKey to it.wrapIv },
+            signedPreKeys,
+        )?.let(::CryptoBytes)
 
-    override fun getSignedPreKeys(): List<CryptoBytes> = signedPreKeys.values.map(::CryptoBytes)
+    override fun getSignedPreKeys(): List<CryptoBytes> = signedPreKeyRecords.keys.mapNotNull { getSignedPreKey(it) }
+
+    fun addSignedPreKey(record: SignedPreKeyStorage) {
+        signedPreKeyRecords[record.preKeyId] = record
+    }
 
     override fun putSignedPreKey(
         id: Int,
@@ -532,12 +626,19 @@ private class InMemorySignalStateStore : SignalStateStore {
     }
 
     override fun removeSignedPreKey(id: Int) {
+        signedPreKeyRecords.remove(id)
         signedPreKeys.remove(id)?.fill(0)
     }
 
-    override fun getKyberPreKey(id: Int): CryptoBytes? = kyberPreKeys[id]?.let(::CryptoBytes)
+    override fun getKyberPreKey(id: Int): CryptoBytes? =
+        loadKey(id, kyberPreKeyRecords[id]?.let { it.wrappedPrivateKey to it.wrapIv }, kyberPreKeys)?.let(::CryptoBytes)
 
-    override fun getKyberPreKeys(): List<CryptoBytes> = kyberPreKeys.values.map(::CryptoBytes)
+    override fun getKyberPreKeys(): List<CryptoBytes> = kyberPreKeyRecords.keys.mapNotNull { getKyberPreKey(it) }
+
+    fun addKyberPreKey(record: KyberPreKeyStorage) {
+        kyberPreKeyRecords[record.preKeyId] = record
+        kyberRoles[record.preKeyId] = record.role
+    }
 
     override fun putKyberPreKey(
         id: Int,
@@ -570,17 +671,58 @@ private class InMemorySignalStateStore : SignalStateStore {
         remoteIdentities.clear()
         sessions.values.forEach { it.fill(0) }
         sessions.clear()
+        sessionRecords.clear()
+        mutatedSessions.clear()
         preKeys.values.forEach { it.fill(0) }
         preKeys.clear()
+        preKeyRecords.clear()
         signedPreKeys.values.forEach { it.fill(0) }
         signedPreKeys.clear()
+        signedPreKeyRecords.clear()
         kyberPreKeys.values.forEach { it.fill(0) }
         kyberPreKeys.clear()
+        kyberPreKeyRecords.clear()
         kyberRoles.clear()
         removedOneTimePreKeys.clear()
         usedKyberPreKeys.clear()
         registrationId = null
+        hasKeyMaterialFailure = false
     }
+
+    @Suppress("ReturnCount")
+    private fun loadKey(
+        id: Int,
+        record: Pair<ImmutableBytes, ImmutableBytes>?,
+        cache: MutableMap<Int, ByteArray>,
+    ): ByteArray? {
+        cache[id]?.let { return it }
+        record ?: return null
+        return unwrap(record.first, record.second)?.copyBytes()?.also { cache[id] = it }
+    }
+
+    private fun unwrap(
+        ciphertext: ImmutableBytes,
+        iv: ImmutableBytes,
+    ): CryptoBytes? =
+        when (
+            val result =
+                wrapper.unwrap(
+                    WrappedKeyMaterial(
+                        alias = MASTER_WRAPPING_KEY,
+                        ciphertext = CryptoBytes(ciphertext.copyBytes()),
+                        iv = CryptoBytes(iv.copyBytes()),
+                    ),
+                )
+        ) {
+            is Failure -> {
+                hasKeyMaterialFailure = true
+                null
+            }
+
+            is Success -> {
+                CryptoBytes(result.value).also { result.value.fill(0) }
+            }
+        }
 
     private fun MutableMap<String, ByteArray>.putAndWipe(
         key: String,

@@ -10,6 +10,7 @@ import com.lnight.valence.core.crypto.PublicPreKey
 import com.lnight.valence.core.crypto.RegistrationKeyMaterial
 import com.lnight.valence.core.crypto.WrappedKeyMaterial
 import com.lnight.valence.core.database.ContactDeliveryKeyUpdateResult
+import com.lnight.valence.core.database.ContactIdentityUpdateResult
 import com.lnight.valence.core.database.ContactKeyStorage
 import com.lnight.valence.core.database.ContactSecurityStorage
 import com.lnight.valence.core.database.DatabaseOpenResult
@@ -17,6 +18,7 @@ import com.lnight.valence.core.database.DeliveryKeyStorage
 import com.lnight.valence.core.database.IdentityKeyStorage
 import com.lnight.valence.core.database.ImmutableBytes
 import com.lnight.valence.core.database.InboundCommitResult
+import com.lnight.valence.core.database.InboundDisposition
 import com.lnight.valence.core.database.InboundMessageCommit
 import com.lnight.valence.core.database.KyberPreKeyRole
 import com.lnight.valence.core.database.KyberPreKeyStorage
@@ -112,6 +114,42 @@ class SignalStateOperationFactoryTest {
         }
 
     @Test
+    fun `inbound snapshot unwraps requested state and records identity change for sender`() =
+        runBlocking {
+            val first = contact()
+            val secondMailbox = MailboxId("mbx_aaaaaaaaaaaaaaaaaaaaaaaaae")
+            val second =
+                first.copy(
+                    contactId = ContactId("second"),
+                    mailboxId = secondMailbox.value,
+                )
+            val database =
+                FakeDatabase(
+                    contacts = listOf(first, second),
+                    sessions =
+                        listOf(
+                            storedSession(first.contactId, byteArrayOf(11)),
+                            storedSession(second.contactId, byteArrayOf(12)),
+                        ),
+                    oneTimePreKeys = listOf(storedPreKey(4, byteArrayOf(13))),
+                )
+            val wrapper = RecordingKeyMaterialWrapper()
+            val opened = factory(database, wrapper).openInboundSnapshot()
+            val operation = (opened as SignalStateOperationResult.Opened).operation
+            assertEquals(0, wrapper.unwrapCount)
+
+            assertEquals(CryptoBytes(byteArrayOf(11)), operation.stateStore.getSession(mailboxUuid))
+            assertEquals(1, wrapper.unwrapCount)
+            assertEquals(CryptoBytes(byteArrayOf(13)), operation.stateStore.getPreKey(4))
+            assertEquals(2, wrapper.unwrapCount)
+            assertEquals(
+                ContactIdentityUpdateResult.Recorded,
+                operation.recordPendingIdentity(second.contactId, CryptoBytes(byteArrayOf(9))),
+            )
+            assertEquals(second.contactId, database.contactStore.recordedIdentityContactId)
+        }
+
+    @Test
     fun `registration material is wrapped and stored through one key set operation`() =
         runBlocking {
             val database = FakeDatabase()
@@ -150,11 +188,14 @@ class SignalStateOperationFactoryTest {
             assertEquals("valence.crypto.master-wrapping", saved?.identityKey?.keyStoreAlias)
         }
 
-    private fun factory(database: FakeDatabase): SignalStateOperationFactory =
+    private fun factory(
+        database: FakeDatabase,
+        wrapper: KeyMaterialWrapper = FakeKeyMaterialWrapper(),
+    ): SignalStateOperationFactory =
         SignalStateOperationFactoryImpl(
             databaseProvider = FakeDatabaseProvider(database),
-            wrapper = FakeKeyMaterialWrapper(),
-            recordMapper = CryptoRecordStorageMapper(FakeKeyMaterialWrapper()),
+            wrapper = wrapper,
+            recordMapper = CryptoRecordStorageMapper(wrapper),
             dispatchers = TestDispatchers,
             mailboxUuidMapper = MailboxUuidMapper(),
         )
@@ -168,6 +209,28 @@ class SignalStateOperationFactoryTest {
             deliveryKey = ImmutableBytes(byteArrayOf(2)),
             trustState = ContactTrustState.TOFU,
         )
+
+    private fun storedSession(
+        contactId: ContactId,
+        wrapped: ByteArray,
+    ) = SignalSessionStorage(
+        contactId = contactId,
+        recordBlob = ImmutableBytes(wrapped),
+        recordIv = ImmutableBytes(byteArrayOf(1)),
+        recordVersion = 1,
+        updatedAtMillis = 1,
+    )
+
+    private fun storedPreKey(
+        preKeyId: Int,
+        wrapped: ByteArray,
+    ) = OneTimePreKeyStorage(
+        preKeyId = preKeyId,
+        publicKey = ImmutableBytes(byteArrayOf(1)),
+        wrappedPrivateKey = ImmutableBytes(wrapped),
+        wrapIv = ImmutableBytes(byteArrayOf(2)),
+        uploaded = true,
+    )
 
     private object TestDispatchers : DispatcherProvider {
         override val main: CoroutineContext = Dispatchers.Unconfined
@@ -183,7 +246,7 @@ class SignalStateOperationFactoryTest {
         override suspend fun close() = Unit
     }
 
-    private class FakeKeyMaterialWrapper : KeyMaterialWrapper {
+    private open class FakeKeyMaterialWrapper : KeyMaterialWrapper {
         override fun wrap(
             alias: String,
             plaintext: ByteArray,
@@ -200,13 +263,27 @@ class SignalStateOperationFactoryTest {
             Success(material.ciphertext.copyBytes())
     }
 
+    private class RecordingKeyMaterialWrapper : FakeKeyMaterialWrapper() {
+        var unwrapCount = 0
+            private set
+
+        override fun unwrap(material: WrappedKeyMaterial): CryptoResult<ByteArray> {
+            unwrapCount += 1
+            return super.unwrap(material)
+        }
+    }
+
     private class FakeDatabase(
         contact: ContactSecurityStorage? = null,
+        contacts: List<ContactSecurityStorage> = listOfNotNull(contact),
+        sessions: List<SignalSessionStorage> = emptyList(),
+        oneTimePreKeys: List<OneTimePreKeyStorage> = emptyList(),
     ) : ValenceDatabase {
-        override val keyStore = FakeKeyStore()
-        override val sessionStore = FakeSessionStore()
-        override val contactStore = FakeContactStore(contact)
+        override val keyStore = FakeKeyStore(oneTimePreKeys)
+        override val sessionStore = FakeSessionStore(sessions)
+        override val contactStore = FakeContactStore(contacts)
         override val messageStore = FakeMessageStore(sessionStore)
+        override val inboundStore = NoOpInboundStore
         override val conversationStore: LocalConversationStore =
             object : LocalConversationStore {
                 override fun observeConversations(): Flow<List<Conversation>> = emptyFlow()
@@ -232,7 +309,9 @@ class SignalStateOperationFactoryTest {
         override fun close() = Unit
     }
 
-    private class FakeKeyStore : LocalKeyStore {
+    private class FakeKeyStore(
+        private val oneTimePreKeys: List<OneTimePreKeyStorage>,
+    ) : LocalKeyStore {
         var registrationKeySet: RegistrationKeySetStorage? = null
 
         override suspend fun getAccountState(): com.lnight.valence.core.database.AccountStateStorage? = null
@@ -311,7 +390,7 @@ class SignalStateOperationFactoryTest {
 
         override suspend fun getOneTimePreKey(preKeyId: Int): OneTimePreKeyStorage? = null
 
-        override suspend fun getOneTimePreKeys(): List<OneTimePreKeyStorage> = emptyList()
+        override suspend fun getOneTimePreKeys(): List<OneTimePreKeyStorage> = oneTimePreKeys
 
         override suspend fun getKyberPreKey(preKeyId: Int): KyberPreKeyStorage? = null
 
@@ -334,10 +413,15 @@ class SignalStateOperationFactoryTest {
         override suspend fun purgeRetiredSignedPreKeys(retiredBeforeMillis: Long): Int = 0
     }
 
-    private class FakeSessionStore : LocalSessionStore {
+    private class FakeSessionStore(
+        private val sessions: List<SignalSessionStorage>,
+    ) : LocalSessionStore {
         var lastStored: SignalSessionStorage? = null
 
-        override suspend fun getSession(contactId: ContactId): SignalSessionStorage? = lastStored
+        override suspend fun getSession(contactId: ContactId): SignalSessionStorage? =
+            lastStored?.takeIf { it.contactId == contactId } ?: sessions.firstOrNull { it.contactId == contactId }
+
+        override suspend fun getSessions(): List<SignalSessionStorage> = sessions
 
         override suspend fun putSession(session: SignalSessionStorage) {
             lastStored = session
@@ -345,19 +429,22 @@ class SignalStateOperationFactoryTest {
     }
 
     private class FakeContactStore(
-        private val contact: ContactSecurityStorage?,
+        private val contacts: List<ContactSecurityStorage>,
     ) : LocalContactStore {
         var createdContacts = 0
+        var recordedIdentityContactId: ContactId? = null
 
         override fun observeContacts(): Flow<List<Contact>> = emptyFlow()
 
         override suspend fun getContact(contactId: ContactId): Contact? = null
 
         override suspend fun getSecurityByMailboxId(mailboxId: String): ContactSecurityStorage? =
-            contact?.takeIf { it.mailboxId == mailboxId }
+            contacts.firstOrNull { it.mailboxId == mailboxId }
 
         override suspend fun getSecurityByContactId(contactId: ContactId): ContactSecurityStorage? =
-            contact?.takeIf { it.contactId == contactId }
+            contacts.firstOrNull { it.contactId == contactId }
+
+        override suspend fun getAllSecurity(): List<ContactSecurityStorage> = contacts
 
         override suspend fun putContact(
             contact: Contact,
@@ -381,7 +468,10 @@ class SignalStateOperationFactoryTest {
         override suspend fun recordPendingIdentity(
             contactId: ContactId,
             identityKey: ImmutableBytes,
-        ) = com.lnight.valence.core.database.ContactIdentityUpdateResult.Recorded
+        ): ContactIdentityUpdateResult {
+            recordedIdentityContactId = contactId
+            return ContactIdentityUpdateResult.Recorded
+        }
 
         override suspend fun confirmPendingIdentity(
             contactId: ContactId,
@@ -417,7 +507,7 @@ class SignalStateOperationFactoryTest {
         override suspend fun getMessage(messageId: MessageId): Message? = null
 
         override suspend fun commitInbound(commit: InboundMessageCommit): InboundCommitResult =
-            InboundCommitResult.Stored
+            InboundCommitResult.Committed(InboundDisposition.Stored, 0)
 
         override suspend fun sealOutbound(
             messageId: MessageId,

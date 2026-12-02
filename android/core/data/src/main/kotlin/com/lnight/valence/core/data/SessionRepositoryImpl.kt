@@ -35,8 +35,6 @@ import com.lnight.valence.core.model.repository.OutboundWorkScheduler
 import com.lnight.valence.core.model.repository.SessionRepository
 import com.lnight.valence.core.network.http.PreKeyApi
 import com.lnight.valence.core.network.http.PreKeyApiResult
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -60,11 +58,16 @@ internal class SessionRepositoryImpl
         private val dispatchers: DispatcherProvider,
         private val contactOperations: ContactOperationCoordinator,
         private val outboundWorkScheduler: OutboundWorkScheduler,
+        private val identityChangeObserver: IdentityChangeObserver,
+        private val quarantineReplayer: InboundQuarantineReplayer,
     ) : SessionRepository,
         IdentityChangeObserver {
-        private val mutableIdentityChanges = MutableSharedFlow<ContactIdentityChangedEvent>(extraBufferCapacity = 16)
+        override val identityChanges
+            get() = identityChangeObserver.identityChanges
 
-        override val identityChanges = mutableIdentityChanges.asSharedFlow()
+        override suspend fun notifyIdentityChanged(event: ContactIdentityChangedEvent) {
+            identityChangeObserver.notifyIdentityChanged(event)
+        }
 
         override suspend fun ensureSession(contactId: ContactId): SessionSetupResult =
             contactOperations.withContactLock(contactId) {
@@ -327,9 +330,9 @@ internal class SessionRepositoryImpl
             contact: ContactSecurityStorage,
             identityKey: CryptoBytes,
         ): SessionSetupResult =
-            when (operation.recordPendingIdentity(identityKey)) {
+            when (operation.recordPendingIdentity(contact.contactId, identityKey)) {
                 ContactIdentityUpdateResult.Recorded -> {
-                    mutableIdentityChanges.emit(
+                    identityChangeObserver.notifyIdentityChanged(
                         ContactIdentityChangedEvent(
                             contactId = contact.contactId,
                             mailboxId = MailboxId(contact.mailboxId),
@@ -410,7 +413,11 @@ internal class SessionRepositoryImpl
                         withContext(dispatchers.io) {
                             opened.database.contactStore.getSecurityByContactId(contactId)
                         }
-                    contact?.let { confirmPendingIdentity(opened.database, it, confirmation) }
+                    contact?.let {
+                        contactOperations.withContactLock(contactId) {
+                            confirmPendingIdentity(opened.database, it, confirmation)
+                        }
+                    }
                         ?: IdentityChangeConfirmationResult.UnknownContact
                 }
 
@@ -443,6 +450,7 @@ internal class SessionRepositoryImpl
                     when (result) {
                         ContactIdentityConfirmationStoreResult.Confirmed -> {
                             outboundWorkScheduler.scheduleNow()
+                            quarantineReplayer.replayForMailbox(contact.mailboxId)
                             IdentityChangeConfirmationResult.Confirmed
                         }
 
