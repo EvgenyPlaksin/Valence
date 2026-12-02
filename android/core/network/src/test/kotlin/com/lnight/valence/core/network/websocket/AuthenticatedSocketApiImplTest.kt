@@ -34,6 +34,7 @@ class AuthenticatedSocketApiImplTest {
                 server.start()
                 server.enqueue(MockResponse.Builder().code(401).build())
                 val receivedResume = CountDownLatch(1)
+                val serverSocketClosed = CountDownLatch(1)
                 val resumeFrames = AtomicInteger()
                 val resumeText = AtomicReference<String>()
                 server.enqueue(
@@ -49,7 +50,16 @@ class AuthenticatedSocketApiImplTest {
                                         resumeFrames.incrementAndGet()
                                         resumeText.set(text)
                                         receivedResume.countDown()
+                                        webSocket.close(1000, "test complete")
                                     }
+                                }
+
+                                override fun onClosed(
+                                    webSocket: WebSocket,
+                                    code: Int,
+                                    reason: String,
+                                ) {
+                                    serverSocketClosed.countDown()
                                 }
                             },
                         ).build(),
@@ -73,7 +83,7 @@ class AuthenticatedSocketApiImplTest {
                 assertEquals(1, tokenProvider.refreshCount.get())
                 assertEquals(1, resumeFrames.get())
                 assertTrue(requireNotNull(resumeText.get()).contains("\"afterServerSeq\":17"))
-                (result as SocketConnectResult.Connected).socket.close()
+                assertTrue(serverSocketClosed.await(5, TimeUnit.SECONDS))
             }
         }
 

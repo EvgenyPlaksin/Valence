@@ -146,6 +146,14 @@ internal class AuthenticatedSocketApiImpl
                         finish()
                     }
 
+                    override fun onClosing(
+                        webSocket: WebSocket,
+                        code: Int,
+                        reason: String,
+                    ) {
+                        webSocket.close(code, reason)
+                    }
+
                     override fun onClosed(
                         webSocket: WebSocket,
                         code: Int,
