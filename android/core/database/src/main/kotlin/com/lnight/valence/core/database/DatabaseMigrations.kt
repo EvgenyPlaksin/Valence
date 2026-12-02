@@ -145,3 +145,52 @@ internal val MIGRATION_4_5 =
             )
         }
     }
+
+internal val MIGRATION_5_6 =
+    object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE signal_session ADD COLUMN session_revision INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS inbound_disposition (
+                    server_seq INTEGER NOT NULL,
+                    disposition INTEGER NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    PRIMARY KEY(server_seq)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                INSERT OR IGNORE INTO inbound_disposition (server_seq, disposition, created_at)
+                SELECT server_seq, 0, COALESCE(received_at, created_at)
+                FROM message
+                WHERE direction = 0 AND server_seq IS NOT NULL
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS quarantined_inbound (
+                    server_seq INTEGER NOT NULL,
+                    sender_mailbox_id TEXT NOT NULL,
+                    server_ts INTEGER NOT NULL,
+                    envelope BLOB NOT NULL,
+                    reason INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    PRIMARY KEY(server_seq)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS index_quarantined_inbound_sender_mailbox_id_server_seq
+                ON quarantined_inbound (sender_mailbox_id, server_seq)
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_quarantined_inbound_expires_at ON quarantined_inbound (expires_at)",
+            )
+        }
+    }

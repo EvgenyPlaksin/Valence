@@ -1,7 +1,10 @@
 package com.lnight.valence.core.crypto
 
 import com.lnight.valence.core.model.MailboxId
+import org.signal.libsignal.metadata.InvalidMetadataMessageException
 import org.signal.libsignal.metadata.ProtocolDuplicateMessageException
+import org.signal.libsignal.metadata.ProtocolNoSessionException
+import org.signal.libsignal.metadata.ProtocolUntrustedIdentityException
 import org.signal.libsignal.metadata.certificate.CertificateValidator
 import org.signal.libsignal.metadata.certificate.InvalidCertificateException
 import org.signal.libsignal.metadata.certificate.SenderCertificate
@@ -67,7 +70,7 @@ internal class LibsignalSenderCertificateValidator
             }
     }
 
-@Suppress("ReturnCount", "SwallowedException")
+@Suppress("ReturnCount", "SwallowedException", "CyclomaticComplexMethod")
 internal class LibsignalSealedSender
     @Inject
     constructor(
@@ -116,45 +119,60 @@ internal class LibsignalSealedSender
             stateStore: SignalStateStore,
             localMailboxId: MailboxId,
             envelope: ByteArray,
-            nowMillis: Long,
-        ): CryptoResult<UnsealedMessage> {
-            if (envelope.isEmpty()) return CryptoResult.Failure(CryptoFailure.InvalidInput)
+            serverTsMillis: Long,
+        ): SealedUnsealResult {
+            if (envelope.isEmpty()) return SealedUnsealResult.Rejected(CryptoFailure.InvalidInput)
             val localUuid =
                 mailboxUuidMapper.toUuid(localMailboxId)
-                    ?: return CryptoResult.Failure(CryptoFailure.InvalidInput)
+                    ?: return SealedUnsealResult.Rejected(CryptoFailure.InvalidInput)
             val validator =
                 certificateValidator.signalValidator()
-                    ?: return CryptoResult.Failure(CryptoFailure.InvalidKey)
+                    ?: return SealedUnsealResult.Rejected(CryptoFailure.InvalidKey)
             return try {
                 val cipher = SignalSealedSessionCipher(LibsignalProtocolStoreAdapter(stateStore), localUuid, null, 1)
-                val decrypted = cipher.decrypt(validator, envelope.copyOf(), nowMillis)
+                val decrypted = cipher.decrypt(validator, envelope.copyOf(), serverTsMillis)
                 val mailboxId =
                     mailboxUuidMapper.fromUuid(decrypted.senderUuid)
-                        ?: return CryptoResult.Failure(CryptoFailure.InvalidCertificate)
+                        ?: return SealedUnsealResult.Rejected(CryptoFailure.InvalidCertificate)
                 val identityKey =
                     stateStore.getRemoteIdentity(decrypted.senderUuid)?.copyBytes()
-                        ?: return CryptoResult.Failure(CryptoFailure.MissingState)
-                CryptoResult.Success(
+                        ?: return SealedUnsealResult.Rejected(CryptoFailure.MissingState)
+                SealedUnsealResult.Decrypted(
                     UnsealedMessage(
                         senderMailboxId = mailboxId,
                         senderIdentityKey = CryptoBytes(identityKey),
                         plaintext = CryptoBytes(decrypted.paddedMessage),
                     ),
                 )
-            } catch (failure: InvalidCertificateException) {
-                CryptoResult.Failure(CryptoFailure.InvalidCertificate)
+            } catch (failure: ProtocolUntrustedIdentityException) {
+                val content = failure.unidentifiedSenderMessageContent.orElse(null)
+                val certificate = content?.senderCertificate
+                val mailboxId =
+                    certificate?.senderUuid?.let(mailboxUuidMapper::fromUuid)
+                if (certificate == null || mailboxId == null) {
+                    SealedUnsealResult.Rejected(CryptoFailure.UntrustedIdentity)
+                } else {
+                    SealedUnsealResult.IdentityChanged(
+                        senderMailboxId = mailboxId,
+                        verifiedIdentityKey = CryptoBytes(certificate.key.serialize()),
+                    )
+                }
             } catch (failure: ProtocolDuplicateMessageException) {
-                CryptoResult.Failure(CryptoFailure.DuplicateMessage)
+                SealedUnsealResult.Duplicate
+            } catch (failure: InvalidMetadataMessageException) {
+                SealedUnsealResult.Rejected(CryptoFailure.InvalidCertificate)
+            } catch (failure: ProtocolNoSessionException) {
+                SealedUnsealResult.Rejected(CryptoFailure.MissingState)
             } catch (failure: InvalidMessageException) {
-                CryptoResult.Failure(CryptoFailure.InvalidInput)
+                SealedUnsealResult.Rejected(CryptoFailure.InvalidInput)
             } catch (failure: InvalidKeyException) {
-                CryptoResult.Failure(CryptoFailure.InvalidKey)
+                SealedUnsealResult.Rejected(CryptoFailure.InvalidKey)
             } catch (failure: NoSessionException) {
-                CryptoResult.Failure(CryptoFailure.MissingState)
+                SealedUnsealResult.Rejected(CryptoFailure.MissingState)
             } catch (failure: UntrustedIdentityException) {
-                CryptoResult.Failure(CryptoFailure.IdentityChanged)
+                SealedUnsealResult.Rejected(CryptoFailure.UntrustedIdentity)
             } catch (failure: IllegalStateException) {
-                CryptoResult.Failure(CryptoFailure.StorageFailure)
+                SealedUnsealResult.Rejected(CryptoFailure.StorageFailure)
             }
         }
     }

@@ -36,6 +36,7 @@ internal class ContactRepositoryImpl
         private val dispatchers: DispatcherProvider,
         private val mailboxUuidMapper: MailboxUuidMapper,
         private val outboundWorkScheduler: OutboundWorkScheduler,
+        private val quarantineReplayer: InboundQuarantineReplayer,
     ) : ContactRepository {
         override fun observeContacts(): Flow<List<Contact>> =
             flow {
@@ -68,9 +69,17 @@ internal class ContactRepositoryImpl
             when (val result = databaseProvider.open()) {
                 is DatabaseOpenResult.OpenFailed,
                 DatabaseOpenResult.PassphraseUnavailable,
-                -> ContactImportResult.PersistenceFailure
+                -> {
+                    ContactImportResult.PersistenceFailure
+                }
 
-                is DatabaseOpenResult.Opened -> importWithDatabase(result.database, parsed)
+                is DatabaseOpenResult.Opened -> {
+                    val imported = importWithDatabase(result.database, parsed)
+                    if (imported is ContactImportResult.Added || imported is ContactImportResult.Updated) {
+                        quarantineReplayer.replayForMailbox(parsed.mailboxId.value)
+                    }
+                    imported
+                }
             }
 
         private suspend fun importWithDatabase(

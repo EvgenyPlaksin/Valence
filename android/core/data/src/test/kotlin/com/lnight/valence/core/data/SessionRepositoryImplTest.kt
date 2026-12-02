@@ -314,6 +314,11 @@ class SessionRepositoryImplTest {
 
                         override fun scheduleAt(epochMillis: Long) = Unit
                     },
+                identityChangeObserver = IdentityChangeEventHub(),
+                quarantineReplayer =
+                    object : InboundQuarantineReplayer {
+                        override suspend fun replayForMailbox(mailboxId: String) = Unit
+                    },
             )
         return Harness(repository, operationFactory) { fetchCount }
     }
@@ -372,17 +377,23 @@ class SessionRepositoryImplTest {
             return contactOperation?.let(SignalStateOperationResult::Opened)
                 ?: error("Unexpected session operation")
         }
+
+        override suspend fun openInboundSnapshot(): SignalStateOperationResult = error("unused")
     }
 
     private inner class FakeSignalStateOperation(
         override val localMailboxId: MailboxId,
     ) : SignalStateOperation {
+        override val hasKeyMaterialFailure = false
+
         override val stateStore: SignalStateStore =
             proxy(SignalStateStore::class.java) { method, _ ->
                 throw UnsupportedOperationException(method.name)
             }
         var closed = false
         var pendingIdentity: CryptoBytes? = null
+
+        override fun contactForMailbox(mailboxId: MailboxId): ContactSecurityStorage? = null
 
         override suspend fun reservePreKeyIds(
             namespace: com.lnight.valence.core.database.PreKeyNamespace,
@@ -395,7 +406,7 @@ class SessionRepositoryImplTest {
             deliveryKey: CryptoBytes,
         ) = error("Unused")
 
-        override suspend fun commitInbound(message: com.lnight.valence.core.model.Message) = error("Unused")
+        override suspend fun commitInbound(request: InboundCommitRequest) = error("Unused")
 
         override suspend fun commitSessionSetup(
             identityKey: CryptoBytes,
@@ -403,7 +414,10 @@ class SessionRepositoryImplTest {
             nowMillis: Long,
         ) = error("Unused")
 
-        override suspend fun recordPendingIdentity(identityKey: CryptoBytes): ContactIdentityUpdateResult {
+        override suspend fun recordPendingIdentity(
+            contactId: ContactId,
+            identityKey: CryptoBytes,
+        ): ContactIdentityUpdateResult {
             pendingIdentity = identityKey
             return ContactIdentityUpdateResult.Recorded
         }

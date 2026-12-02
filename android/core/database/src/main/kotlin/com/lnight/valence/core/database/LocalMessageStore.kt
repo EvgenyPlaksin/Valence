@@ -37,4 +37,6 @@ sealed interface MessageMutationResult {
     data object MissingMessage : MessageMutationResult
 
     data object MissingOutbox : MessageMutationResult
+
+    data object SessionConflict : MessageMutationResult
 }

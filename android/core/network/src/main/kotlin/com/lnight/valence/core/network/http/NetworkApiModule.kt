@@ -1,5 +1,7 @@
 package com.lnight.valence.core.network.http
 
+import com.lnight.valence.core.network.websocket.AuthenticatedSocketApi
+import com.lnight.valence.core.network.websocket.AuthenticatedSocketApiImpl
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -22,4 +24,7 @@ internal abstract class NetworkApiModule {
 
     @Binds
     abstract fun bindPreKeyApi(implementation: PreKeyApiImpl): PreKeyApi
+
+    @Binds
+    abstract fun bindAuthenticatedSocketApi(implementation: AuthenticatedSocketApiImpl): AuthenticatedSocketApi
 }

@@ -14,6 +14,9 @@ internal interface MessageDao {
     @Query("SELECT * FROM message WHERE message_id = :messageId")
     suspend fun getMessage(messageId: String): MessageEntity?
 
+    @Query("SELECT * FROM message WHERE server_seq = :serverSeq")
+    suspend fun getMessageByServerSeq(serverSeq: Long): MessageEntity?
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertMessage(entity: MessageEntity): Long
 

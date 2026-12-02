@@ -201,6 +201,10 @@ class ContactRepositoryImplTest {
 
                         override fun scheduleAt(epochMillis: Long) = Unit
                     },
+                quarantineReplayer =
+                    object : InboundQuarantineReplayer {
+                        override suspend fun replayForMailbox(mailboxId: String) = Unit
+                    },
             )
         return Harness(
             repository,

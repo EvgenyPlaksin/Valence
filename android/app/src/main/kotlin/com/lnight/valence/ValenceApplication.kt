@@ -3,6 +3,7 @@ package com.lnight.valence
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import com.lnight.valence.core.model.repository.InboundConnectionController
 import com.lnight.valence.core.model.repository.OutboundWorkScheduler
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
@@ -17,11 +18,15 @@ class ValenceApplication :
     @Inject
     lateinit var outboundWorkScheduler: OutboundWorkScheduler
 
+    @Inject
+    lateinit var inboundConnectionController: InboundConnectionController
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
 
     override fun onCreate() {
         super.onCreate()
         outboundWorkScheduler.scheduleNow()
+        inboundConnectionController.start()
     }
 }

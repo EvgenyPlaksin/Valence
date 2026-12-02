@@ -132,6 +132,7 @@ class AuthRepositoryImplTest {
                 override val contactStore: LocalContactStore = UnusedContactStore
                 override val conversationStore: LocalConversationStore = UnusedConversationStore
                 override val messageStore: LocalMessageStore = UnusedMessageStore
+                override val inboundStore = NoOpInboundStore
                 override val outboxStore: LocalOutboxStore = UnusedOutboxStore
 
                 override fun close() = Unit
@@ -380,6 +381,8 @@ class AuthRepositoryImplTest {
         override suspend fun openLocal() = error("unused")
 
         override suspend fun openForContact(mailboxId: com.lnight.valence.core.model.MailboxId) = error("unused")
+
+        override suspend fun openInboundSnapshot() = error("unused")
     }
 
     private object UnusedAnonymousAuthApi : AnonymousAuthApi {
@@ -411,6 +414,8 @@ class AuthRepositoryImplTest {
     private object UnusedSessionStore : LocalSessionStore {
         override suspend fun getSession(contactId: ContactId): SignalSessionStorage? = error("unused")
 
+        override suspend fun getSessions(): List<SignalSessionStorage> = error("unused")
+
         override suspend fun putSession(session: SignalSessionStorage) = error("unused")
     }
 
@@ -420,6 +425,8 @@ class AuthRepositoryImplTest {
         override suspend fun getContact(contactId: ContactId): Contact? = error("unused")
 
         override suspend fun getSecurityByMailboxId(mailboxId: String): ContactSecurityStorage? = error("unused")
+
+        override suspend fun getAllSecurity(): List<ContactSecurityStorage> = error("unused")
 
         override suspend fun getSecurityByContactId(contactId: ContactId): ContactSecurityStorage? = error("unused")
 

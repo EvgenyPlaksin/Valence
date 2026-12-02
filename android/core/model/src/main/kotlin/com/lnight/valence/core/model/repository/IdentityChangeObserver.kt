@@ -5,4 +5,6 @@ import kotlinx.coroutines.flow.SharedFlow
 
 interface IdentityChangeObserver {
     val identityChanges: SharedFlow<ContactIdentityChangedEvent>
+
+    suspend fun notifyIdentityChanged(event: ContactIdentityChangedEvent)
 }
