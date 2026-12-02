@@ -37,6 +37,7 @@ import com.lnight.valence.core.database.ValenceDatabase
 import com.lnight.valence.core.database.ValenceDatabaseProvider
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
+import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.Conversation
 import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.MailboxId
@@ -163,8 +164,9 @@ class SignalStateOperationFactoryTest {
             contactId = ContactId("contact"),
             mailboxId = mailboxId.value,
             identityKey = ImmutableBytes(byteArrayOf(1)),
+            pendingIdentityKey = null,
             deliveryKey = ImmutableBytes(byteArrayOf(2)),
-            trustState = 0,
+            trustState = ContactTrustState.TOFU,
         )
 
     private object TestDispatchers : DispatcherProvider {
@@ -361,12 +363,39 @@ class SignalStateOperationFactoryTest {
         override suspend fun getSecurityByMailboxId(mailboxId: String): ContactSecurityStorage? =
             contact?.takeIf { it.mailboxId == mailboxId }
 
+        override suspend fun getSecurityByContactId(contactId: ContactId): ContactSecurityStorage? =
+            contact?.takeIf { it.contactId == contactId }
+
         override suspend fun putContact(
             contact: Contact,
             keys: ContactKeyStorage,
         ) {
             createdContacts += 1
         }
+
+        override suspend fun insertPendingContact(
+            contact: Contact,
+            keys: ContactKeyStorage,
+        ) = com.lnight.valence.core.database.ContactInsertResult.Inserted
+
+        override suspend fun commitSessionSetup(
+            contactId: ContactId,
+            session: SignalSessionStorage,
+            identityKey: ImmutableBytes,
+            conversation: Conversation,
+        ) = com.lnight.valence.core.database.ContactSessionCommitResult.Committed
+
+        override suspend fun recordPendingIdentity(
+            contactId: ContactId,
+            identityKey: ImmutableBytes,
+        ) = com.lnight.valence.core.database.ContactIdentityUpdateResult.Recorded
+
+        override suspend fun confirmPendingIdentity(
+            contactId: ContactId,
+            expectedIdentityKey: ImmutableBytes,
+            trustState: ContactTrustState,
+            safetyNumberHash: ImmutableBytes?,
+        ) = com.lnight.valence.core.database.ContactIdentityConfirmationStoreResult.Confirmed
 
         override suspend fun updateDeliveryKeyAndResumeOutbox(
             contactId: ContactId,

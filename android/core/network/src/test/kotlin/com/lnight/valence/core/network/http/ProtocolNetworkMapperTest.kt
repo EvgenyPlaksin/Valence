@@ -25,6 +25,12 @@ class ProtocolNetworkMapperTest {
     }
 
     @Test
+    fun `maps prekey bundle fixtures with optional one time ec key`() {
+        assertNotNull(mapper.decodeBundle(fixture("prekey-bundle.json"))?.oneTimePreKey)
+        assertNull(mapper.decodeBundle(fixture("prekey-bundle-exhausted.json"))?.oneTimePreKey)
+    }
+
+    @Test
     fun `accepts current and previous wire versions`() {
         assertNotNull(mapper.decodeChallenge("""{"v":1,"challenge":"x","expiresAt":100}"""))
         assertNotNull(mapper.decodeChallenge("""{"v":2,"challenge":"x","expiresAt":100}"""))
@@ -39,6 +45,7 @@ class ProtocolNetworkMapperTest {
             """{"v":3,"challenge":"x","expiresAt":100}""",
             """{"v":"2","challenge":"x","expiresAt":100}""",
         ).forEach { assertNull(mapper.decodeChallenge(it)) }
+        assertNull(mapper.decodeBundle("""{"v":3}"""))
     }
 
     private fun fixture(name: String): String =

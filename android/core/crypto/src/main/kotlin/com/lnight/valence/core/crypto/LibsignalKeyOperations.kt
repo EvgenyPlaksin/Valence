@@ -268,6 +268,41 @@ internal class LibsignalPreKeyProvider
         }
     }
 
+@Suppress("SwallowedException")
+internal class LibsignalPreKeyBundleValidator
+    @Inject
+    constructor() : PreKeyBundleValidator {
+        override fun validate(bundle: RemotePreKeyBundle): CryptoResult<Unit> {
+            val signedSignature = bundle.signedPreKey.signature
+            val kyberSignature = bundle.kyberPreKey.signature
+            if (signedSignature == null || kyberSignature == null) {
+                return CryptoResult.Failure(CryptoFailure.InvalidInput)
+            }
+            return try {
+                val identity = IdentityKey(ECPublicKey(bundle.identityKey.copyBytes()))
+                val validSigned =
+                    identity.publicKey.verifySignature(
+                        bundle.signedPreKey.publicKey.copyBytes(),
+                        signedSignature.copyBytes(),
+                    )
+                val validKyber =
+                    identity.publicKey.verifySignature(
+                        bundle.kyberPreKey.publicKey.copyBytes(),
+                        kyberSignature.copyBytes(),
+                    )
+                if (validSigned && validKyber) {
+                    CryptoResult.Success(Unit)
+                } else {
+                    CryptoResult.Failure(CryptoFailure.InvalidSignature)
+                }
+            } catch (failure: InvalidKeyException) {
+                CryptoResult.Failure(CryptoFailure.InvalidKey)
+            } catch (failure: IllegalArgumentException) {
+                CryptoResult.Failure(CryptoFailure.InvalidKey)
+            }
+        }
+    }
+
 @Suppress("ReturnCount", "SwallowedException")
 internal class LibsignalSessionCipher
     @Inject

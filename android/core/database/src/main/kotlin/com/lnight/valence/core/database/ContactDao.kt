@@ -2,6 +2,7 @@ package com.lnight.valence.core.database
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
@@ -18,6 +19,56 @@ internal interface ContactDao {
 
     @Insert
     suspend fun insertContact(entity: ContactEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertContactIfAbsent(entity: ContactEntity): Long
+
+    @Query(
+        """
+        UPDATE contact
+        SET identity_key = :identityKey, trust_state = :trustState
+        WHERE contact_id = :contactId AND identity_key IS NULL AND trust_state = :pendingState
+        """,
+    )
+    suspend fun pinFirstIdentity(
+        contactId: String,
+        identityKey: ByteArray,
+        trustState: Int,
+        pendingState: Int,
+    ): Int
+
+    @Query(
+        """
+        UPDATE contact
+        SET pending_identity_key = :identityKey, trust_state = :changedState
+        WHERE contact_id = :contactId AND identity_key IS NOT NULL
+            AND identity_key != :identityKey AND trust_state != :changedState
+        """,
+    )
+    suspend fun markIdentityChanged(
+        contactId: String,
+        identityKey: ByteArray,
+        changedState: Int,
+    ): Int
+
+    @Query(
+        """
+        UPDATE contact
+        SET identity_key = pending_identity_key,
+            pending_identity_key = NULL,
+            trust_state = :trustState,
+            safety_number_hash = :safetyNumberHash
+        WHERE contact_id = :contactId AND trust_state = :changedState
+            AND pending_identity_key = :expectedIdentityKey
+        """,
+    )
+    suspend fun promotePendingIdentity(
+        contactId: String,
+        expectedIdentityKey: ByteArray,
+        trustState: Int,
+        safetyNumberHash: ByteArray?,
+        changedState: Int,
+    ): Int
 
     @Query("UPDATE contact SET delivery_key = :deliveryKey WHERE contact_id = :contactId")
     suspend fun updateDeliveryKey(

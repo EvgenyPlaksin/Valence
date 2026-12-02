@@ -420,9 +420,35 @@ class AuthRepositoryImplTest {
 
         override suspend fun getSecurityByMailboxId(mailboxId: String): ContactSecurityStorage? = error("unused")
 
+        override suspend fun getSecurityByContactId(contactId: ContactId): ContactSecurityStorage? = error("unused")
+
         override suspend fun putContact(
             contact: Contact,
             keys: ContactKeyStorage,
+        ) = error("unused")
+
+        override suspend fun insertPendingContact(
+            contact: Contact,
+            keys: ContactKeyStorage,
+        ) = error("unused")
+
+        override suspend fun commitSessionSetup(
+            contactId: ContactId,
+            session: SignalSessionStorage,
+            identityKey: ImmutableBytes,
+            conversation: Conversation,
+        ) = error("unused")
+
+        override suspend fun recordPendingIdentity(
+            contactId: ContactId,
+            identityKey: ImmutableBytes,
+        ) = error("unused")
+
+        override suspend fun confirmPendingIdentity(
+            contactId: ContactId,
+            expectedIdentityKey: ImmutableBytes,
+            trustState: com.lnight.valence.core.model.ContactTrustState,
+            safetyNumberHash: ImmutableBytes?,
         ) = error("unused")
 
         override suspend fun updateDeliveryKeyAndResumeOutbox(

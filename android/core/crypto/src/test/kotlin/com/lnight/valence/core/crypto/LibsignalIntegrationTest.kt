@@ -167,6 +167,81 @@ class LibsignalIntegrationTest {
     }
 
     @Test
+    fun `zero bundle registration id establishes a session for a distinct local registration id`() {
+        val aliceStore = TestSignalStateStore()
+        val bobStore = TestSignalStateStore()
+        val aliceKeys = LibsignalKeyStore()
+        val bobKeys = LibsignalKeyStore()
+        assertTrue(aliceKeys.createIdentityKeyPair(aliceStore) is CryptoResult.Success)
+        assertTrue(bobKeys.createIdentityKeyPair(bobStore) is CryptoResult.Success)
+        val bobRegistration =
+            LibsignalPreKeyProvider()
+                .createRegistrationMaterial(bobStore, 1, 100, listOf(10), listOf(20), now)
+        assertTrue(bobRegistration is CryptoResult.Success)
+        val material = (bobRegistration as CryptoResult.Success).value
+        assertNotEquals(0, material.registrationId)
+        val bundle =
+            RemotePreKeyBundle(
+                registrationId = 0,
+                deviceId = 1,
+                oneTimePreKey = material.oneTimePreKeys.single(),
+                signedPreKey = material.signedPreKey,
+                identityKey = material.identityKey,
+                kyberPreKey = material.oneTimeKyberPreKeys.single(),
+            )
+        val cipher = LibsignalSessionCipher(MailboxUuidMapper())
+
+        assertEquals(
+            CryptoResult.Success(Unit),
+            cipher.processPreKeyBundle(aliceStore, aliceMailbox, bobMailbox, bundle, now),
+        )
+        val encrypted =
+            cipher.encrypt(aliceStore, aliceMailbox, bobMailbox, byteArrayOf(31, 32, 33), now)
+        assertTrue(encrypted is CryptoResult.Success)
+        val decrypted =
+            cipher.decrypt(
+                bobStore,
+                bobMailbox,
+                aliceMailbox,
+                (encrypted as CryptoResult.Success).value,
+                now,
+            )
+
+        assertTrue(decrypted is CryptoResult.Success)
+        assertArrayEquals(byteArrayOf(31, 32, 33), (decrypted as CryptoResult.Success).value)
+    }
+
+    @Test
+    fun `invalid signatures under a differing identity key fail bundle validation`() {
+        val bobStore = TestSignalStateStore()
+        val bobIdentity = LibsignalKeyStore()
+        assertTrue(bobIdentity.createIdentityKeyPair(bobStore) is CryptoResult.Success)
+        val registration =
+            LibsignalPreKeyProvider()
+                .createRegistrationMaterial(bobStore, 1, 100, listOf(10), listOf(20), now)
+        assertTrue(registration is CryptoResult.Success)
+        val material = (registration as CryptoResult.Success).value
+        val changedIdentityStore = TestSignalStateStore()
+        assertTrue(LibsignalKeyStore().createIdentityKeyPair(changedIdentityStore) is CryptoResult.Success)
+        val changedIdentity =
+            LibsignalKeyStore().identityPublicKey(changedIdentityStore) as CryptoResult.Success
+        val bundle =
+            RemotePreKeyBundle(
+                registrationId = 0,
+                deviceId = 1,
+                oneTimePreKey = material.oneTimePreKeys.single(),
+                signedPreKey = material.signedPreKey,
+                identityKey = changedIdentity.value,
+                kyberPreKey = material.oneTimeKyberPreKeys.single(),
+            )
+
+        assertEquals(
+            CryptoResult.Failure(CryptoFailure.InvalidSignature),
+            LibsignalPreKeyBundleValidator().validate(bundle),
+        )
+    }
+
+    @Test
     fun `safety numbers and QR fingerprints match for both parties`() {
         val alice = IdentityKeyPair.generate()
         val bob = IdentityKeyPair.generate()
@@ -209,6 +284,30 @@ class LibsignalIntegrationTest {
         assertTrue(bobView.scannableFingerprint.compareTo(aliceView.scannableFingerprint.serialized))
         assertTrue(aliceView.scannableFingerprint.compareTo(bobSafetyNumber.qrPayload.copyBytes()))
         assertTrue(bobView.scannableFingerprint.compareTo(aliceSafetyNumber.qrPayload.copyBytes()))
+    }
+
+    @Test
+    fun `safety fingerprint hash is sha256 of libsignal scannable bytes`() {
+        val alice = IdentityKeyPair.generate()
+        val bob = IdentityKeyPair.generate()
+        val safety =
+            LibsignalSafetyNumberGenerator()
+                .generate(
+                    aliceMailbox.value.encodeToByteArray(),
+                    alice.publicKey.serialize(),
+                    bobMailbox.value.encodeToByteArray(),
+                    bob.publicKey.serialize(),
+                ) as CryptoResult.Success
+        val hash =
+            LibsignalSafetyNumberFingerprintHasher()
+                .sha256(safety.value.qrPayload.copyBytes()) as CryptoResult.Success
+
+        assertArrayEquals(
+            java.security.MessageDigest
+                .getInstance("SHA-256")
+                .digest(safety.value.qrPayload.copyBytes()),
+            hash.value.copyBytes(),
+        )
     }
 
     @Test

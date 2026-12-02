@@ -13,6 +13,9 @@ internal interface SessionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSession(entity: SignalSessionEntity)
 
+    @Insert
+    suspend fun insertSessionNew(entity: SignalSessionEntity)
+
     @Query("DELETE FROM signal_session WHERE contact_id = :contactId")
     suspend fun deleteSession(contactId: String): Int
 }

@@ -1,0 +1,560 @@
+package com.lnight.valence.core.data
+
+import com.lnight.valence.core.common.Clock
+import com.lnight.valence.core.common.DispatcherProvider
+import com.lnight.valence.core.crypto.CryptoBytes
+import com.lnight.valence.core.crypto.CryptoFailure
+import com.lnight.valence.core.crypto.CryptoResult
+import com.lnight.valence.core.crypto.KeyStore
+import com.lnight.valence.core.crypto.MailboxUuidMapper
+import com.lnight.valence.core.crypto.PreKeyBundleValidator
+import com.lnight.valence.core.crypto.RemotePreKeyBundle
+import com.lnight.valence.core.crypto.SafetyNumberFingerprintHasher
+import com.lnight.valence.core.crypto.SafetyNumberGenerator
+import com.lnight.valence.core.crypto.SessionCipher
+import com.lnight.valence.core.database.ContactIdentityConfirmationStoreResult
+import com.lnight.valence.core.database.ContactIdentityUpdateResult
+import com.lnight.valence.core.database.ContactSecurityStorage
+import com.lnight.valence.core.database.ContactSessionCommitResult
+import com.lnight.valence.core.database.DatabaseOpenResult
+import com.lnight.valence.core.database.ImmutableBytes
+import com.lnight.valence.core.database.RegistrationState
+import com.lnight.valence.core.database.ValenceDatabase
+import com.lnight.valence.core.database.ValenceDatabaseProvider
+import com.lnight.valence.core.model.ContactId
+import com.lnight.valence.core.model.ContactIdentityChangedEvent
+import com.lnight.valence.core.model.ContactSafetyNumber
+import com.lnight.valence.core.model.ContactSafetyNumberResult
+import com.lnight.valence.core.model.ContactTrustState
+import com.lnight.valence.core.model.IdentityChangeConfirmation
+import com.lnight.valence.core.model.IdentityChangeConfirmationResult
+import com.lnight.valence.core.model.MailboxId
+import com.lnight.valence.core.model.SessionSetupResult
+import com.lnight.valence.core.model.repository.IdentityChangeObserver
+import com.lnight.valence.core.model.repository.SessionRepository
+import com.lnight.valence.core.network.http.PreKeyApi
+import com.lnight.valence.core.network.http.PreKeyApiResult
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+internal class SessionRepositoryImpl
+    @Inject
+    constructor(
+        private val databaseProvider: ValenceDatabaseProvider,
+        private val preKeyApi: PreKeyApi,
+        private val bundleMapper: PreKeyBundleMapper,
+        private val bundleValidator: PreKeyBundleValidator,
+        private val sessionCipher: SessionCipher,
+        private val operationFactory: SignalStateOperationFactory,
+        private val keyStore: KeyStore,
+        private val safetyNumberGenerator: SafetyNumberGenerator,
+        private val fingerprintHasher: SafetyNumberFingerprintHasher,
+        private val mailboxUuidMapper: MailboxUuidMapper,
+        private val identifierGenerator: ContactIdentifierGenerator,
+        private val clock: Clock,
+        private val dispatchers: DispatcherProvider,
+    ) : SessionRepository,
+        IdentityChangeObserver {
+        private val locks = ConcurrentHashMap<ContactId, Mutex>()
+        private val mutableIdentityChanges = MutableSharedFlow<ContactIdentityChangedEvent>(extraBufferCapacity = 16)
+
+        override val identityChanges = mutableIdentityChanges.asSharedFlow()
+
+        override suspend fun ensureSession(contactId: ContactId): SessionSetupResult {
+            val lock = locks.computeIfAbsent(contactId) { Mutex() }
+            return lock.withLock { ensureSessionLocked(contactId) }
+        }
+
+        private suspend fun ensureSessionLocked(contactId: ContactId): SessionSetupResult =
+            when (val preflight = loadPreflight(contactId)) {
+                is PreflightResult.Failed -> {
+                    preflight.failure
+                }
+
+                is PreflightResult.Ready -> {
+                    when (val bundle = fetchAndValidateBundle(preflight.contact)) {
+                        is BundleResult.Failed -> bundle.failure
+                        is BundleResult.Ready -> establishSession(preflight, bundle.bundle)
+                    }
+                }
+            }
+
+        private suspend fun fetchAndValidateBundle(contact: ContactSecurityStorage): BundleResult {
+            val deliveryKey = contact.deliveryKey.copyBytes()
+            val fetched =
+                try {
+                    preKeyApi.fetchPreKeyBundle(contact.mailboxId, deliveryKey)
+                } finally {
+                    deliveryKey.fill(0)
+                }
+            return when (fetched) {
+                is PreKeyApiResult.Success -> {
+                    val bundle = bundleMapper.toCrypto(fetched.bundle)
+                    when (withContext(dispatchers.default) { bundleValidator.validate(bundle) }) {
+                        is CryptoResult.Success -> BundleResult.Ready(bundle)
+                        is CryptoResult.Failure -> BundleResult.Failed(SessionSetupResult.InvalidBundle)
+                    }
+                }
+
+                PreKeyApiResult.Unauthorized -> {
+                    BundleResult.Failed(SessionSetupResult.StaleDeliveryKey)
+                }
+
+                is PreKeyApiResult.RateLimited -> {
+                    BundleResult.Failed(SessionSetupResult.RateLimited(fetched.retryAfterSeconds))
+                }
+
+                is PreKeyApiResult.HttpFailure,
+                PreKeyApiResult.InvalidResponse,
+                PreKeyApiResult.TransportFailure,
+                -> {
+                    BundleResult.Failed(SessionSetupResult.NetworkFailure)
+                }
+            }
+        }
+
+        private suspend fun establishSession(
+            preflight: PreflightResult.Ready,
+            remoteBundle: RemotePreKeyBundle,
+        ): SessionSetupResult =
+            if (identityDiffers(preflight.contact.identityKey, remoteBundle.identityKey)) {
+                recordChangedIdentity(preflight.contact, remoteBundle.identityKey)
+            } else {
+                establishSessionForPinnedIdentity(preflight, remoteBundle)
+            }
+
+        private fun identityDiffers(
+            pinnedIdentity: ImmutableBytes?,
+            remoteIdentity: CryptoBytes,
+        ): Boolean = pinnedIdentity != null && !pinnedIdentity.copyBytes().contentEquals(remoteIdentity.copyBytes())
+
+        private suspend fun establishSessionForPinnedIdentity(
+            preflight: PreflightResult.Ready,
+            remoteBundle: RemotePreKeyBundle,
+        ): SessionSetupResult {
+            val remoteMailboxId = MailboxId(preflight.contact.mailboxId)
+            return mailboxUuidMapper.toUuid(remoteMailboxId)?.toString()?.let { remoteUuid ->
+                when (val result = operationFactory.openForContact(remoteMailboxId)) {
+                    is SignalStateOperationResult.Opened -> {
+                        val operation = result.operation
+                        try {
+                            runSessionOperation(preflight, remoteBundle, remoteMailboxId, remoteUuid, operation)
+                        } finally {
+                            operation.close()
+                        }
+                    }
+
+                    is SignalStateOperationResult.Failed -> {
+                        mapOperationFailure(result.reason)
+                    }
+                }
+            } ?: SessionSetupResult.InvalidBundle
+        }
+
+        private suspend fun runSessionOperation(
+            preflight: PreflightResult.Ready,
+            remoteBundle: RemotePreKeyBundle,
+            remoteMailboxId: MailboxId,
+            remoteUuid: String,
+            operation: SignalStateOperation,
+        ): SessionSetupResult =
+            if (operation.stateStore.getSession(remoteUuid) != null) {
+                SessionSetupResult.AlreadyEstablished
+            } else {
+                operation.localMailboxId
+                    ?.takeIf { it == preflight.localMailboxId }
+                    ?.let { localMailboxId ->
+                        processAndCommit(preflight, remoteBundle, remoteMailboxId, localMailboxId, operation)
+                    }
+                    ?: SessionSetupResult.AccountUnavailable
+            }
+
+        private suspend fun processAndCommit(
+            preflight: PreflightResult.Ready,
+            remoteBundle: RemotePreKeyBundle,
+            remoteMailboxId: MailboxId,
+            localMailboxId: MailboxId,
+            operation: SignalStateOperation,
+        ): SessionSetupResult =
+            when (
+                val processed =
+                    withContext(dispatchers.default) {
+                        sessionCipher.processPreKeyBundle(
+                            operation.stateStore,
+                            localMailboxId,
+                            remoteMailboxId,
+                            remoteBundle,
+                            clock.nowMillis(),
+                        )
+                    }
+            ) {
+                is CryptoResult.Failure -> {
+                    if (processed.reason == CryptoFailure.IdentityChanged) {
+                        recordChangedIdentity(operation, preflight.contact, remoteBundle.identityKey)
+                    } else {
+                        SessionSetupResult.CryptographicFailure
+                    }
+                }
+
+                is CryptoResult.Success -> {
+                    commitSessionSetup(
+                        operation,
+                        preflight.contact,
+                        remoteBundle.identityKey,
+                    )
+                }
+            }
+
+        private suspend fun commitSessionSetup(
+            operation: SignalStateOperation,
+            contact: ContactSecurityStorage,
+            identityKey: CryptoBytes,
+        ): SessionSetupResult =
+            when (
+                operation.commitSessionSetup(
+                    identityKey = identityKey,
+                    conversationId = identifierGenerator.newConversationId(),
+                    nowMillis = clock.nowMillis(),
+                )
+            ) {
+                ContactSessionCommitResult.Committed -> {
+                    SessionSetupResult.Established
+                }
+
+                ContactSessionCommitResult.AlreadyEstablished -> {
+                    SessionSetupResult.AlreadyEstablished
+                }
+
+                ContactSessionCommitResult.IdentityChanged -> {
+                    recordChangedIdentity(operation, contact, identityKey)
+                }
+
+                ContactSessionCommitResult.Blocked -> {
+                    SessionSetupResult.Blocked
+                }
+
+                ContactSessionCommitResult.UnknownContact -> {
+                    SessionSetupResult.UnknownContact
+                }
+
+                ContactSessionCommitResult.PersistenceFailure -> {
+                    SessionSetupResult.PersistenceFailure
+                }
+            }
+
+        private fun mapOperationFailure(reason: SignalStateOperationFailure): SessionSetupResult =
+            when (reason) {
+                SignalStateOperationFailure.UnknownContact -> SessionSetupResult.UnknownContact
+                SignalStateOperationFailure.IdentityChanged -> SessionSetupResult.Blocked
+                SignalStateOperationFailure.DatabaseUnavailable -> SessionSetupResult.PersistenceFailure
+                SignalStateOperationFailure.InvalidContact -> SessionSetupResult.InvalidBundle
+                SignalStateOperationFailure.KeyMaterialUnavailable -> SessionSetupResult.CryptographicFailure
+            }
+
+        private suspend fun loadPreflight(contactId: ContactId): PreflightResult =
+            withContext(dispatchers.io) {
+                when (val opened = databaseProvider.open()) {
+                    is DatabaseOpenResult.OpenFailed,
+                    DatabaseOpenResult.PassphraseUnavailable,
+                    -> {
+                        PreflightResult.Failed(SessionSetupResult.PersistenceFailure)
+                    }
+
+                    is DatabaseOpenResult.Opened -> {
+                        val database = opened.database
+                        val account = database.keyStore.getAccountState()
+                        val accountMailboxId = account?.mailboxId
+                        if (
+                            account?.registrationState != RegistrationState.Registered ||
+                            accountMailboxId == null
+                        ) {
+                            return@withContext PreflightResult.Failed(SessionSetupResult.AccountUnavailable)
+                        }
+                        val localMailboxId = MailboxId(accountMailboxId)
+                        if (mailboxUuidMapper.toUuid(localMailboxId) == null) {
+                            return@withContext PreflightResult.Failed(SessionSetupResult.AccountUnavailable)
+                        }
+                        val contact =
+                            database.contactStore.getSecurityByContactId(contactId)
+                                ?: return@withContext PreflightResult.Failed(SessionSetupResult.UnknownContact)
+                        if (contact.trustState == ContactTrustState.CHANGED) {
+                            return@withContext PreflightResult.Failed(SessionSetupResult.Blocked)
+                        }
+                        if (database.sessionStore.getSession(contactId) != null) {
+                            return@withContext PreflightResult.Failed(SessionSetupResult.AlreadyEstablished)
+                        }
+                        if (mailboxUuidMapper.toUuid(MailboxId(contact.mailboxId)) == null) {
+                            return@withContext PreflightResult.Failed(SessionSetupResult.InvalidBundle)
+                        }
+                        PreflightResult.Ready(contact, localMailboxId)
+                    }
+                }
+            }
+
+        private suspend fun recordChangedIdentity(
+            contact: ContactSecurityStorage,
+            identityKey: CryptoBytes,
+        ): SessionSetupResult {
+            val operation =
+                when (val result = operationFactory.openForContact(MailboxId(contact.mailboxId))) {
+                    is SignalStateOperationResult.Opened -> {
+                        result.operation
+                    }
+
+                    is SignalStateOperationResult.Failed -> {
+                        return if (result.reason == SignalStateOperationFailure.IdentityChanged) {
+                            SessionSetupResult.Blocked
+                        } else {
+                            SessionSetupResult.PersistenceFailure
+                        }
+                    }
+                }
+            return try {
+                recordChangedIdentity(operation, contact, identityKey)
+            } finally {
+                operation.close()
+            }
+        }
+
+        private suspend fun recordChangedIdentity(
+            operation: SignalStateOperation,
+            contact: ContactSecurityStorage,
+            identityKey: CryptoBytes,
+        ): SessionSetupResult =
+            when (operation.recordPendingIdentity(identityKey)) {
+                ContactIdentityUpdateResult.Recorded -> {
+                    mutableIdentityChanges.emit(
+                        ContactIdentityChangedEvent(
+                            contactId = contact.contactId,
+                            mailboxId = MailboxId(contact.mailboxId),
+                        ),
+                    )
+                    SessionSetupResult.IdentityChanged
+                }
+
+                ContactIdentityUpdateResult.AlreadyChanged -> {
+                    SessionSetupResult.Blocked
+                }
+
+                ContactIdentityUpdateResult.UnknownContact -> {
+                    SessionSetupResult.UnknownContact
+                }
+
+                ContactIdentityUpdateResult.IdentityUnchanged -> {
+                    SessionSetupResult.IdentityChanged
+                }
+
+                ContactIdentityUpdateResult.IdentityNotPinned -> {
+                    SessionSetupResult.PersistenceFailure
+                }
+            }
+
+        override suspend fun safetyNumber(contactId: ContactId): ContactSafetyNumberResult {
+            val contact = loadContact(contactId) ?: return ContactSafetyNumberResult.UnknownContact
+            return safetyNumberForContact(contact)
+        }
+
+        private suspend fun loadContact(contactId: ContactId): ContactSecurityStorage? =
+            withContext(dispatchers.io) {
+                when (val opened = databaseProvider.open()) {
+                    is DatabaseOpenResult.Opened -> opened.database.contactStore.getSecurityByContactId(contactId)
+
+                    is DatabaseOpenResult.OpenFailed,
+                    DatabaseOpenResult.PassphraseUnavailable,
+                    -> null
+                }
+            }
+
+        private suspend fun safetyNumberForContact(contact: ContactSecurityStorage): ContactSafetyNumberResult {
+            val remoteIdentity =
+                if (contact.trustState == ContactTrustState.CHANGED) {
+                    contact.pendingIdentityKey
+                } else {
+                    contact.identityKey
+                }
+            return remoteIdentity?.let { identity ->
+                when (val result = computeSafetyNumber(contact, identity)) {
+                    null -> {
+                        ContactSafetyNumberResult.IdentityUnavailable
+                    }
+
+                    is CryptoResult.Failure -> {
+                        ContactSafetyNumberResult.CryptographicFailure
+                    }
+
+                    is CryptoResult.Success -> {
+                        ContactSafetyNumberResult.Available(
+                            ContactSafetyNumber(
+                                digits = result.value.digits,
+                                scannableFingerprintBytes = result.value.qrPayload.copyBytes(),
+                            ),
+                        )
+                    }
+                }
+            } ?: ContactSafetyNumberResult.IdentityUnavailable
+        }
+
+        override suspend fun confirmIdentityChange(
+            contactId: ContactId,
+            confirmation: IdentityChangeConfirmation,
+        ): IdentityChangeConfirmationResult =
+            when (val opened = databaseProvider.open()) {
+                is DatabaseOpenResult.Opened -> {
+                    val contact =
+                        withContext(dispatchers.io) {
+                            opened.database.contactStore.getSecurityByContactId(contactId)
+                        }
+                    contact?.let { confirmPendingIdentity(opened.database, it, confirmation) }
+                        ?: IdentityChangeConfirmationResult.UnknownContact
+                }
+
+                is DatabaseOpenResult.OpenFailed,
+                DatabaseOpenResult.PassphraseUnavailable,
+                -> {
+                    IdentityChangeConfirmationResult.PersistenceFailure
+                }
+            }
+
+        private suspend fun confirmPendingIdentity(
+            database: ValenceDatabase,
+            contact: ContactSecurityStorage,
+            confirmation: IdentityChangeConfirmation,
+        ): IdentityChangeConfirmationResult {
+            val pendingIdentity =
+                contact.pendingIdentityKey.takeIf { contact.trustState == ContactTrustState.CHANGED }
+            return pendingIdentity?.let { identity ->
+                confirmationMaterial(contact, identity, confirmation)?.let { material ->
+                    val result =
+                        withContext(dispatchers.io) {
+                            database.contactStore.confirmPendingIdentity(
+                                contactId = contact.contactId,
+                                expectedIdentityKey = identity,
+                                trustState = material.trustState,
+                                safetyNumberHash = material.safetyNumberHash,
+                            )
+                        }
+                    when (result) {
+                        ContactIdentityConfirmationStoreResult.Confirmed -> {
+                            IdentityChangeConfirmationResult.Confirmed
+                        }
+
+                        ContactIdentityConfirmationStoreResult.NoPendingIdentity -> {
+                            IdentityChangeConfirmationResult.NoPendingIdentity
+                        }
+
+                        ContactIdentityConfirmationStoreResult.UnknownContact -> {
+                            IdentityChangeConfirmationResult.UnknownContact
+                        }
+                    }
+                } ?: IdentityChangeConfirmationResult.PersistenceFailure
+            } ?: IdentityChangeConfirmationResult.NoPendingIdentity
+        }
+
+        private suspend fun confirmationMaterial(
+            contact: ContactSecurityStorage,
+            pendingIdentity: ImmutableBytes,
+            confirmation: IdentityChangeConfirmation,
+        ): IdentityConfirmationMaterial? =
+            if (confirmation == IdentityChangeConfirmation.ACCEPT_UNVERIFIED) {
+                IdentityConfirmationMaterial(ContactTrustState.TOFU, null)
+            } else {
+                when (val safetyNumber = computeSafetyNumber(contact, pendingIdentity)) {
+                    null,
+                    is CryptoResult.Failure,
+                    -> {
+                        null
+                    }
+
+                    is CryptoResult.Success -> {
+                        when (val hash = fingerprintHasher.sha256(safetyNumber.value.qrPayload.copyBytes())) {
+                            is CryptoResult.Failure -> {
+                                null
+                            }
+
+                            is CryptoResult.Success -> {
+                                IdentityConfirmationMaterial(
+                                    ContactTrustState.VERIFIED,
+                                    ImmutableBytes(hash.value.copyBytes()),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+        private suspend fun computeSafetyNumber(
+            contact: ContactSecurityStorage,
+            remoteIdentity: ImmutableBytes,
+        ): CryptoResult<com.lnight.valence.core.crypto.SafetyNumber>? =
+            when (val result = operationFactory.openLocal()) {
+                is SignalStateOperationResult.Failed -> {
+                    null
+                }
+
+                is SignalStateOperationResult.Opened -> {
+                    val operation = result.operation
+                    try {
+                        calculateSafetyNumber(operation, contact, remoteIdentity)
+                    } finally {
+                        operation.close()
+                    }
+                }
+            }
+
+        private suspend fun calculateSafetyNumber(
+            operation: SignalStateOperation,
+            contact: ContactSecurityStorage,
+            remoteIdentity: ImmutableBytes,
+        ): CryptoResult<com.lnight.valence.core.crypto.SafetyNumber>? =
+            operation.localMailboxId?.let { localMailboxId ->
+                when (val identity = keyStore.identityPublicKey(operation.stateStore)) {
+                    is CryptoResult.Failure -> {
+                        identity
+                    }
+
+                    is CryptoResult.Success -> {
+                        withContext(dispatchers.default) {
+                            safetyNumberGenerator.generate(
+                                localStableId = localMailboxId.value.encodeToByteArray(),
+                                localIdentityKey = identity.value.copyBytes(),
+                                remoteStableId = contact.mailboxId.encodeToByteArray(),
+                                remoteIdentityKey = remoteIdentity.copyBytes(),
+                            )
+                        }
+                    }
+                }
+            }
+
+        private data class IdentityConfirmationMaterial(
+            val trustState: ContactTrustState,
+            val safetyNumberHash: ImmutableBytes?,
+        )
+
+        private sealed interface BundleResult {
+            data class Ready(
+                val bundle: RemotePreKeyBundle,
+            ) : BundleResult
+
+            data class Failed(
+                val failure: SessionSetupResult,
+            ) : BundleResult
+        }
+
+        private sealed interface PreflightResult {
+            data class Ready(
+                val contact: ContactSecurityStorage,
+                val localMailboxId: MailboxId,
+            ) : PreflightResult
+
+            data class Failed(
+                val failure: SessionSetupResult,
+            ) : PreflightResult
+        }
+    }

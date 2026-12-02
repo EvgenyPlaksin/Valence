@@ -1,5 +1,7 @@
 package com.lnight.valence.core.database
 
+import com.lnight.valence.core.model.ContactTrustState
+
 enum class KyberPreKeyRole {
     LastResort,
     OneTime,
@@ -45,9 +47,11 @@ data class OneTimePreKeyStorage(
 
 data class ContactKeyStorage(
     val contactId: String,
-    val identityKey: ImmutableBytes,
+    val identityKey: ImmutableBytes?,
     val deliveryKey: ImmutableBytes,
     val safetyNumberHash: ImmutableBytes?,
+    val pendingIdentityKey: ImmutableBytes? = null,
+    val trustState: ContactTrustState = ContactTrustState.PENDING_TOFU,
 )
 
 data class DeliveryKeyStorage(

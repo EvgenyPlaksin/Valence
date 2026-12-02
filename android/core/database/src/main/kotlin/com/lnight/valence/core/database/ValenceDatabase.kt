@@ -3,6 +3,7 @@ package com.lnight.valence.core.database
 import androidx.room.withTransaction
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
+import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.Conversation
 import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.Message
@@ -51,8 +52,11 @@ internal class ValenceDatabaseImpl(
         ContactStoreImpl(
             roomDatabase,
             roomDatabase.contactDao(),
+            roomDatabase.sessionDao(),
+            roomDatabase.conversationDao(),
             roomDatabase.outboxDao(),
             contactMapper,
+            conversationMapper,
         )
     override val conversationStore: LocalConversationStore =
         ConversationStoreImpl(roomDatabase.conversationDao(), conversationMapper)
@@ -570,8 +574,11 @@ internal class SessionStoreImpl(
 internal class ContactStoreImpl(
     private val roomDatabase: RoomValenceDatabase,
     private val dao: ContactDao,
+    private val sessionDao: SessionDao,
+    private val conversationDao: ConversationDao,
     private val outboxDao: OutboxDao,
     private val mapper: ContactEntityMapper,
+    private val conversationMapper: ConversationEntityMapper,
 ) : LocalContactStore {
     override fun observeContacts(): Flow<List<Contact>> =
         dao.observeContacts().map { list -> list.map { mapper.toDomain(it) } }
@@ -581,14 +588,11 @@ internal class ContactStoreImpl(
 
     override suspend fun getSecurityByMailboxId(mailboxId: String): ContactSecurityStorage? {
         val entity = dao.getContactByMailboxId(mailboxId) ?: return null
-        return ContactSecurityStorage(
-            contactId = ContactId(entity.contactId),
-            mailboxId = entity.mailboxId,
-            identityKey = ImmutableBytes(entity.identityKey),
-            deliveryKey = ImmutableBytes(entity.deliveryKey),
-            trustState = entity.trustState,
-        )
+        return mapper.toSecurityStorage(entity)
     }
+
+    override suspend fun getSecurityByContactId(contactId: ContactId): ContactSecurityStorage? =
+        dao.getContact(contactId.value)?.let(mapper::toSecurityStorage)
 
     override suspend fun putContact(
         contact: Contact,
@@ -596,6 +600,115 @@ internal class ContactStoreImpl(
     ) {
         dao.insertContact(mapper.toEntity(contact, keys))
     }
+
+    override suspend fun insertPendingContact(
+        contact: Contact,
+        keys: ContactKeyStorage,
+    ): ContactInsertResult =
+        if (dao.insertContactIfAbsent(mapper.toEntity(contact, keys)) == -1L) {
+            ContactInsertResult.Duplicate
+        } else {
+            ContactInsertResult.Inserted
+        }
+
+    override suspend fun commitSessionSetup(
+        contactId: ContactId,
+        session: SignalSessionStorage,
+        identityKey: ImmutableBytes,
+        conversation: Conversation,
+    ): ContactSessionCommitResult =
+        roomDatabase.withTransaction {
+            val contact =
+                dao.getContact(contactId.value) ?: return@withTransaction ContactSessionCommitResult.UnknownContact
+            if (mapper.toContactTrustState(contact.trustState) == ContactTrustState.CHANGED) {
+                return@withTransaction ContactSessionCommitResult.Blocked
+            }
+            if (sessionDao.getSession(contactId.value) != null) {
+                return@withTransaction ContactSessionCommitResult.AlreadyEstablished
+            }
+            val pinnedIdentity = contact.identityKey
+            if (pinnedIdentity != null && !pinnedIdentity.contentEquals(identityKey.copyBytes())) {
+                return@withTransaction ContactSessionCommitResult.IdentityChanged
+            }
+            if (pinnedIdentity == null) {
+                val updated =
+                    dao.pinFirstIdentity(
+                        contactId = contactId.value,
+                        identityKey = identityKey.copyBytes(),
+                        trustState = mapper.toStorageValue(ContactTrustState.TOFU),
+                        pendingState = mapper.toStorageValue(ContactTrustState.PENDING_TOFU),
+                    )
+                if (updated != 1) return@withTransaction ContactSessionCommitResult.IdentityChanged
+            }
+            sessionDao.insertSessionNew(
+                SignalSessionEntity(
+                    contactId = session.contactId.value,
+                    recordBlob = session.recordBlob.copyBytes(),
+                    recordIv = session.recordIv.copyBytes(),
+                    recordVersion = session.recordVersion,
+                    updatedAtMillis = session.updatedAtMillis,
+                ),
+            )
+            if (conversationDao.getConversationByContactId(contactId.value) == null) {
+                conversationDao.insertConversationNew(conversationMapper.toEntity(conversation))
+            }
+            ContactSessionCommitResult.Committed
+        }
+
+    override suspend fun recordPendingIdentity(
+        contactId: ContactId,
+        identityKey: ImmutableBytes,
+    ): ContactIdentityUpdateResult =
+        roomDatabase.withTransaction {
+            val contact =
+                dao.getContact(contactId.value) ?: return@withTransaction ContactIdentityUpdateResult.UnknownContact
+            if (mapper.toContactTrustState(contact.trustState) == ContactTrustState.CHANGED) {
+                return@withTransaction ContactIdentityUpdateResult.AlreadyChanged
+            }
+            val identity = contact.identityKey ?: return@withTransaction ContactIdentityUpdateResult.IdentityNotPinned
+            if (identity.contentEquals(identityKey.copyBytes())) {
+                return@withTransaction ContactIdentityUpdateResult.IdentityUnchanged
+            }
+            val updated =
+                dao.markIdentityChanged(
+                    contactId.value,
+                    identityKey.copyBytes(),
+                    mapper.toStorageValue(ContactTrustState.CHANGED),
+                )
+            if (updated == 1) ContactIdentityUpdateResult.Recorded else ContactIdentityUpdateResult.AlreadyChanged
+        }
+
+    override suspend fun confirmPendingIdentity(
+        contactId: ContactId,
+        expectedIdentityKey: ImmutableBytes,
+        trustState: ContactTrustState,
+        safetyNumberHash: ImmutableBytes?,
+    ): ContactIdentityConfirmationStoreResult =
+        roomDatabase.withTransaction {
+            val contact =
+                dao.getContact(contactId.value)
+                    ?: return@withTransaction ContactIdentityConfirmationStoreResult.UnknownContact
+            if (
+                mapper.toContactTrustState(contact.trustState) != ContactTrustState.CHANGED ||
+                contact.pendingIdentityKey == null
+            ) {
+                return@withTransaction ContactIdentityConfirmationStoreResult.NoPendingIdentity
+            }
+            val updated =
+                dao.promotePendingIdentity(
+                    contactId = contactId.value,
+                    expectedIdentityKey = expectedIdentityKey.copyBytes(),
+                    trustState = mapper.toStorageValue(trustState),
+                    safetyNumberHash = safetyNumberHash?.copyBytes(),
+                    changedState = mapper.toStorageValue(ContactTrustState.CHANGED),
+                )
+            if (updated != 1) {
+                ContactIdentityConfirmationStoreResult.NoPendingIdentity
+            } else {
+                sessionDao.deleteSession(contactId.value)
+                ContactIdentityConfirmationStoreResult.Confirmed
+            }
+        }
 
     override suspend fun updateDeliveryKeyAndResumeOutbox(
         contactId: ContactId,

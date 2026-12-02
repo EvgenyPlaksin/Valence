@@ -1,0 +1,224 @@
+package com.lnight.valence.core.data
+
+import com.lnight.valence.core.common.Clock
+import com.lnight.valence.core.common.DispatcherProvider
+import com.lnight.valence.core.crypto.MailboxUuidMapper
+import com.lnight.valence.core.database.AccountStateStorage
+import com.lnight.valence.core.database.ContactInsertResult
+import com.lnight.valence.core.database.ContactKeyStorage
+import com.lnight.valence.core.database.ContactSecurityStorage
+import com.lnight.valence.core.database.DatabaseOpenResult
+import com.lnight.valence.core.database.ImmutableBytes
+import com.lnight.valence.core.database.LocalContactStore
+import com.lnight.valence.core.database.LocalKeyStore
+import com.lnight.valence.core.database.RegistrationState
+import com.lnight.valence.core.database.ValenceDatabase
+import com.lnight.valence.core.database.ValenceDatabaseProvider
+import com.lnight.valence.core.model.Contact
+import com.lnight.valence.core.model.ContactId
+import com.lnight.valence.core.model.ContactImportResult
+import com.lnight.valence.core.model.ContactTrustState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.lang.reflect.InvocationHandler
+import java.lang.reflect.Proxy
+
+class ContactRepositoryImplTest {
+    private val mailboxId = "mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    private val encodedDeliveryKey = "AAECAwQFBgcICQoLDA0ODw"
+
+    @Test
+    fun `invite import stores pending contact without identity or conversation`() =
+        runBlocking {
+            val harness = harness()
+
+            val result =
+                harness.repository.importInvite(
+                    "valence://invite/v1?m=$mailboxId&d=$encodedDeliveryKey&n=Alice",
+                )
+
+            assertTrue(result is ContactImportResult.Added)
+            assertEquals(ContactTrustState.PENDING_TOFU, harness.insertedContact?.trustState)
+            assertNull(harness.insertedKeys?.identityKey)
+            assertEquals(ContactTrustState.PENDING_TOFU, harness.insertedKeys?.trustState)
+            assertArrayEquals(ByteArray(16) { it.toByte() }, harness.insertedKeys?.deliveryKey?.copyBytes())
+            assertEquals(1, harness.insertCount)
+            assertEquals(0, harness.conversationAccessCount)
+        }
+
+    @Test
+    fun `invite import rejects self and duplicate mailbox ids`() =
+        runBlocking {
+            val self = harness(ownMailboxId = mailboxId)
+            assertEquals(
+                ContactImportResult.SelfContact,
+                self.repository.importInvite("valence://invite/v1?m=$mailboxId&d=$encodedDeliveryKey"),
+            )
+            assertEquals(0, self.insertCount)
+
+            val duplicate = harness(existingMailboxId = mailboxId)
+            assertEquals(
+                ContactImportResult.Duplicate,
+                duplicate.repository.importInvite("valence://invite/v1?m=$mailboxId&d=$encodedDeliveryKey"),
+            )
+            assertEquals(0, duplicate.insertCount)
+        }
+
+    @Suppress("LongMethod", "ThrowsCount")
+    private fun harness(
+        ownMailboxId: String = "mbx_aaaaaaaaaaaaaaaaaaaaaaaaae",
+        existingMailboxId: String? = null,
+    ): Harness {
+        var insertedContact: Contact? = null
+        var insertedKeys: ContactKeyStorage? = null
+        var insertCount = 0
+        var conversationAccessCount = 0
+        val localKeyStore =
+            proxy(LocalKeyStore::class.java) { method, _ ->
+                when (method.name) {
+                    "getAccountState" -> {
+                        AccountStateStorage(
+                            mailboxId = ownMailboxId,
+                            registrationState = RegistrationState.Registered,
+                            nextSignedPreKeyId = 1,
+                            nextOneTimePreKeyId = 1,
+                            nextKyberPreKeyId = 1,
+                            pendingDeliveryKey = null,
+                            pendingDeliveryKeyHash = null,
+                            pendingDeliveryKeyCreatedAtMillis = null,
+                        )
+                    }
+
+                    else -> {
+                        throw UnsupportedOperationException(method.name)
+                    }
+                }
+            }
+        val localContactStore =
+            proxy(LocalContactStore::class.java) { method, arguments ->
+                when (method.name) {
+                    "getSecurityByMailboxId" -> {
+                        existingMailboxId
+                            ?.takeIf { it == arguments?.firstOrNull() }
+                            ?.let {
+                                ContactSecurityStorage(
+                                    contactId = ContactId("existing"),
+                                    mailboxId = it,
+                                    identityKey = null,
+                                    pendingIdentityKey = null,
+                                    deliveryKey = ImmutableBytes(ByteArray(16)),
+                                    trustState = ContactTrustState.PENDING_TOFU,
+                                )
+                            }
+                    }
+
+                    "insertPendingContact" -> {
+                        insertedContact = arguments?.getOrNull(0) as Contact
+                        insertedKeys = arguments.getOrNull(1) as ContactKeyStorage
+                        insertCount += 1
+                        ContactInsertResult.Inserted
+                    }
+
+                    else -> {
+                        throw UnsupportedOperationException(method.name)
+                    }
+                }
+            }
+        val database =
+            proxy(ValenceDatabase::class.java) { method, _ ->
+                when (method.name) {
+                    "getKeyStore" -> {
+                        localKeyStore
+                    }
+
+                    "getContactStore" -> {
+                        localContactStore
+                    }
+
+                    "getConversationStore" -> {
+                        conversationAccessCount += 1
+                        throw AssertionError("Invite import must not create a conversation")
+                    }
+
+                    "close" -> {
+                        Unit
+                    }
+
+                    else -> {
+                        throw UnsupportedOperationException(method.name)
+                    }
+                }
+            }
+        val provider =
+            object : ValenceDatabaseProvider {
+                override suspend fun open() = DatabaseOpenResult.Opened(database)
+
+                override suspend fun close() = Unit
+            }
+        val repository =
+            ContactRepositoryImpl(
+                databaseProvider = provider,
+                inviteCodec = ContactInviteCodec(MailboxUuidMapper()),
+                identifierGenerator =
+                    object : ContactIdentifierGenerator {
+                        override fun newContactId() = ContactId("imported")
+
+                        override fun newConversationId() =
+                            com.lnight.valence.core.model
+                                .ConversationId("unused")
+                    },
+                clock =
+                    object : Clock {
+                        override fun nowMillis() = 1L
+                    },
+                dispatchers =
+                    object : DispatcherProvider {
+                        override val main = Dispatchers.Unconfined
+                        override val io = Dispatchers.Unconfined
+                        override val default = Dispatchers.Unconfined
+                    },
+                mailboxUuidMapper = MailboxUuidMapper(),
+            )
+        return Harness(
+            repository,
+            { insertedContact },
+            { insertedKeys },
+            { insertCount },
+            { conversationAccessCount },
+        )
+    }
+
+    private fun <T : Any> proxy(
+        type: Class<T>,
+        handler: (java.lang.reflect.Method, Array<out Any?>?) -> Any?,
+    ): T {
+        val invocationHandler =
+            InvocationHandler { proxy, method, arguments ->
+                when (method.name) {
+                    "toString" -> type.simpleName
+                    "hashCode" -> System.identityHashCode(proxy)
+                    "equals" -> proxy === arguments?.firstOrNull()
+                    else -> handler(method, arguments)
+                }
+            }
+        return requireNotNull(type.cast(Proxy.newProxyInstance(type.classLoader, arrayOf(type), invocationHandler)))
+    }
+
+    private class Harness(
+        val repository: ContactRepositoryImpl,
+        private val contact: () -> Contact?,
+        private val keys: () -> ContactKeyStorage?,
+        private val inserts: () -> Int,
+        private val conversationAccesses: () -> Int,
+    ) {
+        val insertedContact get() = contact()
+        val insertedKeys get() = keys()
+        val insertCount get() = inserts()
+        val conversationAccessCount get() = conversationAccesses()
+    }
+}

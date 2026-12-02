@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1.18 |
+| **Status** | Draft v1.19 |
 | **Scope** | System contracts, module boundaries, data design, concurrency model |
 | **Out of scope** | Application code, UI design, push-notification vendor integration |
 | **Audience** | Maintainers, security reviewers, contributors |
@@ -187,6 +187,8 @@ Out of scope for v1: traffic-analysis resistance against a global passive advers
 ### 1.8 Key Verification
 
 Users verify a contact by comparing a **safety number** produced by libsignal's numeric fingerprint generator, rendered as 60 digits or a QR code. The generator defines the canonical ordering of the two identities and the hash iteration, so both sides compute the same value. Valence uses 5,200 iterations, which libsignal documents as providing more than 112 bits of security; this value must remain constant across clients. A changed identity key raises a blocking trust-change event in the conversation layer rather than silently re-keying. The server never computes or sees safety numbers. Each device derives them from the two identity keys, and the comparison between the users is what detects a server that hands out a different identity key.
+
+An out-of-band invite is `valence://invite/v1?m=<mailboxId>&d=<unpadded16BBase64UrlDeliveryKey>[&n=<urlEncodedDisplayName>]`. The mailbox ID is canonical, the decoded delivery key is exactly 16 bytes, and the optional display name is stripped of control characters and limited to 64 code points. An imported invite creates a `PENDING_TOFU` contact without fetching a bundle or creating a conversation. On first session setup, libsignal validates the bundle signatures before the identity key is stored as `TOFU`; an invalid signature never changes trust state. A later verified identity-key mismatch stores the candidate separately as `pending_identity_key`, transitions to `CHANGED`, and emits a typed blocking event. Session setup is blocked until explicit confirmation. The user can compute a safety number against the pending identity before deciding; plain acceptance promotes it to `TOFU`, while explicit safety-number verification promotes it to `VERIFIED`. The safety-number hash is SHA-256 of libsignal's scannable fingerprint bytes and is retained only for `VERIFIED` contacts. Trust states are `0 = PENDING_TOFU`, `1 = TOFU`, `2 = VERIFIED`, and `3 = CHANGED`.
 
 ---
 
@@ -736,7 +738,8 @@ CREATE TABLE contact (
     contact_id         TEXT PRIMARY KEY,
     mailbox_id         TEXT    NOT NULL UNIQUE,
     display_name       TEXT    NOT NULL,
-    identity_key       BLOB    NOT NULL,
+    identity_key       BLOB,
+    pending_identity_key BLOB,
     delivery_key       BLOB    NOT NULL,
     trust_state        INTEGER NOT NULL DEFAULT 0,
     safety_number_hash BLOB,
@@ -813,6 +816,8 @@ CREATE TABLE account_state (
 ```
 
 Schema version 3 adds this singleton account row. Migration `2 → 3` starts accounts as `UNREGISTERED` and seeds each 64-bit next-ID counter from `max(existing id) + 1`, with a minimum of 1. EC signed, EC one-time, and the shared Kyber key namespace are monotonic and are never reset after deletion; exhaustion at the positive 32-bit wire-ID limit is explicit rather than wrapping. The nullable pending delivery-key fields allow rotation to recover after a process interruption.
+
+Schema version 4 makes `contact.identity_key` nullable and adds `pending_identity_key`. Migration `3 → 4` preserves existing contacts and their session, conversation, message, and outbox rows; existing contacts with an identity key and legacy trust state `0` become `TOFU`. New invite imports keep the identity key absent until a signature-verified first session. A pending changed identity is never substituted for the pinned identity before explicit confirmation.
 
 `direction`: `0 = INBOUND`, `1 = OUTBOUND`.
 `status`: `0 = PENDING`, `1 = SENT` (server accepted), `2 = DELIVERED`, `3 = READ`, `4 = FAILED`.
@@ -1017,6 +1022,8 @@ class InboundPipeline @Inject constructor(
 ```
 
 **Atomic persistence.** `:core:data` opens an operation-scoped state snapshot, loads and unwraps its records on `DispatcherProvider.io`, and passes the in-memory `SignalStateStore` to synchronous libsignal operations. After success, it wraps updated records on `DispatcherProvider.io` and commits them with the corresponding Room operation. Inbound persistence is one Room transaction containing: write the advanced session record, delete any consumed one-time EC or Kyber prekey (never the retained last-resort Kyber key), insert the message (idempotent on `message_id`), update the conversation summary, and advance `sync_cursor`. If any step fails the transaction rolls back and the snapshot is discarded. A replayed envelope is rejected by the ratchet and reported as `Duplicate`. Confirmation is sent to the server **only after commit**.
+
+Session establishment uses the same operation-scoped snapshot rule. It commits the wrapped session, the first signature-verified identity key and `TOFU` state, and the lazily created conversation in one transaction. If a session already exists, bundle fetching is skipped so a contact's one-time prekeys are not needlessly consumed. Changed identity confirmation atomically promotes the expected pending identity, deletes the stale session, clears the candidate, and stores either `TOFU` with no safety hash or `VERIFIED` with the SHA-256 hash of the scannable safety fingerprint.
 
 **Confirmation batching.** `ConfirmationBatcher` coalesces sequence numbers and emits one `delivery.confirm(upToServerSeq)` per window using `debounce`/`conflate`, reducing outbound chatter during bursts from N frames to roughly one per quarter second.
 
@@ -1283,3 +1290,11 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 - Added core-model authentication contracts, auth feature state/use cases, one-hour in-memory JWT refresh, registration recovery, sender-certificate validation, prekey replenishment and rotation, and delivery-key rotation persistence.
 - Room schema version 3 persists mailbox/registration state, pending delivery-key candidates, and monotonic per-namespace prekey ID counters; migration `2 → 3` seeds the counters from existing records.
 - `:core:data` implements repository orchestration without depending on `:features:auth:api`; `:core:network` alone maps protocol DTOs, and features cannot import network or data infrastructure.
+
+## Appendix Y: Android Slice 6 Contacts, PQXDH Sessions, and Key Verification
+
+- Added canonical `valence://invite/v1` contact invites, lazy contact/conversation creation, anonymous delivery-key-authenticated prekey fetches, and typed stale-key/rate-limit outcomes.
+- Prekey responses map to libsignal bundles with `registrationId = 0` and `deviceId = 1`, matching the v1 response contract; libsignal uses the recipient's local registration ID when processing the incoming prekey message.
+- Added Room schema version 4 with nullable pinned and pending identity keys, explicit TOFU/verified/changed states, and a `3 → 4` migration that preserves sessions and conversation/message/outbox data.
+- Bundle signatures are validated before trust changes. Changed identities block session setup until the user confirms; safety numbers can be computed against the pending identity, and confirmation atomically removes the stale session.
+- Safety verification uses libsignal's 5,200-iteration numeric fingerprint and stores SHA-256 of the scannable fingerprint only for verified contacts.

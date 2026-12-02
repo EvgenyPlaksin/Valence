@@ -152,6 +152,8 @@ A task is done only when all of the following hold:
 6. Dependency direction rules are respected.
 7. You have provided a short summary: what changed, which files, which decisions you made, and anything you noticed but deliberately left alone.
 
+- Any task that modifies `docs/ARCHITECTURE.md` must bump its `Status` Draft version and append the next sequential changelog Appendix. Update `docs/OPERATIONS.md` as well when the change affects deployment, configuration, or metrics.
+
 ## When to Stop and Ask
 
 Stop and ask instead of continuing when:

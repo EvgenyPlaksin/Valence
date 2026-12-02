@@ -2,6 +2,8 @@ package com.lnight.valence.core.database
 
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
+import com.lnight.valence.core.model.ContactTrustState
+import com.lnight.valence.core.model.Conversation
 import kotlinx.coroutines.flow.Flow
 
 interface LocalContactStore {
@@ -11,10 +13,36 @@ interface LocalContactStore {
 
     suspend fun getSecurityByMailboxId(mailboxId: String): ContactSecurityStorage?
 
+    suspend fun getSecurityByContactId(contactId: ContactId): ContactSecurityStorage?
+
     suspend fun putContact(
         contact: Contact,
         keys: ContactKeyStorage,
     )
+
+    suspend fun insertPendingContact(
+        contact: Contact,
+        keys: ContactKeyStorage,
+    ): ContactInsertResult
+
+    suspend fun commitSessionSetup(
+        contactId: ContactId,
+        session: SignalSessionStorage,
+        identityKey: ImmutableBytes,
+        conversation: Conversation,
+    ): ContactSessionCommitResult
+
+    suspend fun recordPendingIdentity(
+        contactId: ContactId,
+        identityKey: ImmutableBytes,
+    ): ContactIdentityUpdateResult
+
+    suspend fun confirmPendingIdentity(
+        contactId: ContactId,
+        expectedIdentityKey: ImmutableBytes,
+        trustState: ContactTrustState,
+        safetyNumberHash: ImmutableBytes?,
+    ): ContactIdentityConfirmationStoreResult
 
     suspend fun updateDeliveryKeyAndResumeOutbox(
         contactId: ContactId,
@@ -26,10 +54,39 @@ interface LocalContactStore {
 data class ContactSecurityStorage(
     val contactId: ContactId,
     val mailboxId: String,
-    val identityKey: ImmutableBytes,
+    val identityKey: ImmutableBytes?,
+    val pendingIdentityKey: ImmutableBytes?,
     val deliveryKey: ImmutableBytes,
-    val trustState: Int,
+    val trustState: ContactTrustState,
 )
+
+enum class ContactInsertResult {
+    Inserted,
+    Duplicate,
+}
+
+enum class ContactIdentityUpdateResult {
+    Recorded,
+    AlreadyChanged,
+    UnknownContact,
+    IdentityUnchanged,
+    IdentityNotPinned,
+}
+
+enum class ContactIdentityConfirmationStoreResult {
+    Confirmed,
+    NoPendingIdentity,
+    UnknownContact,
+}
+
+enum class ContactSessionCommitResult {
+    Committed,
+    AlreadyEstablished,
+    IdentityChanged,
+    Blocked,
+    UnknownContact,
+    PersistenceFailure,
+}
 
 sealed interface ContactDeliveryKeyUpdateResult {
     data class Updated(

@@ -62,6 +62,7 @@ class HttpCredentialSeparationTest {
                 val executor = AnonymousRequestExecutor(clients, dispatchers)
                 val mapper = ProtocolNetworkMapper()
                 val auth = AnonymousAuthApiImpl(clients, executor, mapper)
+                val preKeys = PreKeyApiImpl(clients, executor, mapper)
                 assertTrue(auth.challenge() is NetworkResult.Success)
                 assertTrue(
                     auth.register(
@@ -84,11 +85,56 @@ class HttpCredentialSeparationTest {
                         is NetworkResult.Success,
                 )
                 assertTrue(
-                    delivery.fetchPreKeyBundle("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa", byteArrayOf(7))
-                        is NetworkResult.Success,
+                    preKeys.fetchPreKeyBundle("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa", byteArrayOf(7))
+                        is PreKeyApiResult.Success,
                 )
                 repeat(4) {
                     assertNull(server.takeRequest().headers["Authorization"])
+                }
+            }
+        }
+
+    @Test
+    fun `prekey api returns opaque unauthorized and numeric retry after only`() =
+        runBlocking {
+            MockWebServer().use { server ->
+                server.start()
+                server.enqueue(response(401))
+                server.enqueue(
+                    MockResponse
+                        .Builder()
+                        .code(429)
+                        .setHeader("Retry-After", "17")
+                        .build(),
+                )
+                server.enqueue(
+                    MockResponse
+                        .Builder()
+                        .code(429)
+                        .setHeader("Retry-After", "later")
+                        .build(),
+                )
+                val clients = clients(server)
+                val api =
+                    PreKeyApiImpl(clients, AnonymousRequestExecutor(clients, dispatchers), ProtocolNetworkMapper())
+
+                assertEquals(
+                    PreKeyApiResult.Unauthorized,
+                    api.fetchPreKeyBundle("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa", byteArrayOf(3)),
+                )
+                assertEquals(
+                    PreKeyApiResult.RateLimited(17),
+                    api.fetchPreKeyBundle("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa", byteArrayOf(3)),
+                )
+                assertEquals(
+                    PreKeyApiResult.RateLimited(null),
+                    api.fetchPreKeyBundle("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa", byteArrayOf(3)),
+                )
+                repeat(3) {
+                    val request = server.takeRequest()
+                    assertEquals("/v1/prekeys/mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa", request.url.encodedPath)
+                    assertEquals(null, request.headers["Authorization"])
+                    assertEquals("Aw", request.headers["X-Delivery-Key"])
                 }
             }
         }

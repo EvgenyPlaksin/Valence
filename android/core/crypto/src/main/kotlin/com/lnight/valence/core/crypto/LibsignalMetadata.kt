@@ -202,6 +202,28 @@ internal class LibsignalSafetyNumberGenerator
     }
 
 @Suppress("SwallowedException")
+internal class LibsignalSafetyNumberFingerprintHasher
+    @Inject
+    constructor() : SafetyNumberFingerprintHasher {
+        override fun sha256(scannableFingerprintBytes: ByteArray): CryptoResult<CryptoBytes> =
+            if (scannableFingerprintBytes.isEmpty()) {
+                CryptoResult.Failure(CryptoFailure.InvalidInput)
+            } else {
+                try {
+                    CryptoResult.Success(
+                        CryptoBytes(
+                            java.security.MessageDigest
+                                .getInstance("SHA-256")
+                                .digest(scannableFingerprintBytes.copyOf()),
+                        ),
+                    )
+                } catch (failure: java.security.GeneralSecurityException) {
+                    CryptoResult.Failure(CryptoFailure.CryptographicOperation)
+                }
+            }
+    }
+
+@Suppress("SwallowedException")
 internal class LibsignalDeliveryKeyGenerator
     @Inject
     constructor() : DeliveryKeyGenerator {

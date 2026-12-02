@@ -2,6 +2,9 @@ package com.lnight.valence.core.data
 
 import com.lnight.valence.core.database.DatabasePassphraseProvider
 import com.lnight.valence.core.model.repository.AuthRepository
+import com.lnight.valence.core.model.repository.ContactRepository
+import com.lnight.valence.core.model.repository.IdentityChangeObserver
+import com.lnight.valence.core.model.repository.SessionRepository
 import com.lnight.valence.core.network.http.AuthenticatedTokenProvider
 import dagger.Binds
 import dagger.Module
@@ -26,4 +29,18 @@ internal abstract class DataCryptoModule {
 
     @Binds
     abstract fun bindAuthenticatedTokenProvider(implementation: AuthRepositoryImpl): AuthenticatedTokenProvider
+
+    @Binds
+    abstract fun bindContactRepository(implementation: ContactRepositoryImpl): ContactRepository
+
+    @Binds
+    abstract fun bindSessionRepository(implementation: SessionRepositoryImpl): SessionRepository
+
+    @Binds
+    abstract fun bindIdentityChangeObserver(implementation: SessionRepositoryImpl): IdentityChangeObserver
+
+    @Binds
+    abstract fun bindContactIdentifierGenerator(
+        implementation: UuidContactIdentifierGenerator,
+    ): ContactIdentifierGenerator
 }
