@@ -5,6 +5,11 @@ sealed interface ContactImportResult {
         val contactId: ContactId,
     ) : ContactImportResult
 
+    data class Updated(
+        val contactId: ContactId,
+        val resumedOutboxCount: Int,
+    ) : ContactImportResult
+
     data object InvalidInvite : ContactImportResult
 
     data object SelfContact : ContactImportResult

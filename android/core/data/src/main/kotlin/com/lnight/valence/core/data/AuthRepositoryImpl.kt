@@ -53,6 +53,7 @@ import java.nio.ByteBuffer
 import java.security.SecureRandom
 import java.util.UUID
 import javax.inject.Inject
+import javax.inject.Provider
 import javax.inject.Singleton
 
 @Singleton
@@ -70,8 +71,8 @@ internal class AuthRepositoryImpl
         private val mailboxUuidMapper: MailboxUuidMapper,
         private val recordMapper: CryptoRecordStorageMapper,
         private val anonymousAuthApi: AnonymousAuthApi,
-        private val senderCertificateApi: SenderCertificateApi,
-        private val keyManagementApi: KeyManagementApi,
+        private val senderCertificateApi: Provider<SenderCertificateApi>,
+        private val keyManagementApi: Provider<KeyManagementApi>,
         private val dispatchers: DispatcherProvider,
         private val clock: Clock,
     ) : AuthRepository,
@@ -175,7 +176,7 @@ internal class AuthRepositoryImpl
                 ) {
                     return@withContext AuthOperationResult.Completed
                 }
-                when (val result = senderCertificateApi.fetch()) {
+                when (val result = senderCertificateApi.get().fetch()) {
                     is NetworkResult.Success -> {
                         val account = database.keyStore.getAccountState()
                         val identity = database.keyStore.getIdentityKey()
@@ -235,7 +236,7 @@ internal class AuthRepositoryImpl
                     database.keyStore.purgeRetiredSignedPreKeys(clock.nowMillis() - RETIRED_KEY_RETENTION_MS)
                     database.keyStore.purgeRetiredKyberPreKeys(clock.nowMillis() - RETIRED_KEY_RETENTION_MS)
                     val status =
-                        when (val result = keyManagementApi.status()) {
+                        when (val result = keyManagementApi.get().status()) {
                             is NetworkResult.Success -> result.value
                             is NetworkResult.HttpFailure -> return@withLock result.asAuthFailure()
                             NetworkResult.InvalidResponse -> return@withLock AuthOperationResult.InvalidServerResponse
@@ -277,7 +278,7 @@ internal class AuthRepositoryImpl
                 val hash =
                     account.pendingDeliveryKeyHash?.copyBytes()
                         ?: return@withContext AuthOperationResult.LocalStateUnavailable
-                when (val result = keyManagementApi.updateDeliveryKey(hash)) {
+                when (val result = keyManagementApi.get().updateDeliveryKey(hash)) {
                     is NetworkResult.Success -> {
                         if (result.statusCode != 204) return@withContext AuthOperationResult.InvalidServerResponse
                         database.keyStore.promotePendingDeliveryKey()
@@ -626,7 +627,7 @@ internal class AuthRepositoryImpl
                         signedRecord.toNetwork() to kyberRecord.toNetwork()
                     }
                 }
-            val response = keyManagementApi.replaceSignedPreKeys(pair.first, pair.second)
+            val response = keyManagementApi.get().replaceSignedPreKeys(pair.first, pair.second)
             return when (response) {
                 is NetworkResult.Success -> {
                     database.keyStore.activateSignedKeyPair(pair.first.id, pair.second.id, clock.nowMillis())
@@ -680,9 +681,9 @@ internal class AuthRepositoryImpl
                 when (
                     val upload =
                         if (kyber) {
-                            keyManagementApi.uploadOneTimeKyberPreKeys(batch)
+                            keyManagementApi.get().uploadOneTimeKyberPreKeys(batch)
                         } else {
-                            keyManagementApi.uploadOneTimePreKeys(batch)
+                            keyManagementApi.get().uploadOneTimePreKeys(batch)
                         }
                 ) {
                     is NetworkResult.Success -> {
@@ -715,7 +716,7 @@ internal class AuthRepositoryImpl
             }
             var currentRemaining =
                 if (localConflict || remaining < PREKEY_REPLENISH_THRESHOLD) {
-                    when (val status = keyManagementApi.status()) {
+                    when (val status = keyManagementApi.get().status()) {
                         is NetworkResult.Success -> {
                             if (kyber) status.value.oneTimeKyberRemaining else status.value.oneTimeRemaining
                         }
@@ -745,9 +746,9 @@ internal class AuthRepositoryImpl
                 when (
                     val upload =
                         if (kyber) {
-                            keyManagementApi.uploadOneTimeKyberPreKeys(generated)
+                            keyManagementApi.get().uploadOneTimeKyberPreKeys(generated)
                         } else {
-                            keyManagementApi.uploadOneTimePreKeys(generated)
+                            keyManagementApi.get().uploadOneTimePreKeys(generated)
                         }
                 ) {
                     is NetworkResult.Success -> {
@@ -777,7 +778,7 @@ internal class AuthRepositoryImpl
                 }
                 attempts++
                 currentRemaining =
-                    when (val status = keyManagementApi.status()) {
+                    when (val status = keyManagementApi.get().status()) {
                         is NetworkResult.Success -> {
                             if (kyber) status.value.oneTimeKyberRemaining else status.value.oneTimeRemaining
                         }

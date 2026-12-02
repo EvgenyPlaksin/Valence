@@ -109,10 +109,13 @@ dependencies {
     implementation(project(":core:crypto"))
     implementation(project(":core:data"))
     implementation(project(":core:network"))
+    implementation(project(":core:model"))
     implementation(project(":features:auth:impl"))
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.hilt.work)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
@@ -123,9 +126,11 @@ dependencies {
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
+    ksp(libs.androidx.hilt.compiler)
 
     androidTestImplementation(project(":core:database"))
     androidTestImplementation(project(":core:model"))
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
+    testImplementation(libs.androidx.work.testing)
 }

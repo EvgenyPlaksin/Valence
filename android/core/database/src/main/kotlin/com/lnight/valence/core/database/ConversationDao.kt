@@ -27,6 +27,9 @@ internal interface ConversationDao {
     @Insert
     suspend fun insertConversationNew(entity: ConversationEntity)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertConversationIfAbsent(entity: ConversationEntity): Long
+
     @Update
     suspend fun updateConversation(entity: ConversationEntity)
 
@@ -44,7 +47,7 @@ internal interface ConversationDao {
         lastMessageId: String,
         lastMessageAtMillis: Long,
         unreadDelta: Int,
-    )
+    ): Int
 
     @Query("DELETE FROM conversation WHERE conversation_id = :conversationId")
     suspend fun deleteConversation(conversationId: String): Int

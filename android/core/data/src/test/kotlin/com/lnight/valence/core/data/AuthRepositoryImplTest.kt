@@ -71,6 +71,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
+import javax.inject.Provider
 import kotlin.coroutines.CoroutineContext
 import com.lnight.valence.core.crypto.KeyStore as CryptoKeyStore
 
@@ -162,8 +163,8 @@ class AuthRepositoryImplTest {
                     },
                 ),
             anonymousAuthApi = UnusedAnonymousAuthApi,
-            senderCertificateApi = UnusedSenderCertificateApi,
-            keyManagementApi = keyManagementApi,
+            senderCertificateApi = Provider { UnusedSenderCertificateApi },
+            keyManagementApi = Provider { keyManagementApi },
             dispatchers = TestDispatchers,
             clock = FixedClock,
         )
@@ -449,6 +450,7 @@ class AuthRepositoryImplTest {
             expectedIdentityKey: ImmutableBytes,
             trustState: com.lnight.valence.core.model.ContactTrustState,
             safetyNumberHash: ImmutableBytes?,
+            nowMillis: Long,
         ) = error("unused")
 
         override suspend fun updateDeliveryKeyAndResumeOutbox(
@@ -467,7 +469,10 @@ class AuthRepositoryImplTest {
     }
 
     private object UnusedMessageStore : LocalMessageStore {
-        override suspend fun enqueue(message: Message) = error("unused")
+        override suspend fun enqueue(
+            contactId: ContactId,
+            message: Message,
+        ) = error("unused")
 
         override fun observeMessages(conversationId: ConversationId): Flow<List<Message>> = emptyFlow()
 
@@ -489,13 +494,6 @@ class AuthRepositoryImplTest {
 
     private object UnusedOutboxStore : LocalOutboxStore {
         override suspend fun dueItems(nowMillis: Long): List<StoredOutboxItem> = error("unused")
-
-        override suspend fun pauseForContact(contactId: ContactId): Int = error("unused")
-
-        override suspend fun resumeForContact(
-            contactId: ContactId,
-            nowMillis: Long,
-        ): Int = error("unused")
 
         override suspend fun scheduleRetry(
             messageId: MessageId,

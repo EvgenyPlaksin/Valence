@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1.19 |
+| **Status** | Draft v1.20 |
 | **Scope** | System contracts, module boundaries, data design, concurrency model |
 | **Out of scope** | Application code, UI design, push-notification vendor integration |
 | **Audience** | Maintainers, security reviewers, contributors |
@@ -134,7 +134,9 @@ Valence does not restate the key-agreement formulas. The authoritative reference
 
 ### 1.5 Message Encryption (Double Ratchet)
 
-Per message, the client calls libsignal's session cipher with the padded plaintext. libsignal advances the ratchet, derives the message key, and produces the encrypted message.
+Per message, libsignal advances the session ratchet, derives a message key, and produces the encrypted message from the padded plaintext.
+
+For outbound messages, `SealedSender.seal` performs the session-message encryption as part of sealing. The client calls it once per message and does not separately call `SessionCipher.encrypt`, which would advance the ratchet twice.
 
 - Key derivation and the choice of AEAD or MAC are internal to libsignal. The message authentication covers both parties' identity keys, so Valence defines no associated data of its own.
 - The DH ratchet advances whenever a new ratchet public key is received, providing forward secrecy and post-compromise security.
@@ -741,6 +743,7 @@ CREATE TABLE contact (
     identity_key       BLOB,
     pending_identity_key BLOB,
     delivery_key       BLOB    NOT NULL,
+    delivery_key_revision INTEGER NOT NULL DEFAULT 0,
     trust_state        INTEGER NOT NULL DEFAULT 0,
     safety_number_hash BLOB,
     created_at         INTEGER NOT NULL
@@ -756,6 +759,7 @@ CREATE TABLE conversation (
     muted_until        INTEGER
 );
 
+CREATE UNIQUE INDEX index_conversation_contact_id ON conversation (contact_id);
 CREATE INDEX idx_conversation_recent ON conversation (pinned DESC, last_message_at DESC);
 ```
 
@@ -785,7 +789,7 @@ CREATE TABLE outbox (
     envelope_blob      BLOB,
     attempt_count      INTEGER NOT NULL DEFAULT 0,
     next_attempt_at    INTEGER NOT NULL,
-    state              INTEGER NOT NULL DEFAULT 0 CHECK (state IN (0, 1)),
+    state              INTEGER NOT NULL DEFAULT 0 CHECK (state IN (0, 1, 2)),
     expires_at         INTEGER NOT NULL,
     last_error         INTEGER
 );
@@ -819,10 +823,12 @@ Schema version 3 adds this singleton account row. Migration `2 → 3` starts acc
 
 Schema version 4 makes `contact.identity_key` nullable and adds `pending_identity_key`. Migration `3 → 4` preserves existing contacts and their session, conversation, message, and outbox rows; existing contacts with an identity key and legacy trust state `0` become `TOFU`. New invite imports keep the identity key absent until a signature-verified first session. A pending changed identity is never substituted for the pinned identity before explicit confirmation.
 
+Schema version 5 adds `contact.delivery_key_revision`, incremented atomically whenever a contact's delivery key changes, including invite re-import. Migration `4 → 5` also adds the unique index on `conversation.contact_id` and rebuilds `outbox` with the expanded state constraint. It preserves all existing rows and initializes the revision to 0. `outbox.state` is `0 = READY`, `1 = PAUSED_DELIVERY_KEY`, or `2 = PAUSED_IDENTITY_CHANGED`.
+
 `direction`: `0 = INBOUND`, `1 = OUTBOUND`.
 `status`: `0 = PENDING`, `1 = SENT` (server accepted), `2 = DELIVERED`, `3 = READ`, `4 = FAILED`.
 `kind`: `0 = TEXT`, `1 = ATTACHMENT`, `2 = SYSTEM`.
-`outbox.state`: `0 = READY`, `1 = PAUSED_DELIVERY_KEY`.
+When an identity change is explicitly confirmed, queued envelopes are cleared and returned to `READY` so they can be sealed under the newly confirmed session. A delivery-key `401` pauses rows only if the stored revision still matches the revision used for the request; a concurrent key update leaves them `READY` for retry with the new key.
 
 `server_seq` is the sequence number of the **recipient's** inbox, so it is meaningful only for `INBOUND` rows in the owner's own inbox. Outbound rows keep `server_seq` null and record only `server_ts`; the DAO/mapper boundary rejects outbound messages with a non-null `server_seq`. SQLite permits multiple nulls in the unique index. `outbox.envelope_blob` is null until the message has been encrypted (see 4.4). `expires_at` is set to the message's enqueue time plus 30 days. `last_error` is a bounded numeric code and never stores response bodies, keys, or tokens.
 
@@ -1031,11 +1037,12 @@ Session establishment uses the same operation-scoped snapshot rule. It commits t
 
 ### 4.4 Outbound Path
 
-1. The ViewModel invokes `SendMessageUseCase`. In one transaction it inserts the `message` row (`PENDING`) and the `outbox` row with a null `envelope_blob`, `state = READY`, and `expires_at` set to 30 days after enqueue. The UI updates immediately from the database.
-2. An `OutboundDispatcher` coroutine consumes a `Channel<MessageId>` signalled by the outbox. On `Dispatchers.Default` (within the same per-contact shard rule) it encrypts the padded plaintext and seals it with a valid sender certificate using an operation-scoped snapshot. On `DispatcherProvider.io`, one Room transaction writes the wrapped advanced session record and finished `envelope_blob`; a missing outbox row rolls back the transaction. A crash therefore never loses a ratchet step without its envelope.
-3. The dispatcher sends the stored envelope with an anonymous `POST /v1/messages/{to}` using the contact's delivery key. On `201` the message moves to `SENT`, records `serverTs`, and the outbox row is deleted.
-4. Failures follow exponential backoff with jitter, persisted in `attempt_count`, `next_attempt_at`, and `last_error`. Retries resend the stored envelope bytes and never re-encrypt. A WorkManager job (`NetworkType.CONNECTED`) guarantees retry when the process is not alive.
-5. A `401` caused by a stale delivery key is indistinguishable from other authorization failures. Atomically set every queued item for that contact to `PAUSED_DELIVERY_KEY` while retaining `envelope_blob`; do not re-encrypt or repeatedly retry with the old key. Update the contact's delivery key with a targeted `UPDATE` (never `REPLACE`) and resume those items in the same transaction, only after processing an authenticated encrypted delivery-key rotation notice from the contact. Then resend the same envelopes with the new key. The client offers manual invite/QR re-import or cancellation if no notice arrives. When `expires_at` is reached, mark an unrecovered message `FAILED` and remove its outbox row.
+1. `SendMessageUseCase` enqueues by `ContactId`. In one transaction the database creates the contact's conversation if needed (the unique `conversation.contact_id` index prevents duplicates), inserts the `message` row (`PENDING`), and inserts the `outbox` row with null `envelope_blob`, `state = READY`, and `expires_at` set to 30 days after enqueue. The UI updates immediately from the database.
+2. Foreground triggers and the WorkManager drain worker invoke the same singleton outbox coordinator. It serializes operations per contact with the same lock used by session establishment. On `DispatcherProvider.default` it checks trust state, ensures a session if absent, encodes the padded plaintext, and calls `SealedSender.seal` once with an operation-scoped snapshot and a valid sender certificate. It never separately calls `SessionCipher.encrypt`.
+3. A cached sender certificate is used immediately while still valid. If fewer than 6 hours remain, refresh runs in the background without delaying the send; a missing or expired certificate must be refreshed before sealing. On `DispatcherProvider.io`, one Room transaction conditionally writes the wrapped advanced session and `envelope_blob` only when the outbox envelope is still null and the row is `READY`. A missing or already-sealed row rolls back the transaction. Thus a crash cannot lose a ratchet step without its envelope.
+4. The coordinator sends the stored envelope with anonymous `POST /v1/messages/{to}`, carrying only `X-Delivery-Key` and `ttlSeconds = 2592000`; the encoded envelope is limited to 65,536 bytes. On `201`, the message moves to `SENT`, records `serverTs`, and the outbox row is deleted atomically.
+5. On `429`, a transient server or I/O failure, or a malformed `201`, retries use exponential backoff with full jitter: 1 second base, 15 minute cap, and a 1 second minimum. A valid `Retry-After` is honored as a lower bound. Attempts, next time, and a bounded numeric error are persisted; retries send the exact stored envelope bytes and never re-encrypt. `400`, `413`, or expiry marks the message `FAILED` and deletes its outbox row.
+6. A `401` remains opaque. The coordinator atomically pauses queued rows as `PAUSED_DELIVERY_KEY` only when `contact.delivery_key_revision` still matches the revision used for the request. If an invite re-import or inbound update already changed the revision, rows remain `READY` and retry using the current key. An identity-changed contact is blocked before any network fetch or send and its queued rows become `PAUSED_IDENTITY_CHANGED`; explicit identity confirmation clears those envelopes and resumes them for sealing under the new session. Encrypted delivery-key rotation notices and their wire/control encoding are specified separately; re-importing an invite increments the revision and resumes delivery-key-paused rows.
 
 ### 4.5 Connection Lifecycle and Resilience
 
@@ -1045,7 +1052,7 @@ Session establishment uses the same operation-scoped snapshot rule. It commits t
 | Resume | `sync.resume` with `last_confirmed_seq` from `sync_cursor`; server replays the gap |
 | Duplicates | Idempotent insert on `message_id`; unique index on `server_seq` (inbound rows only); replayed envelopes are rejected by the ratchet |
 | Sender certificate | Refreshed when fewer than 6 hours remain; a send uses the cached certificate and does not block on a refresh while it is still valid |
-| Process death | All durable state is in Room; the pipeline is reconstructible from the cursor and outbox |
+| Process death | All durable state is in Room; the pipeline is reconstructible from the cursor and outbox. A WorkManager one-time worker requires `NetworkType.CONNECTED`, carries no keys or message bodies in WorkData, and invokes the same singleton drain coordinator as foreground triggers |
 | Foreground/background | Socket maintained while foreground; FCM data message wakes a short-lived `ForegroundService` or expedited WorkManager task in background |
 | Structured concurrency | The pipeline lives in an application-scoped `CoroutineScope(SupervisorJob() + dispatchers.default)` provided by Hilt; child failures are isolated and reported to a `CoroutineExceptionHandler` |
 | Cancellation | Cryptographic and Room operations are cancellation-safe because they are single transactions |
@@ -1068,7 +1075,7 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 **Testing strategy.**
 
 - `:core:crypto` integration tests run two in-memory parties through the full flow: registration bundle, session establishment, sealed round trip, out-of-order delivery, replay rejection, and identity change. Cryptographic correctness itself is libsignal's responsibility and is covered by its own test suite. Valence's tests verify that it is wired correctly.
-- `:core:data` tests use store fakes to verify operation-scoped state loading, explicit unknown-contact and identity-change failures, and atomic commit boundaries. Room migrations and transactions are covered by migration-helper and database tests.
+- `:core:data` tests use store fakes to verify operation-scoped state loading, explicit unknown-contact and identity-change failures, atomic session/envelope commits, one-call sealing, exact-envelope retries, delivery-key revision races, and expiry handling. `:core:network` MockWebServer tests verify anonymous send status mapping, TTL and size limits, raw-version validation, and absence of `Authorization`. Room migrations and transactions are covered by migration-helper and database tests, including `4 → 5`, lazy conversation uniqueness, and outbox state transitions.
 - Server tests run fast in-memory unit tests with `testApplication` and store fakes via `:server:test`. A dedicated `:server:integrationTest` task runs PostgreSQL 17 and Redis 8.12 integration tests using Testcontainers, including two-instance delivery, stale-confirm fencing, Redis-unavailable polling, reconnect catch-up, and purge-lock contention.
 - Contract tests on both `android/` and `server/` read the golden JSON fixtures from `protocol/` and fail if either side cannot parse or reproduce them.
 
@@ -1298,3 +1305,11 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 - Added Room schema version 4 with nullable pinned and pending identity keys, explicit TOFU/verified/changed states, and a `3 → 4` migration that preserves sessions and conversation/message/outbox data.
 - Bundle signatures are validated before trust changes. Changed identities block session setup until the user confirms; safety numbers can be computed against the pending identity, and confirmation atomically removes the stale session.
 - Safety verification uses libsignal's 5,200-iteration numeric fingerprint and stores SHA-256 of the scannable fingerprint only for verified contacts.
+
+## Appendix Z: Android Slice 7 Outbound Messaging
+
+- Added contact-scoped enqueueing with atomic lazy conversation creation and an outbox row that remains unsealed until dispatch.
+- Added schema version 5: delivery-key revisions, a unique conversation-per-contact index, and the `PAUSED_IDENTITY_CHANGED` outbox state, with migration `4 → 5`.
+- The shared foreground/WorkManager drain coordinator serializes by contact with session setup, calls `SealedSender.seal` once, and commits the advanced session and envelope atomically.
+- Anonymous sends enforce the 64 KiB envelope limit, use a 30-day TTL and no JWT, and validate response versions. Retries reuse persisted ciphertext with bounded jittered backoff; delivery-key 401 handling is revision-guarded and changed identities pause queued sends.
+- WorkManager schedules connected-only retries without placing credentials or message content in WorkData. Encrypted delivery-key rotation notices remain outside this slice.

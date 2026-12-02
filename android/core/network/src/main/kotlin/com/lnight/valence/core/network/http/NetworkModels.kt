@@ -44,6 +44,8 @@ data class NetworkSenderCertificate(
     val expiresAtMillis: Long,
 )
 
+internal const val MAX_ENVELOPE_BYTES = 65_536
+
 sealed interface NetworkResult<out T> {
     data class Success<T>(
         val value: T,

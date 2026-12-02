@@ -25,6 +25,7 @@ internal class ContactEntityMapper
                 identityKey = entity.identityKey?.let(::ImmutableBytes),
                 pendingIdentityKey = entity.pendingIdentityKey?.let(::ImmutableBytes),
                 deliveryKey = ImmutableBytes(entity.deliveryKey),
+                deliveryKeyRevision = entity.deliveryKeyRevision,
                 trustState = toContactTrustState(entity.trustState),
             )
 

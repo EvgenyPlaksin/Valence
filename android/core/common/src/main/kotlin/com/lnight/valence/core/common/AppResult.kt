@@ -22,6 +22,7 @@ sealed interface AppError {
 
 enum class ValidationFailure {
     BlankMessageText,
+    UnknownContact,
 }
 
 enum class PersistenceFailure {

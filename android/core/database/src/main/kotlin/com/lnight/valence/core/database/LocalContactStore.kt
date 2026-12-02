@@ -42,6 +42,7 @@ interface LocalContactStore {
         expectedIdentityKey: ImmutableBytes,
         trustState: ContactTrustState,
         safetyNumberHash: ImmutableBytes?,
+        nowMillis: Long,
     ): ContactIdentityConfirmationStoreResult
 
     suspend fun updateDeliveryKeyAndResumeOutbox(
@@ -57,6 +58,7 @@ data class ContactSecurityStorage(
     val identityKey: ImmutableBytes?,
     val pendingIdentityKey: ImmutableBytes?,
     val deliveryKey: ImmutableBytes,
+    val deliveryKeyRevision: Long = 0,
     val trustState: ContactTrustState,
 )
 

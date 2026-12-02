@@ -61,9 +61,15 @@ internal class ValenceDatabaseImpl(
     override val conversationStore: LocalConversationStore =
         ConversationStoreImpl(roomDatabase.conversationDao(), conversationMapper)
     override val messageStore: LocalMessageStore =
-        MessageStoreImpl(roomDatabase, messageMapper, conversationMapper)
+        MessageStoreImpl(roomDatabase, messageMapper)
     override val outboxStore: LocalOutboxStore =
-        OutboxStoreImpl(roomDatabase.outboxDao(), outboxMapper)
+        OutboxStoreImpl(
+            roomDatabase,
+            roomDatabase.outboxDao(),
+            roomDatabase.contactDao(),
+            messageMapper,
+            outboxMapper,
+        )
 
     override fun close() {
         if (closed.compareAndSet(false, true)) {
@@ -675,7 +681,12 @@ internal class ContactStoreImpl(
                     identityKey.copyBytes(),
                     mapper.toStorageValue(ContactTrustState.CHANGED),
                 )
-            if (updated == 1) ContactIdentityUpdateResult.Recorded else ContactIdentityUpdateResult.AlreadyChanged
+            if (updated == 1) {
+                outboxDao.pauseForIdentityChange(contactId.value)
+                ContactIdentityUpdateResult.Recorded
+            } else {
+                ContactIdentityUpdateResult.AlreadyChanged
+            }
         }
 
     override suspend fun confirmPendingIdentity(
@@ -683,6 +694,7 @@ internal class ContactStoreImpl(
         expectedIdentityKey: ImmutableBytes,
         trustState: ContactTrustState,
         safetyNumberHash: ImmutableBytes?,
+        nowMillis: Long,
     ): ContactIdentityConfirmationStoreResult =
         roomDatabase.withTransaction {
             val contact =
@@ -706,6 +718,7 @@ internal class ContactStoreImpl(
                 ContactIdentityConfirmationStoreResult.NoPendingIdentity
             } else {
                 sessionDao.deleteSession(contactId.value)
+                outboxDao.resumeAfterIdentityConfirmation(contactId.value, nowMillis)
                 ContactIdentityConfirmationStoreResult.Confirmed
             }
         }
@@ -721,7 +734,7 @@ internal class ContactStoreImpl(
                 ContactDeliveryKeyUpdateResult.UnknownContact
             } else {
                 ContactDeliveryKeyUpdateResult.Updated(
-                    outboxDao.resumeForContact(contactId.value, nowMillis),
+                    outboxDao.resumeDeliveryKeyPausedForContact(contactId.value, nowMillis),
                 )
             }
         }
@@ -745,39 +758,72 @@ internal class ConversationStoreImpl(
 internal class MessageStoreImpl(
     private val roomDatabase: RoomValenceDatabase,
     private val messageMapper: MessageEntityMapper,
-    private val conversationMapper: ConversationEntityMapper,
 ) : LocalMessageStore {
-    override suspend fun enqueue(message: Message): MessageEnqueueResult {
+    @Suppress("LongMethod")
+    override suspend fun enqueue(
+        contactId: ContactId,
+        message: Message,
+    ): MessageEnqueueResult {
         require(message.direction == MessageDirection.Outbound) {
             "Only outbound messages can be enqueued"
         }
-        val entity = messageMapper.toEntity(message)
-        val expiresAtMillis = message.createdAtMillis + TimeUnit.DAYS.toMillis(30)
-        val outboxEntity =
-            OutboxEntity(
-                messageId = message.id.value,
-                envelopeBlob = null,
-                attemptCount = 0,
-                nextAttemptAtMillis = message.sentAtMillis,
-                state = OutboxState.Ready.ordinal,
-                expiresAtMillis = expiresAtMillis,
-                lastErrorCode = null,
-            )
-
         return roomDatabase.withTransaction {
-            val insertedRowId = roomDatabase.messageDao().insertMessage(entity)
-            if (insertedRowId == -1L) {
-                MessageEnqueueResult.Failed(MessageEnqueueFailure.Persistence)
-            } else {
-                roomDatabase.outboxDao().insertOutbox(outboxEntity)
-                roomDatabase.conversationDao().updateSummary(
-                    conversationId = message.conversationId.value,
-                    lastMessageId = message.id.value,
-                    lastMessageAtMillis = message.sentAtMillis,
-                    unreadDelta = 0,
-                )
-                MessageEnqueueResult.Enqueued
+            val contact =
+                roomDatabase.contactDao().getContact(contactId.value)
+                    ?: return@withTransaction MessageEnqueueResult.Failed(MessageEnqueueFailure.UnknownContact)
+            if (roomDatabase.messageDao().getMessage(message.id.value) != null) {
+                return@withTransaction MessageEnqueueResult.Failed(MessageEnqueueFailure.Persistence)
             }
+            val conversationDao = roomDatabase.conversationDao()
+            val existingConversation = conversationDao.getConversationByContactId(contactId.value)
+            val conversationId =
+                existingConversation?.conversationId ?: message.conversationId.value
+            if (existingConversation == null) {
+                conversationDao.insertConversationIfAbsent(
+                    ConversationEntity(
+                        conversationId = conversationId,
+                        contactId = contactId.value,
+                        lastMessageId = null,
+                        lastMessageAtMillis = null,
+                        unreadCount = 0,
+                        pinned = 0,
+                        mutedUntilMillis = null,
+                    ),
+                )
+            }
+            val actualConversation =
+                conversationDao.getConversationByContactId(contactId.value)
+                    ?: error("Conversation creation failed")
+            val persistedMessage = message.copy(conversationId = ConversationId(actualConversation.conversationId))
+            val entity = messageMapper.toEntity(persistedMessage)
+            val expiresAtMillis = persistedMessage.createdAtMillis + TimeUnit.DAYS.toMillis(30)
+            val insertedRowId = roomDatabase.messageDao().insertMessage(entity)
+            check(insertedRowId != -1L) { "Message insertion failed" }
+            roomDatabase.outboxDao().insertOutbox(
+                OutboxEntity(
+                    messageId = persistedMessage.id.value,
+                    envelopeBlob = null,
+                    attemptCount = 0,
+                    nextAttemptAtMillis = persistedMessage.sentAtMillis,
+                    state =
+                        if (contact.trustState == ContactTrustState.CHANGED.ordinal) {
+                            OutboxState.PausedIdentityChanged.ordinal
+                        } else {
+                            OutboxState.Ready.ordinal
+                        },
+                    expiresAtMillis = expiresAtMillis,
+                    lastErrorCode = null,
+                ),
+            )
+            check(
+                conversationDao.updateSummary(
+                    conversationId = actualConversation.conversationId,
+                    lastMessageId = persistedMessage.id.value,
+                    lastMessageAtMillis = persistedMessage.sentAtMillis,
+                    unreadDelta = 0,
+                ) == 1,
+            ) { "Conversation summary update failed" }
+            MessageEnqueueResult.Enqueued(persistedMessage)
         }
     }
 
@@ -889,24 +935,49 @@ internal class MessageStoreImpl(
 private class MissingOutboxRow : RuntimeException()
 
 internal class OutboxStoreImpl(
+    private val roomDatabase: RoomValenceDatabase,
     private val dao: OutboxDao,
+    private val contactDao: ContactDao,
+    private val messageMapper: MessageEntityMapper,
     private val mapper: OutboxEntityMapper,
 ) : LocalOutboxStore {
     override suspend fun dueItems(nowMillis: Long): List<StoredOutboxItem> =
-        dao.getDueOutboxItems(nowMillis).mapNotNull { entity ->
-            val blob = entity.envelopeBlob ?: return@mapNotNull null
-            StoredOutboxItem(
-                outbox = mapper.toDomain(entity),
-                envelope = ImmutableBytes(blob),
-            )
+        dao.getDueOutboxItems(nowMillis).map { entity -> entity.toStoredOutboxItem() }
+
+    override suspend fun dueItem(
+        messageId: MessageId,
+        nowMillis: Long,
+    ): StoredOutboxItem? = dao.getDueOutboxItem(messageId.value, nowMillis)?.toStoredOutboxItem()
+
+    override suspend fun nextAttemptAt(): Long? = dao.getNextAttemptAt()
+
+    override suspend fun pauseForContactAtRevision(
+        contactId: ContactId,
+        deliveryKeyRevision: Long,
+    ): DeliveryKeyPauseResult =
+        roomDatabase.withTransaction {
+            val contact =
+                contactDao.getContact(contactId.value)
+                    ?: return@withTransaction DeliveryKeyPauseResult.RevisionChanged
+            if (contact.deliveryKeyRevision != deliveryKeyRevision) {
+                DeliveryKeyPauseResult.RevisionChanged
+            } else {
+                dao.pauseForContact(contactId.value)
+                DeliveryKeyPauseResult.Paused
+            }
         }
 
-    override suspend fun pauseForContact(contactId: ContactId): Int = dao.pauseForContact(contactId.value)
+    override suspend fun pauseForIdentityChange(contactId: ContactId): Int = dao.pauseForIdentityChange(contactId.value)
 
-    override suspend fun resumeForContact(
+    override suspend fun resumeAfterIdentityConfirmation(
         contactId: ContactId,
         nowMillis: Long,
-    ): Int = dao.resumeForContact(contactId.value, nowMillis)
+    ): Int = dao.resumeAfterIdentityConfirmation(contactId.value, nowMillis)
+
+    override suspend fun resumeDeliveryKeyPausedForContact(
+        contactId: ContactId,
+        nowMillis: Long,
+    ): Int = dao.resumeDeliveryKeyPausedForContact(contactId.value, nowMillis)
 
     override suspend fun scheduleRetry(
         messageId: MessageId,
@@ -923,4 +994,38 @@ internal class OutboxStoreImpl(
 
     override suspend fun failExpired(nowMillis: Long): Int =
         dao.failExpiredItems(nowMillis, MessageStatus.Failed.ordinal)
+
+    private suspend fun OutboxEntity.toStoredOutboxItem(): StoredOutboxItem {
+        val messageEntity =
+            checkNotNull(roomDatabase.messageDao().getMessage(messageId)) {
+                "Outbox message is missing"
+            }
+        val message = messageMapper.toDomain(messageEntity)
+        val conversation =
+            checkNotNull(roomDatabase.conversationDao().getConversation(message.conversationId.value)) {
+                "Outbox conversation is missing"
+            }
+        return StoredOutboxItem(
+            outbox = mapper.toDomain(this),
+            contactId = ContactId(conversation.contactId),
+            message = message,
+            envelope = envelopeBlob?.let(::ImmutableBytes),
+        )
+    }
+
+    @Suppress("SwallowedException")
+    override suspend fun failMessage(messageId: MessageId): Boolean =
+        try {
+            roomDatabase.withTransaction {
+                if (dao.markMessageFailed(messageId.value, MessageStatus.Failed.ordinal) == 0) {
+                    return@withTransaction false
+                }
+                if (dao.deleteOutboxForMessage(messageId.value) == 0) {
+                    throw MissingOutboxRow()
+                }
+                true
+            }
+        } catch (failure: MissingOutboxRow) {
+            false
+        }
 }

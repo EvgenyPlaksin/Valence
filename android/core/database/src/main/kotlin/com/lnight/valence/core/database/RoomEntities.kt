@@ -64,6 +64,7 @@ internal data class ContactEntity(
     @ColumnInfo(name = "trust_state") val trustState: Int = 0,
     @ColumnInfo(name = "safety_number_hash") val safetyNumberHash: ByteArray?,
     @ColumnInfo(name = "created_at") val createdAtMillis: Long,
+    @ColumnInfo(name = "delivery_key_revision", defaultValue = "0") val deliveryKeyRevision: Long = 0,
 )
 
 @Entity(
@@ -102,6 +103,7 @@ internal data class SenderCertificateEntity(
 @Entity(
     tableName = "conversation",
     indices = [
+        Index(value = ["contact_id"], unique = true, name = "index_conversation_contact_id"),
         Index(
             value = ["pinned", "last_message_at"],
             name = "idx_conversation_recent",

@@ -4,6 +4,7 @@ import com.lnight.valence.protocol.Base64Url
 import com.lnight.valence.protocol.ProtocolHeaders
 import com.lnight.valence.protocol.ProtocolRoutes
 import okhttp3.Request
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -289,44 +290,86 @@ internal class AnonymousDeliveryApiImpl
             mailboxId: String,
             deliveryKey: ByteArray,
             envelope: ByteArray,
-        ): NetworkResult<Long> =
-            execute(
-                Request
-                    .Builder()
-                    .url(clients.url("v1/messages/${mailboxId.encodeURLSegment()}"))
-                    .header("X-Delivery-Key", Base64Url.encode(deliveryKey))
-                    .jsonBody(mapper.encodeSend(envelope)),
-            ) { mapper.decodeSend(it) }
-
-        private suspend fun <T> execute(
-            request: Request.Builder,
-            decode: (String) -> T?,
-        ): NetworkResult<T> =
-            when (val result = executor.execute(request.build())) {
+        ): AnonymousSendResult {
+            if (envelope.isEmpty() || envelope.size > MAX_ENVELOPE_BYTES) {
+                val statusCode = if (envelope.isEmpty()) HTTP_BAD_REQUEST else HTTP_PAYLOAD_TOO_LARGE
+                return AnonymousSendResult.PermanentFailure(statusCode)
+            }
+            return when (
+                val result =
+                    executor.execute(
+                        Request
+                            .Builder()
+                            .url(clients.url("v1/messages/${mailboxId.encodeURLSegment()}"))
+                            .header("X-Delivery-Key", Base64Url.encode(deliveryKey))
+                            .jsonBody(mapper.encodeSend(envelope, SEND_TTL_SECONDS))
+                            .build(),
+                    )
+            ) {
                 RawHttpResult.RejectedAuthorization -> {
-                    NetworkResult.InvalidResponse
+                    AnonymousSendResult.InvalidResponse
                 }
 
                 RawHttpResult.Unauthorized -> {
-                    NetworkResult.HttpFailure(HTTP_UNAUTHORIZED)
+                    AnonymousSendResult.Unauthorized
                 }
 
                 RawHttpResult.TransportFailure -> {
-                    NetworkResult.TransportFailure
+                    AnonymousSendResult.TransportFailure
                 }
 
                 is RawHttpResult.Response -> {
-                    result.response.use { response ->
-                        response.body?.string()?.let(decode)?.let {
-                            NetworkResult.Success(it, response.code)
-                        }
-                            ?: if (response.isSuccessful) {
-                                NetworkResult.InvalidResponse
-                            } else {
-                                NetworkResult.HttpFailure(response.code)
-                            }
-                    }
+                    result.response.use(::mapSendResponse)
                 }
+            }
+        }
+
+        private fun mapSendResponse(response: okhttp3.Response): AnonymousSendResult =
+            when (response.code) {
+                HTTP_UNAUTHORIZED -> {
+                    AnonymousSendResult.Unauthorized
+                }
+
+                HTTP_TOO_MANY_REQUESTS -> {
+                    AnonymousSendResult.RateLimited(
+                        response
+                            .header(ProtocolHeaders.RETRY_AFTER)
+                            ?.toLongOrNull()
+                            ?.takeIf { it >= 0 },
+                    )
+                }
+
+                HTTP_BAD_REQUEST, HTTP_PAYLOAD_TOO_LARGE -> {
+                    AnonymousSendResult.PermanentFailure(response.code)
+                }
+
+                HTTP_CREATED -> {
+                    decodeSendResponse(response)
+                }
+
+                in HTTP_SERVER_ERROR..HTTP_SERVER_ERROR_MAX -> {
+                    AnonymousSendResult.TransientFailure(response.code)
+                }
+
+                in HTTP_CLIENT_ERROR..HTTP_CLIENT_ERROR_MAX -> {
+                    AnonymousSendResult.PermanentFailure(response.code)
+                }
+
+                else -> {
+                    AnonymousSendResult.TransientFailure(response.code)
+                }
+            }
+
+        @Suppress("SwallowedException")
+        private fun decodeSendResponse(response: okhttp3.Response): AnonymousSendResult =
+            try {
+                response.body
+                    ?.string()
+                    ?.let(mapper::decodeSend)
+                    ?.let(AnonymousSendResult::Accepted)
+                    ?: AnonymousSendResult.InvalidResponse
+            } catch (failure: IOException) {
+                AnonymousSendResult.TransportFailure
             }
     }
 
@@ -421,6 +464,14 @@ private fun Int.isUnreservedUrlByte(): Boolean =
         this == '-'.code
 
 private const val HTTP_TOO_MANY_REQUESTS = 429
+private const val HTTP_BAD_REQUEST = 400
+private const val HTTP_PAYLOAD_TOO_LARGE = 413
+private const val HTTP_CREATED = 201
+private const val HTTP_SERVER_ERROR = 500
+private const val HTTP_SERVER_ERROR_MAX = 599
+private const val HTTP_CLIENT_ERROR = 400
+private const val HTTP_CLIENT_ERROR_MAX = 499
+private const val SEND_TTL_SECONDS = 2_592_000L
 
 private fun ByteArray.toRequestBody(mediaType: okhttp3.MediaType?): okhttp3.RequestBody =
     okhttp3.RequestBody.create(mediaType, this)

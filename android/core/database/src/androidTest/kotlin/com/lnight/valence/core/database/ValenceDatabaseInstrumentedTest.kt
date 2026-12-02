@@ -1,6 +1,7 @@
 package com.lnight.valence.core.database
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
 import androidx.room.testing.MigrationTestHelper
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
@@ -369,6 +370,23 @@ class ValenceDatabaseInstrumentedTest {
                     }
             }
             versionFour.close()
+            val versionFive = helper.runMigrationsAndValidate(name, 5, true, MIGRATION_4_5)
+            versionFive
+                .query("SELECT delivery_key_revision FROM contact WHERE contact_id = 'c1'")
+                .use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(0, cursor.getLong(0))
+                }
+            versionFive
+                .query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'outbox'")
+                .use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertTrue(cursor.getString(0).contains("CHECK (state IN (0, 1, 2))"))
+                }
+            assertThrows(SQLiteException::class.java) {
+                versionFive.execSQL("UPDATE outbox SET state = 3 WHERE message_id = 'm1'")
+            }
+            versionFive.close()
             context.deleteDatabase(name)
         }
 
@@ -600,8 +618,8 @@ class ValenceDatabaseInstrumentedTest {
                         createdAtMillis = 1000L,
                     )
 
-                val enqueueResult = db.messageStore.enqueue(message)
-                assertEquals(MessageEnqueueResult.Enqueued, enqueueResult)
+                val enqueueResult = db.messageStore.enqueue(ContactId("c1"), message)
+                assertEquals(message, (enqueueResult as MessageEnqueueResult.Enqueued).message)
 
                 val session =
                     SignalSessionStorage(
@@ -616,13 +634,32 @@ class ValenceDatabaseInstrumentedTest {
                     MessageMutationResult.Updated,
                     db.messageStore.sealOutbound(message.id, session, envelope),
                 )
+                val advancedSession =
+                    session.copy(
+                        recordBlob = ImmutableBytes(byteArrayOf(8, 8)),
+                        updatedAtMillis = 1060L,
+                    )
+                assertEquals(
+                    MessageMutationResult.MissingOutbox,
+                    db.messageStore.sealOutbound(message.id, advancedSession, ImmutableBytes(byteArrayOf(6))),
+                )
+                assertArrayEquals(
+                    byteArrayOf(1, 1),
+                    db.sessionStore
+                        .getSession(ContactId("c1"))
+                        ?.recordBlob
+                        ?.copyBytes(),
+                )
 
                 val due = db.outboxStore.dueItems(2000L)
                 assertEquals(1, due.size)
-                assertArrayEquals(byteArrayOf(9, 9, 9), due[0].envelope.copyBytes())
+                assertArrayEquals(byteArrayOf(9, 9, 9), requireNotNull(due[0].envelope).copyBytes())
 
-                val pausedCount = db.outboxStore.pauseForContact(ContactId("c1"))
-                assertEquals(1, pausedCount)
+                val contactRevision =
+                    requireNotNull(db.contactStore.getSecurityByContactId(ContactId("c1"))).deliveryKeyRevision
+                val pausedCount =
+                    db.outboxStore.pauseForContactAtRevision(ContactId("c1"), contactRevision)
+                assertEquals(DeliveryKeyPauseResult.Paused, pausedCount)
                 assertEquals(0, db.outboxStore.dueItems(2000L).size)
 
                 val resumed =
@@ -632,6 +669,10 @@ class ValenceDatabaseInstrumentedTest {
                         2500L,
                     )
                 assertEquals(ContactDeliveryKeyUpdateResult.Updated(1), resumed)
+                assertEquals(
+                    contactRevision + 1,
+                    db.contactStore.getSecurityByContactId(ContactId("c1"))?.deliveryKeyRevision,
+                )
                 assertArrayEquals(
                     byteArrayOf(7, 7),
                     db.contactStore
@@ -650,6 +691,110 @@ class ValenceDatabaseInstrumentedTest {
                 val updatedMsg = db.messageStore.getMessage(message.id)
                 assertEquals(MessageStatus.Sent, updatedMsg?.status)
                 assertEquals(3600L, updatedMsg?.serverTsMillis)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun enqueueLazilyCreatesOneConversationAndUnsealedOutboxRow() =
+        runBlocking {
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            try {
+                val contactId = ContactId("lazy-contact")
+                db.contactStore.putContact(
+                    Contact(
+                        id = contactId,
+                        mailboxId = MailboxId("mbx_lazy"),
+                        displayName = "Alice",
+                        createdAtMillis = 1000L,
+                        trustState = ContactTrustState.PENDING_TOFU,
+                    ),
+                    ContactKeyStorage(
+                        contactId = contactId.value,
+                        identityKey = null,
+                        deliveryKey = ImmutableBytes(ByteArray(16)),
+                        safetyNumberHash = null,
+                        trustState = ContactTrustState.PENDING_TOFU,
+                    ),
+                )
+                val message =
+                    Message(
+                        id = MessageId("lazy-message"),
+                        conversationId = ConversationId("candidate-conversation"),
+                        direction = MessageDirection.Outbound,
+                        status = MessageStatus.Pending,
+                        kind = MessageKind.Text,
+                        body = "Hello",
+                        replyToId = null,
+                        sentAtMillis = 1000L,
+                        serverSeq = null,
+                        serverTsMillis = null,
+                        receivedAtMillis = null,
+                        createdAtMillis = 1000L,
+                    )
+
+                val result = db.messageStore.enqueue(contactId, message) as MessageEnqueueResult.Enqueued
+
+                assertEquals(ConversationId("candidate-conversation"), result.message.conversationId)
+                assertEquals(
+                    1,
+                    db.conversationStore
+                        .observeConversations()
+                        .first()
+                        .size,
+                )
+                val due = db.outboxStore.dueItems(1000L).single()
+                assertNull(due.envelope)
+                assertEquals(OutboxState.Ready, due.outbox.state)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun staleDeliveryKeyRevisionCannotPauseMessagesUsingUpdatedKey() =
+        runBlocking {
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            try {
+                setupContactAndConversation(db)
+                val contactId = ContactId("c1")
+                val message =
+                    Message(
+                        id = MessageId("revision-message"),
+                        conversationId = ConversationId("conv1"),
+                        direction = MessageDirection.Outbound,
+                        status = MessageStatus.Pending,
+                        kind = MessageKind.Text,
+                        body = "Hello",
+                        replyToId = null,
+                        sentAtMillis = 1000L,
+                        serverSeq = null,
+                        serverTsMillis = null,
+                        receivedAtMillis = null,
+                        createdAtMillis = 1000L,
+                    )
+                db.messageStore.enqueue(contactId, message)
+                val oldRevision =
+                    requireNotNull(
+                        db.contactStore.getSecurityByContactId(contactId),
+                    ).deliveryKeyRevision
+                db.contactStore.updateDeliveryKeyAndResumeOutbox(
+                    contactId,
+                    ImmutableBytes(ByteArray(16) { 1 }),
+                    2000L,
+                )
+
+                assertEquals(
+                    DeliveryKeyPauseResult.RevisionChanged,
+                    db.outboxStore.pauseForContactAtRevision(contactId, oldRevision),
+                )
+                assertEquals(1, db.outboxStore.dueItems(2000L).size)
+                assertEquals(
+                    DeliveryKeyPauseResult.Paused,
+                    db.outboxStore.pauseForContactAtRevision(contactId, oldRevision + 1),
+                )
+                assertEquals(0, db.outboxStore.dueItems(2000L).size)
             } finally {
                 db.close()
             }
@@ -695,7 +840,7 @@ class ValenceDatabaseInstrumentedTest {
                         receivedAtMillis = null,
                         createdAtMillis = 1000L,
                     )
-                db.messageStore.enqueue(message)
+                db.messageStore.enqueue(ContactId("c1"), message)
                 (db as ValenceDatabaseImpl).roomDatabase.outboxDao().deleteOutbox(message.id.value)
 
                 assertEquals(
@@ -709,6 +854,7 @@ class ValenceDatabaseInstrumentedTest {
         }
 
     @Test
+    @Suppress("LongMethod")
     fun changedIdentityConfirmationPromotesPendingKeyAndDeletesOldSession() =
         runBlocking {
             val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
@@ -734,19 +880,43 @@ class ValenceDatabaseInstrumentedTest {
                         trustState = ContactTrustState.TOFU,
                     ),
                 )
-                assertEquals(
-                    ContactIdentityUpdateResult.Recorded,
-                    db.contactStore.recordPendingIdentity(contactId, newIdentity),
-                )
-                db.sessionStore.putSession(
+                val message =
+                    Message(
+                        id = MessageId("changed-outbox"),
+                        conversationId = ConversationId("candidate-conversation"),
+                        direction = MessageDirection.Outbound,
+                        status = MessageStatus.Pending,
+                        kind = MessageKind.Text,
+                        body = "Held",
+                        replyToId = null,
+                        sentAtMillis = 1500L,
+                        serverSeq = null,
+                        serverTsMillis = null,
+                        receivedAtMillis = null,
+                        createdAtMillis = 1500L,
+                    )
+                db.messageStore.enqueue(contactId, message)
+                val session =
                     SignalSessionStorage(
                         contactId = contactId,
                         recordBlob = ImmutableBytes(byteArrayOf(7)),
                         recordIv = ImmutableBytes(byteArrayOf(8)),
                         recordVersion = 1,
                         updatedAtMillis = 2000L,
+                    )
+                assertEquals(
+                    MessageMutationResult.Updated,
+                    db.messageStore.sealOutbound(
+                        message.id,
+                        session,
+                        ImmutableBytes(byteArrayOf(9)),
                     ),
                 )
+                assertEquals(
+                    ContactIdentityUpdateResult.Recorded,
+                    db.contactStore.recordPendingIdentity(contactId, newIdentity),
+                )
+                assertEquals(0, db.outboxStore.dueItems(2500L).size)
 
                 assertEquals(
                     ContactIdentityConfirmationStoreResult.Confirmed,
@@ -755,6 +925,7 @@ class ValenceDatabaseInstrumentedTest {
                         expectedIdentityKey = newIdentity,
                         trustState = ContactTrustState.VERIFIED,
                         safetyNumberHash = ImmutableBytes(ByteArray(32) { 9 }),
+                        nowMillis = 3000L,
                     ),
                 )
                 val updated = db.contactStore.getSecurityByContactId(contactId)
@@ -762,6 +933,9 @@ class ValenceDatabaseInstrumentedTest {
                 assertNull(updated?.pendingIdentityKey)
                 assertEquals(ContactTrustState.VERIFIED, updated?.trustState)
                 assertNull(db.sessionStore.getSession(contactId))
+                val resumed = db.outboxStore.dueItems(3000L).single()
+                assertEquals(OutboxState.Ready, resumed.outbox.state)
+                assertNull(resumed.envelope)
             } finally {
                 db.close()
             }
@@ -873,7 +1047,7 @@ class ValenceDatabaseInstrumentedTest {
                         receivedAtMillis = null,
                         createdAtMillis = 1000L,
                     )
-                db.messageStore.enqueue(message)
+                db.messageStore.enqueue(ContactId("c1"), message)
 
                 val futureMillis = 1000L + 31L * 24 * 60 * 60 * 1000L
                 val failedCount = db.outboxStore.failExpired(futureMillis)
@@ -907,6 +1081,7 @@ class ValenceDatabaseInstrumentedTest {
                     Conversation(ConversationId("conv1"), ContactId("c1"), null, null, 0, false, null),
                 )
                 db.messageStore.enqueue(
+                    ContactId("c1"),
                     Message(
                         id = MessageId("m1"),
                         conversationId = ConversationId("conv1"),

@@ -34,6 +34,8 @@ class ProtocolNetworkMapperTest {
     fun `accepts current and previous wire versions`() {
         assertNotNull(mapper.decodeChallenge("""{"v":1,"challenge":"x","expiresAt":100}"""))
         assertNotNull(mapper.decodeChallenge("""{"v":2,"challenge":"x","expiresAt":100}"""))
+        assertNotNull(mapper.decodeSend("""{"v":1,"serverTs":100}"""))
+        assertNotNull(mapper.decodeSend("""{"v":2,"serverTs":100}"""))
     }
 
     @Test
@@ -45,7 +47,19 @@ class ProtocolNetworkMapperTest {
             """{"v":3,"challenge":"x","expiresAt":100}""",
             """{"v":"2","challenge":"x","expiresAt":100}""",
         ).forEach { assertNull(mapper.decodeChallenge(it)) }
+        listOf(
+            """{"serverTs":100}""",
+            """{"v":null,"serverTs":100}""",
+            """{"v":0,"serverTs":100}""",
+            """{"v":3,"serverTs":100}""",
+            """{"v":"2","serverTs":100}""",
+        ).forEach { assertNull(mapper.decodeSend(it)) }
         assertNull(mapper.decodeBundle("""{"v":3}"""))
+    }
+
+    @Test
+    fun `maps send response golden fixture`() {
+        assertNotNull(mapper.decodeSend(fixture("send-message-response.json")))
     }
 
     private fun fixture(name: String): String =

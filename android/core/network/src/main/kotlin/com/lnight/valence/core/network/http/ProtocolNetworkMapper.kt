@@ -107,10 +107,13 @@ internal class ProtocolNetworkMapper
                 UpdateDeliveryKeyRequest(deliveryKeyHash = Base64Url.encode(hash)),
             )
 
-        fun encodeSend(envelope: ByteArray): String =
+        fun encodeSend(
+            envelope: ByteArray,
+            ttlSeconds: Long,
+        ): String =
             ProtocolJson.json.encodeToString(
                 SendMessageRequest.serializer(),
-                SendMessageRequest(envelope = Base64Url.encode(envelope)),
+                SendMessageRequest(envelope = Base64Url.encode(envelope), ttlSeconds = ttlSeconds),
             )
 
         fun decodeChallenge(body: String): NetworkChallenge? =

@@ -6,6 +6,7 @@ import com.lnight.valence.core.common.Clock
 import com.lnight.valence.core.common.IdGenerator
 import com.lnight.valence.core.common.PersistenceFailure
 import com.lnight.valence.core.common.ValidationFailure
+import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageDirection
@@ -32,7 +33,7 @@ class SendMessageUseCaseTest {
 
         val result =
             runSuspending {
-                useCase(ConversationId("conversation-1"), " \t\n")
+                useCase(ContactId("contact-1"), " \t\n")
             }
 
         assertEquals(
@@ -49,7 +50,7 @@ class SendMessageUseCaseTest {
 
         val result =
             runSuspending {
-                useCase(ConversationId("conversation-1"), "Hello")
+                useCase(ContactId("contact-1"), "Hello")
             }
 
         val expectedMessage =
@@ -82,11 +83,28 @@ class SendMessageUseCaseTest {
 
         val result =
             runSuspending {
-                useCase(ConversationId("conversation-1"), "Hello")
+                useCase(ContactId("contact-1"), "Hello")
             }
 
         assertEquals(AppResult.Failure(failure), result)
         assertEquals(1, repository.enqueuedMessages.size)
+    }
+
+    @Test
+    fun `unknown contact is reported as validation failure`() {
+        val repository =
+            FakeMessageRepository(
+                enqueueResult = MessageEnqueueResult.Failed(MessageEnqueueFailure.UnknownContact),
+            )
+        val result =
+            runSuspending {
+                sendMessageUseCase(repository)(ContactId("missing"), "Hello")
+            }
+
+        assertEquals(
+            AppResult.Failure(AppError.Validation(ValidationFailure.UnknownContact)),
+            result,
+        )
     }
 
     private fun sendMessageUseCase(repository: FakeMessageRepository) =
@@ -97,13 +115,16 @@ class SendMessageUseCaseTest {
         )
 
     private class FakeMessageRepository(
-        private val enqueueResult: MessageEnqueueResult = MessageEnqueueResult.Enqueued,
+        private val enqueueResult: MessageEnqueueResult? = null,
     ) : MessageRepository {
         val enqueuedMessages = mutableListOf<Message>()
 
-        override suspend fun enqueue(message: Message): MessageEnqueueResult {
+        override suspend fun enqueue(
+            contactId: ContactId,
+            message: Message,
+        ): MessageEnqueueResult {
             enqueuedMessages += message
-            return enqueueResult
+            return enqueueResult ?: MessageEnqueueResult.Enqueued(message)
         }
 
         override fun observeMessages(conversationId: ConversationId): Flow<List<Message>> = flowOf(emptyList())
@@ -113,6 +134,8 @@ class SendMessageUseCaseTest {
 
     private object FixedIdGenerator : IdGenerator {
         override fun newMessageId() = MessageId("message-1")
+
+        override fun newConversationId() = ConversationId("conversation-1")
     }
 
     private object FixedClock : Clock {

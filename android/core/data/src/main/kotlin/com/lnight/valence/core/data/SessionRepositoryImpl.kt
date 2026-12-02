@@ -31,15 +31,13 @@ import com.lnight.valence.core.model.IdentityChangeConfirmationResult
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.SessionSetupResult
 import com.lnight.valence.core.model.repository.IdentityChangeObserver
+import com.lnight.valence.core.model.repository.OutboundWorkScheduler
 import com.lnight.valence.core.model.repository.SessionRepository
 import com.lnight.valence.core.network.http.PreKeyApi
 import com.lnight.valence.core.network.http.PreKeyApiResult
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -60,17 +58,18 @@ internal class SessionRepositoryImpl
         private val identifierGenerator: ContactIdentifierGenerator,
         private val clock: Clock,
         private val dispatchers: DispatcherProvider,
+        private val contactOperations: ContactOperationCoordinator,
+        private val outboundWorkScheduler: OutboundWorkScheduler,
     ) : SessionRepository,
         IdentityChangeObserver {
-        private val locks = ConcurrentHashMap<ContactId, Mutex>()
         private val mutableIdentityChanges = MutableSharedFlow<ContactIdentityChangedEvent>(extraBufferCapacity = 16)
 
         override val identityChanges = mutableIdentityChanges.asSharedFlow()
 
-        override suspend fun ensureSession(contactId: ContactId): SessionSetupResult {
-            val lock = locks.computeIfAbsent(contactId) { Mutex() }
-            return lock.withLock { ensureSessionLocked(contactId) }
-        }
+        override suspend fun ensureSession(contactId: ContactId): SessionSetupResult =
+            contactOperations.withContactLock(contactId) {
+                ensureSessionLocked(contactId)
+            }
 
         private suspend fun ensureSessionLocked(contactId: ContactId): SessionSetupResult =
             when (val preflight = loadPreflight(contactId)) {
@@ -438,10 +437,12 @@ internal class SessionRepositoryImpl
                                 expectedIdentityKey = identity,
                                 trustState = material.trustState,
                                 safetyNumberHash = material.safetyNumberHash,
+                                nowMillis = clock.nowMillis(),
                             )
                         }
                     when (result) {
                         ContactIdentityConfirmationStoreResult.Confirmed -> {
+                            outboundWorkScheduler.scheduleNow()
                             IdentityChangeConfirmationResult.Confirmed
                         }
 
