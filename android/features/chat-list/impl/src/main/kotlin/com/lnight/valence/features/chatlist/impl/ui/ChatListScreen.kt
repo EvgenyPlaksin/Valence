@@ -3,8 +3,10 @@
 package com.lnight.valence.features.chatlist.impl.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -45,23 +47,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lnight.valence.core.model.ConnectionState
@@ -82,7 +91,9 @@ import com.lnight.valence.features.chatlist.impl.presentation.ChatListUiAction
 import com.lnight.valence.features.chatlist.impl.presentation.ChatListUiState
 import java.text.DateFormat
 import java.util.Date
+import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.round
 import kotlin.math.sin
 import com.lnight.valence.core.uitheme.components.ValenceConnectionState as ThemeConnectionState
 
@@ -313,28 +324,36 @@ private fun AddContactFab(
         animationSpec = spring(dampingRatio = 0.62f),
         label = "chat-list-fab-scale",
     )
-    val iconColor by androidx.compose.animation.animateColorAsState(
+    val shapeProgress by animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 240f),
+        label = "chat-list-fab-shape",
+    )
+    val iconRotation by animateFloatAsState(
+        targetValue = if (expanded) 45f else 0f,
+        animationSpec = spring(dampingRatio = 0.62f),
+        label = "chat-list-fab-icon-rotation",
+    )
+    val iconColor by animateColorAsState(
         targetValue = if (expanded) colors.onPrimaryContainer else colors.onPrimary,
         animationSpec = spring(),
         label = "chat-list-fab-icon-color",
     )
-    val gradientEnd = colors.primaryContainer.copy(alpha = 0.45f).compositeOver(colors.primary)
-    val fabBrush =
-        if (expanded) {
-            Brush.linearGradient(listOf(colors.primaryContainer, colors.primaryContainer))
-        } else {
-            Brush.linearGradient(listOf(colors.primary, gradientEnd))
-        }
+    val fabShape = MorphingFabShape(shapeProgress)
+    val fabBrush = animatedFabBrush(expanded)
+    val shadowColor = Color(0xFF0A0628).copy(alpha = 0.45f)
     Box(
         modifier =
             Modifier
                 .size(84.dp)
-                .shadow(8.dp, shape = if (expanded) CircleShape else ValenceCookieShape)
                 .graphicsLayer {
                     rotationZ = rotation
                     scaleX = scale
                     scaleY = scale
-                }.clip(if (expanded) CircleShape else ValenceCookieShape)
+                }.dropShadow(
+                    shape = fabShape,
+                    shadow = Shadow(radius = 16.dp, color = shadowColor, offset = DpOffset(0.dp, 8.dp)),
+                ).clip(fabShape)
                 .background(fabBrush)
                 .clickable { onAction(ChatListUiAction.ToggleFab) }
                 .semantics { contentDescription = description },
@@ -344,9 +363,59 @@ private fun AddContactFab(
             FeatureIconCanvas(
                 icon = FeatureIcon.Add,
                 color = iconColor,
-                modifier = Modifier.size(34.dp).rotate(if (expanded) 45f else 0f),
+                modifier = Modifier.size(34.dp).rotate(iconRotation),
             )
         }
+    }
+}
+
+@Composable
+private fun animatedFabBrush(expanded: Boolean): Brush {
+    val colors = MaterialTheme.colorScheme
+    val backgroundStart by animateColorAsState(
+        targetValue = if (expanded) colors.primaryContainer else colors.primary,
+        animationSpec = tween(300),
+        label = "chat-list-fab-background-start",
+    )
+    val backgroundEnd by animateColorAsState(
+        targetValue =
+            if (expanded) {
+                colors.primaryContainer
+            } else {
+                colors.primaryContainer.copy(alpha = 0.45f).compositeOver(colors.primary)
+            },
+        animationSpec = tween(300),
+        label = "chat-list-fab-background-end",
+    )
+    return Brush.linearGradient(listOf(backgroundStart, backgroundEnd))
+}
+
+private class MorphingFabShape(
+    private val progress: Float,
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Outline {
+        val radius = 45.5 + (40.0 - 45.5) * progress
+        val amplitude = 0.075 * (1f - progress)
+        val path = Path()
+        repeat(96) { index ->
+            val angle = 2.0 * PI * index / 96 - PI / 2.0
+            val radialDistance = radius * (1.0 + amplitude * cos(8 * (angle + PI / 2.0)))
+            val xPercent = round((50.0 + radialDistance * cos(angle)) * 100.0) / 100.0
+            val yPercent = round((50.0 + radialDistance * sin(angle)) * 100.0) / 100.0
+            val x = (xPercent * size.width / 100.0).toFloat()
+            val y = (yPercent * size.height / 100.0).toFloat()
+            if (index == 0) {
+                path.moveTo(x, y)
+            } else {
+                path.lineTo(x, y)
+            }
+        }
+        path.close()
+        return Outline.Generic(path)
     }
 }
 
@@ -990,30 +1059,44 @@ private fun DrawScope.drawPersonAddIcon(
 ) {
     drawCircle(
         color,
-        size.minDimension * 0.19f,
-        Offset(size.width * 0.38f, size.height * 0.34f),
-        style = Stroke(stroke),
+        size.minDimension * 0.14f,
+        Offset(size.width * 0.34f, size.height * 0.3f),
+        style = Stroke(stroke, cap = StrokeCap.Round),
     )
-    drawArc(
+    val shoulders =
+        Path().apply {
+            moveTo(size.width * 0.1f, size.height * 0.82f)
+            cubicTo(
+                size.width * 0.1f,
+                size.height * 0.63f,
+                size.width * 0.2f,
+                size.height * 0.52f,
+                size.width * 0.35f,
+                size.height * 0.52f,
+            )
+            cubicTo(
+                size.width * 0.49f,
+                size.height * 0.52f,
+                size.width * 0.57f,
+                size.height * 0.6f,
+                size.width * 0.61f,
+                size.height * 0.72f,
+            )
+        }
+    drawPath(shoulders, color, style = Stroke(stroke, cap = StrokeCap.Round))
+    drawLine(
         color,
-        200f,
-        140f,
-        false,
-        Offset(size.width * 0.12f, size.height * 0.44f),
-        Size(size.width * 0.55f, size.height * 0.42f),
-        style = Stroke(stroke),
+        Offset(size.width * 0.79f, size.height * 0.39f),
+        Offset(size.width * 0.79f, size.height * 0.69f),
+        stroke,
+        cap = StrokeCap.Round,
     )
     drawLine(
         color,
-        Offset(size.width * 0.72f, size.height * 0.38f),
-        Offset(size.width * 0.72f, size.height * 0.68f),
+        Offset(size.width * 0.64f, size.height * 0.54f),
+        Offset(size.width * 0.94f, size.height * 0.54f),
         stroke,
-    )
-    drawLine(
-        color,
-        Offset(size.width * 0.57f, size.height * 0.53f),
-        Offset(size.width * 0.87f, size.height * 0.53f),
-        stroke,
+        cap = StrokeCap.Round,
     )
 }
 

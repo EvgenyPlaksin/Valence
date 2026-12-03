@@ -1,12 +1,19 @@
 package com.lnight.valence.features.chatlist.impl.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.RoborazziRule
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.lnight.valence.core.model.ConnectionState
@@ -81,6 +88,25 @@ class ChatListVisualSnapshotTest {
     }
 
     @Test
+    fun chatListFabShapeMorphRendersInLightTheme() {
+        composeRule.mainClock.autoAdvance = false
+        val expanded = mutableStateOf(false)
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ChatListScreen(
+                    populatedChatList().copy(isFabExpanded = expanded.value),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(16L)
+        expanded.value = true
+        composeRule.mainClock.advanceTimeBy(120L)
+        composeRule.onRoot().captureRoboImage(snapshotPath("chat-list/fab-morph_light.png"))
+    }
+
+    @Test
     fun addContactScanPermissionRendersInLightTheme() {
         captureAddContact(scanPermissionState(), false, "add-contact/scan-permission_light.png")
     }
@@ -88,6 +114,16 @@ class ChatListVisualSnapshotTest {
     @Test
     fun addContactScanPermissionRendersInDarkTheme() {
         captureAddContact(scanPermissionState(), true, "add-contact/scan-permission_dark.png")
+    }
+
+    @Test
+    fun addContactScannerViewfinderRendersInLightTheme() {
+        captureScannerViewfinder(false, "add-contact/scan-viewfinder_light.png")
+    }
+
+    @Test
+    fun addContactScannerViewfinderRendersInDarkTheme() {
+        captureScannerViewfinder(true, "add-contact/scan-viewfinder_dark.png")
     }
 
     @Test
@@ -129,6 +165,34 @@ class ChatListVisualSnapshotTest {
         composeRule.setContent {
             SnapshotTheme(darkTheme) {
                 ChatListScreen(state, onAction = {}, modifier = Modifier.fillMaxSize())
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(900L)
+        composeRule.onRoot().captureRoboImage(snapshotPath(path))
+    }
+
+    private fun captureScannerViewfinder(
+        darkTheme: Boolean,
+        path: String,
+    ) {
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            SnapshotTheme(darkTheme) {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(440.dp)
+                            .clip(RoundedCornerShape(28.dp)),
+                ) {
+                    CameraPreviewBackground(Modifier.fillMaxSize())
+                    CameraViewfinderOverlay(
+                        torchAvailable = true,
+                        torchEnabled = false,
+                        onTorchClick = {},
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
         composeRule.mainClock.advanceTimeBy(900L)

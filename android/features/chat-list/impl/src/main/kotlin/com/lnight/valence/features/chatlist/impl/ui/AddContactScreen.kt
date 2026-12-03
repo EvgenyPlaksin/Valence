@@ -9,7 +9,9 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -254,12 +256,11 @@ private fun CameraPane(
                 onUnavailable = { onAction(AddContactUiAction.CameraUnavailable) },
                 modifier = Modifier.fillMaxSize(),
             )
-            ViewfinderCorners(Modifier.align(Alignment.Center).size(210.dp))
-            TorchButton(
-                enabled = state.torchAvailable,
-                torchEnabled = state.torchEnabled,
-                onClick = { onAction(AddContactUiAction.ToggleTorch) },
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
+            CameraViewfinderOverlay(
+                torchAvailable = state.torchAvailable,
+                torchEnabled = state.torchEnabled && state.torchAvailable,
+                onTorchClick = { onAction(AddContactUiAction.ToggleTorch) },
+                modifier = Modifier.fillMaxSize(),
             )
         }
     } else {
@@ -325,7 +326,7 @@ private fun CameraPermissionPanel(
 }
 
 @Composable
-private fun CameraPreviewBackground(modifier: Modifier = Modifier) {
+internal fun CameraPreviewBackground(modifier: Modifier = Modifier) {
     Canvas(modifier) {
         drawRect(
             brush =
@@ -350,6 +351,25 @@ private fun CameraPreviewBackground(modifier: Modifier = Modifier) {
                     center = Offset(size.width * 0.2f, size.height * 0.9f),
                     radius = size.width * 0.9f,
                 ),
+        )
+    }
+}
+
+@Composable
+internal fun CameraViewfinderOverlay(
+    torchAvailable: Boolean,
+    torchEnabled: Boolean,
+    onTorchClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier) {
+        ScanningBeam(Modifier.align(Alignment.Center).size(210.dp))
+        ViewfinderCorners(Modifier.align(Alignment.Center).size(210.dp))
+        TorchButton(
+            enabled = torchAvailable,
+            torchEnabled = torchEnabled,
+            onClick = onTorchClick,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
         )
     }
 }
@@ -392,6 +412,30 @@ private fun ViewfinderCorners(modifier: Modifier = Modifier) {
 }
 
 @Composable
+private fun ScanningBeam(modifier: Modifier = Modifier) {
+    val color = MaterialTheme.colorScheme.primary
+    val transition = rememberInfiniteTransition(label = "scanner-beam")
+    val position by transition.animateFloat(
+        initialValue = 0.08f,
+        targetValue = 0.92f,
+        animationSpec =
+            infiniteRepeatable(
+                animation = tween(1200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+        label = "scanner-beam-position",
+    )
+    Canvas(modifier) {
+        val inset = 10.dp.toPx()
+        val y = size.height * position
+        val start = Offset(inset, y)
+        val end = Offset(size.width - inset, y)
+        drawLine(color.copy(alpha = 0.24f), start, end, strokeWidth = 12.dp.toPx())
+        drawLine(color, start, end, strokeWidth = 3.dp.toPx())
+    }
+}
+
+@Composable
 private fun TorchButton(
     enabled: Boolean,
     torchEnabled: Boolean,
@@ -400,7 +444,21 @@ private fun TorchButton(
 ) {
     val colors = MaterialTheme.colorScheme
     val contentDescription = stringResource(R.string.add_contact_toggle_torch)
-    val foreground = if (torchEnabled) colors.onPrimary else Color.White
+    val foreground by animateColorAsState(
+        targetValue = if (torchEnabled) colors.onPrimary else Color.White,
+        animationSpec = tween(300),
+        label = "add-contact-torch-foreground",
+    )
+    val background by animateColorAsState(
+        targetValue =
+            if (torchEnabled) {
+                colors.primary
+            } else {
+                Color.Black.copy(alpha = if (enabled) 0.75f else 0.55f)
+            },
+        animationSpec = tween(300),
+        label = "add-contact-torch-background",
+    )
     Surface(
         modifier =
             modifier
@@ -408,7 +466,7 @@ private fun TorchButton(
                 .clickable(enabled = enabled, onClick = onClick)
                 .semantics { this.contentDescription = contentDescription },
         shape = CircleShape,
-        color = if (torchEnabled) colors.primary else Color.Black.copy(alpha = if (enabled) 0.75f else 0.55f),
+        color = background,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -788,7 +846,7 @@ private fun AddContactButton(
         shape = CircleShape,
         contentPadding = PaddingValues(horizontal = 24.dp),
     ) {
-        FeatureIconCanvas(FeatureIcon.PersonAdd, MaterialTheme.colorScheme.onPrimary, Modifier.size(18.dp))
+        FeatureIconCanvas(FeatureIcon.PersonAdd, MaterialTheme.colorScheme.onPrimary, Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp))
         Text(stringResource(addContactButtonResource(state, preview)))
     }
