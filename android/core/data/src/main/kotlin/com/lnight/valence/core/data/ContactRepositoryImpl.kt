@@ -14,6 +14,8 @@ import com.lnight.valence.core.database.ValenceDatabaseProvider
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactImportResult
+import com.lnight.valence.core.model.ContactInvitePreview
+import com.lnight.valence.core.model.ContactInvitePreviewResult
 import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.repository.ContactRepository
@@ -56,16 +58,67 @@ internal class ContactRepositoryImpl
                 }
             }
 
-        override suspend fun importInvite(invite: String): ContactImportResult {
-            val parsed = inviteCodec.parse(invite) ?: return ContactImportResult.InvalidInvite
+        override suspend fun previewInvite(invite: String): ContactInvitePreviewResult {
+            val parsed = inviteCodec.parse(invite) ?: return ContactInvitePreviewResult.InvalidInvite
             return try {
-                withContext(dispatchers.io) { importParsedInvite(parsed) }
+                withContext(dispatchers.io) { previewParsedInvite(parsed) }
             } finally {
                 parsed.deliveryKey.fill(0)
             }
         }
 
-        private suspend fun importParsedInvite(parsed: ParsedContactInvite): ContactImportResult =
+        private suspend fun previewParsedInvite(parsed: ParsedContactInvite): ContactInvitePreviewResult =
+            when (val result = databaseProvider.open()) {
+                is DatabaseOpenResult.OpenFailed,
+                DatabaseOpenResult.PassphraseUnavailable,
+                -> {
+                    ContactInvitePreviewResult.PersistenceFailure
+                }
+
+                is DatabaseOpenResult.Opened -> {
+                    val database = result.database
+                    val ownMailboxId =
+                        database.keyStore
+                            .getAccountState()
+                            ?.takeIf { it.registrationState == RegistrationState.Registered }
+                            ?.mailboxId
+                            ?.let(::MailboxId)
+                            ?: return ContactInvitePreviewResult.AccountUnavailable
+                    if (ownMailboxId == parsed.mailboxId) {
+                        ContactInvitePreviewResult.SelfContact
+                    } else {
+                        ContactInvitePreviewResult.Available(
+                            ContactInvitePreview(
+                                mailboxId = parsed.mailboxId,
+                                displayName = parsed.displayName,
+                                isExistingContact =
+                                    database.contactStore.getSecurityByMailboxId(parsed.mailboxId.value) != null,
+                            ),
+                        )
+                    }
+                }
+            }
+
+        override suspend fun importInvite(
+            invite: String,
+            displayNameOverride: String?,
+        ): ContactImportResult {
+            val parsed = inviteCodec.parse(invite) ?: return ContactImportResult.InvalidInvite
+            val sanitizedOverride =
+                displayNameOverride
+                    ?.let(inviteCodec::sanitizeDisplayName)
+                    ?.takeIf(String::isNotBlank)
+            return try {
+                withContext(dispatchers.io) { importParsedInvite(parsed, sanitizedOverride) }
+            } finally {
+                parsed.deliveryKey.fill(0)
+            }
+        }
+
+        private suspend fun importParsedInvite(
+            parsed: ParsedContactInvite,
+            displayNameOverride: String?,
+        ): ContactImportResult =
             when (val result = databaseProvider.open()) {
                 is DatabaseOpenResult.OpenFailed,
                 DatabaseOpenResult.PassphraseUnavailable,
@@ -74,7 +127,7 @@ internal class ContactRepositoryImpl
                 }
 
                 is DatabaseOpenResult.Opened -> {
-                    val imported = importWithDatabase(result.database, parsed)
+                    val imported = importWithDatabase(result.database, parsed, displayNameOverride)
                     if (imported is ContactImportResult.Added || imported is ContactImportResult.Updated) {
                         quarantineReplayer.replayForMailbox(parsed.mailboxId.value)
                     }
@@ -85,6 +138,7 @@ internal class ContactRepositoryImpl
         private suspend fun importWithDatabase(
             database: ValenceDatabase,
             parsed: ParsedContactInvite,
+            displayNameOverride: String?,
         ): ContactImportResult {
             val ownMailboxId =
                 database.keyStore
@@ -105,9 +159,9 @@ internal class ContactRepositoryImpl
                 else -> {
                     val existingContact = database.contactStore.getSecurityByMailboxId(parsed.mailboxId.value)
                     if (existingContact == null) {
-                        insertPendingContact(database, parsed)
+                        insertPendingContact(database, parsed, displayNameOverride)
                     } else {
-                        updateExistingContact(database, existingContact.contactId, parsed)
+                        updateExistingContact(database, existingContact.contactId, parsed, displayNameOverride)
                     }
                 }
             }
@@ -117,6 +171,7 @@ internal class ContactRepositoryImpl
             database: ValenceDatabase,
             contactId: ContactId,
             parsed: ParsedContactInvite,
+            displayNameOverride: String?,
         ): ContactImportResult =
             when (
                 val updated =
@@ -124,6 +179,7 @@ internal class ContactRepositoryImpl
                         contactId,
                         ImmutableBytes(parsed.deliveryKey),
                         clock.nowMillis(),
+                        displayNameOverride,
                     )
             ) {
                 is ContactDeliveryKeyUpdateResult.Updated -> {
@@ -139,13 +195,14 @@ internal class ContactRepositoryImpl
         private suspend fun insertPendingContact(
             database: ValenceDatabase,
             parsed: ParsedContactInvite,
+            displayNameOverride: String?,
         ): ContactImportResult {
             val contactId = identifierGenerator.newContactId()
             val contact =
                 Contact(
                     id = contactId,
                     mailboxId = parsed.mailboxId,
-                    displayName = parsed.displayName,
+                    displayName = displayNameOverride ?: parsed.displayName,
                     createdAtMillis = clock.nowMillis(),
                     trustState = ContactTrustState.PENDING_TOFU,
                 )

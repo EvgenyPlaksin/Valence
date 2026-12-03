@@ -127,7 +127,7 @@ internal class ContactInviteCodec
                 null
             }
 
-        private fun sanitizeDisplayName(value: String): String {
+        fun sanitizeDisplayName(value: String): String {
             val result = StringBuilder()
             var index = 0
             var length = 0

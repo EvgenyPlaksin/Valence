@@ -12,6 +12,36 @@ internal interface ConversationDao {
     @Query("SELECT * FROM conversation ORDER BY pinned DESC, last_message_at DESC")
     fun observeConversations(): Flow<List<ConversationEntity>>
 
+    @Query(
+        """
+        SELECT conversation.conversation_id AS conversationId,
+               conversation.contact_id AS contactId,
+               contact.display_name AS contactDisplayName,
+               contact.trust_state AS contactTrustState,
+               conversation.last_message_at AS lastMessageAtMillis,
+               message.kind AS lastMessageKind,
+               message.body AS lastMessagePreview,
+               conversation.unread_count AS unreadCount,
+               conversation.pinned AS pinned,
+               conversation.muted_until AS mutedUntilMillis,
+               EXISTS (
+                   SELECT 1
+                   FROM message AS queued_message
+                   INNER JOIN outbox ON outbox.message_id = queued_message.message_id
+                   WHERE queued_message.conversation_id = conversation.conversation_id
+                     AND outbox.state = 1
+               ) AS hasStaleDeliveryKey
+        FROM conversation
+        INNER JOIN contact ON contact.contact_id = conversation.contact_id
+        LEFT JOIN message ON message.message_id = conversation.last_message_id
+                         AND message.conversation_id = conversation.conversation_id
+        ORDER BY conversation.pinned DESC,
+                 conversation.last_message_at DESC,
+                 conversation.conversation_id ASC
+        """,
+    )
+    fun observeSummaries(): Flow<List<ConversationSummaryRow>>
+
     @Query("SELECT * FROM conversation WHERE conversation_id = :conversationId")
     fun observeConversation(conversationId: String): Flow<ConversationEntity?>
 

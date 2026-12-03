@@ -60,7 +60,11 @@ internal class ValenceDatabaseImpl(
             conversationMapper,
         )
     override val conversationStore: LocalConversationStore =
-        ConversationStoreImpl(roomDatabase.conversationDao(), conversationMapper)
+        ConversationStoreImpl(
+            roomDatabase.conversationDao(),
+            conversationMapper,
+            ConversationSummaryMapper(ContactEntityMapper()),
+        )
     override val messageStore: LocalMessageStore =
         MessageStoreImpl(roomDatabase, messageMapper)
     override val inboundStore: LocalInboundStore = InboundStoreImpl(roomDatabase)
@@ -747,9 +751,15 @@ internal class ContactStoreImpl(
         contactId: ContactId,
         deliveryKey: ImmutableBytes,
         nowMillis: Long,
+        displayNameOverride: String?,
     ): ContactDeliveryKeyUpdateResult =
         roomDatabase.withTransaction {
-            val updated = dao.updateDeliveryKey(contactId.value, deliveryKey.copyBytes())
+            val updated =
+                dao.updateDeliveryKey(
+                    contactId.value,
+                    deliveryKey.copyBytes(),
+                    displayNameOverride,
+                )
             if (updated == 0) {
                 ContactDeliveryKeyUpdateResult.UnknownContact
             } else {
@@ -763,12 +773,15 @@ internal class ContactStoreImpl(
 internal class ConversationStoreImpl(
     private val dao: ConversationDao,
     private val mapper: ConversationEntityMapper,
+    private val summaryMapper: ConversationSummaryMapper,
 ) : LocalConversationStore {
     override fun observeConversations(): Flow<List<Conversation>> =
         dao.observeConversations().map { list -> list.map { mapper.toDomain(it) } }
 
     override fun observeConversation(conversationId: ConversationId): Flow<Conversation?> =
         dao.observeConversation(conversationId.value).map { it?.let { mapper.toDomain(it) } }
+
+    override fun observeSummaries() = dao.observeSummaries().map { rows -> rows.map(summaryMapper::toDomain) }
 
     override suspend fun putConversation(conversation: Conversation) {
         dao.insertConversation(mapper.toEntity(conversation))

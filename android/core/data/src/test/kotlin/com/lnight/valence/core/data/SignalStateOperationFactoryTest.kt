@@ -290,6 +290,9 @@ class SignalStateOperationFactoryTest {
 
                 override fun observeConversation(conversationId: ConversationId): Flow<Conversation?> = emptyFlow()
 
+                override fun observeSummaries(): Flow<List<com.lnight.valence.core.model.ConversationSummary>> =
+                    emptyFlow()
+
                 override suspend fun putConversation(conversation: Conversation) = Unit
             }
         override val outboxStore: LocalOutboxStore =
@@ -485,6 +488,7 @@ class SignalStateOperationFactoryTest {
             contactId: ContactId,
             deliveryKey: ImmutableBytes,
             nowMillis: Long,
+            displayNameOverride: String?,
         ): ContactDeliveryKeyUpdateResult = ContactDeliveryKeyUpdateResult.UnknownContact
     }
 
