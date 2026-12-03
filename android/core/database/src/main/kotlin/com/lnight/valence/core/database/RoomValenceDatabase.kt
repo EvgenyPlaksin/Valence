@@ -22,8 +22,9 @@ import androidx.room.TypeConverters
         QuarantinedInboundEntity::class,
         RegistrationIdEntity::class,
         AccountStateEntity::class,
+        UserPreferencesEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 @TypeConverters(
@@ -50,4 +51,6 @@ internal abstract class RoomValenceDatabase : RoomDatabase() {
     abstract fun registrationIdDao(): RegistrationIdDao
 
     abstract fun accountStateDao(): AccountStateDao
+
+    abstract fun userPreferencesDao(): UserPreferencesDao
 }

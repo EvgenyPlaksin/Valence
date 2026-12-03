@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Valence</string>
+    <string name="app_loading">Loading Valence</string>
+    <string name="settings_unlock_button">Unlock</string>
+    <string name="settings_unlock_title">Unlock Valence</string>
+    <string name="settings_unlock_description">Authenticate to access your messages.</string>
+    <string name="settings_unlock_device_credentials">Use your device screen lock</string>
+    <string name="settings_rotate_cancel">Cancel</string>
+</resources>
