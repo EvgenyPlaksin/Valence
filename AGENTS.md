@@ -47,6 +47,7 @@ Rules for working across these areas:
 ## Code Style
 
 - Do not write comments in code. No inline comments, no KDoc, no TODO markers, unless the task explicitly asks for them. Code must be self-explanatory through naming and structure.
+- Never hardcode user-facing UI strings in Kotlin or Compose code. Define them in Android XML string resources (`res/values/strings.xml`) and resolve them in Compose with `stringResource(R.string.*)`. ViewModels must expose sealed or typed state/error keys; they must not hold `Context` or resolve strings directly.
 - Match the language already used in the file and module. Kotlin only, unless the task states otherwise.
 - All identifiers, class names, and resource IDs are in English.
 - Prefer small, single-purpose classes and functions.

@@ -16,7 +16,9 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.lnight.valence.core.uitheme.ValenceTheme
+import com.lnight.valence.features.auth.impl.R
 import com.lnight.valence.features.auth.impl.presentation.OnboardingFailure
 import com.lnight.valence.features.auth.impl.presentation.OnboardingPhase
 import com.lnight.valence.features.auth.impl.presentation.OnboardingUiAction
@@ -40,10 +42,16 @@ class OnboardingScreenTest {
             }
         }
 
-        composeRule.onNodeWithText("Chats that belong only to you.").assertIsDisplayed()
-        composeRule.onNodeWithText("Display Nickname (optional)").assertIsDisplayed()
-        composeRule.onNodeWithText("Create Encrypted Mailbox").assertIsDisplayed()
-        composeRule.onNodeWithText("Signal Protocol · PQXDH + Sealed Sender").assertIsDisplayed()
+        composeRule.onNodeWithText(resourceString(R.string.onboarding_title)).assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                resourceString(R.string.onboarding_nickname_label),
+            ).assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                resourceString(R.string.onboarding_create_mailbox),
+            ).assertIsDisplayed()
+        composeRule.onNodeWithText(resourceString(R.string.onboarding_footer)).assertIsDisplayed()
         composeRule.onNodeWithTag(ONBOARDING_NICKNAME_TAG).assertIsDisplayed()
     }
 
@@ -57,7 +65,7 @@ class OnboardingScreenTest {
         }
 
         composeRule.onNodeWithTag(ONBOARDING_NICKNAME_TAG).performTextInput("Alex")
-        composeRule.onNodeWithText("Create Encrypted Mailbox").performClick()
+        composeRule.onNodeWithText(resourceString(R.string.onboarding_create_mailbox)).performClick()
 
         assertEquals(OnboardingUiAction.UpdateNickname("Alex"), actions.first())
         assertEquals(OnboardingUiAction.CreateMailboxClicked, actions.last())
@@ -93,7 +101,10 @@ class OnboardingScreenTest {
             }
         }
 
-        composeRule.onNodeWithText("Generating secure keys…").assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                resourceString(R.string.onboarding_generating_keys),
+            ).assertIsDisplayed()
         composeRule.onNodeWithTag(ONBOARDING_CREATE_BUTTON_TAG).assertIsNotEnabled().performClick()
 
         assertEquals(emptyList<OnboardingUiAction>(), actions)
@@ -116,7 +127,10 @@ class OnboardingScreenTest {
             }
         }
 
-        composeRule.onNodeWithText("Could not connect. Check your connection and try again.").assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                resourceString(R.string.onboarding_error_connection),
+            ).assertIsDisplayed()
         composeRule.onNodeWithTag(ONBOARDING_NICKNAME_TAG).assert(
             SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("Alex")),
         )
@@ -127,4 +141,10 @@ class OnboardingScreenTest {
             SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("Alex")),
         )
     }
+
+    private fun resourceString(resourceId: Int): String =
+        InstrumentationRegistry
+            .getInstrumentation()
+            .targetContext
+            .getString(resourceId)
 }
