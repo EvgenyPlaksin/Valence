@@ -35,4 +35,14 @@ class ValenceShapesTest {
         assertEquals(1.28f, clover.first().y, 0.02f)
         assertEquals(0.95f, scallop6.first().y, 0.02f)
     }
+
+    @Test
+    fun `onboarding scallop matches the nine lobe prototype geometry`() {
+        val scallop9 = shapePolyPoints(Size(100f, 100f), lobes = 9, amplitude = 0.06, radius = 47.0)
+
+        assertEquals(96, scallop9.size)
+        assertEquals(50f, scallop9.first().x, 0.01f)
+        assertEquals(0.18f, scallop9.first().y, 0.02f)
+        assertTrue(scallop9.all { it.x in 0f..100f && it.y in 0f..100f })
+    }
 }

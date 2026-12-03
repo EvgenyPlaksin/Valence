@@ -19,6 +19,8 @@ object ValenceCloverShape : Shape by LobedShape(lobes = 4, amplitude = 0.16, rad
 
 object ValenceScallop6Shape : Shape by LobedShape(lobes = 6, amplitude = 0.09, radius = 45.0)
 
+object ValenceScallop9Shape : Shape by LobedShape(lobes = 9, amplitude = 0.06, radius = 47.0)
+
 object ValenceSquircleShape : Shape by RoundedCornerShape(percent = 36)
 
 internal data class ShapePoint(

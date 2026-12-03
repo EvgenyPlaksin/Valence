@@ -57,12 +57,12 @@ private fun DrawScope.drawLeftLogo(
     scaleX: Float,
     scaleY: Float,
 ) {
-    withTransform({
-        scale(scaleX, scaleY)
-        translate(top = 2f)
-        rotate(-20f, pivot = Offset(36f, 48f))
-    }) {
-        drawPath(path, brush)
+    withTransform({ scale(scaleX, scaleY, pivot = Offset.Zero) }) {
+        withTransform({ translate(top = 2f) }) {
+            withTransform({ rotate(-20f, pivot = Offset(36f, 48f)) }) {
+                drawPath(path, brush)
+            }
+        }
     }
 }
 
@@ -72,12 +72,12 @@ private fun DrawScope.drawRightLogo(
     scaleX: Float,
     scaleY: Float,
 ) {
-    withTransform({
-        scale(scaleX, scaleY)
-        translate(top = 2f)
-        rotate(20f, pivot = Offset(64f, 48f))
-    }) {
-        drawPath(path, brush)
+    withTransform({ scale(scaleX, scaleY, pivot = Offset.Zero) }) {
+        withTransform({ translate(top = 2f) }) {
+            withTransform({ rotate(20f, pivot = Offset(64f, 48f)) }) {
+                drawPath(path, brush)
+            }
+        }
     }
 }
 
@@ -88,17 +88,16 @@ private fun DrawScope.drawLogoLink(
     scaleX: Float,
     scaleY: Float,
 ) {
-    withTransform({
-        scale(scaleX, scaleY)
-        translate(top = 2f)
-        rotate(-20f, pivot = Offset(36f, 48f))
-    }) {
-        clipPath(left) {
-            withTransform({
-                rotate(20f, pivot = Offset(36f, 48f))
-                rotate(20f, pivot = Offset(64f, 48f))
-            }) {
-                drawPath(right, SolidColor(color))
+    withTransform({ scale(scaleX, scaleY, pivot = Offset.Zero) }) {
+        withTransform({ translate(top = 2f) }) {
+            withTransform({ rotate(-20f, pivot = Offset(36f, 48f)) }) {
+                clipPath(left) {
+                    withTransform({ rotate(20f, pivot = Offset(36f, 48f)) }) {
+                        withTransform({ rotate(20f, pivot = Offset(64f, 48f)) }) {
+                            drawPath(right, SolidColor(color))
+                        }
+                    }
+                }
             }
         }
     }

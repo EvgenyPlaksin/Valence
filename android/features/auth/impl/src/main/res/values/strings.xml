@@ -1,0 +1,14 @@
+<resources>
+    <string name="onboarding_title">Chats that belong only to you.</string>
+    <string name="onboarding_description">No phone number, no email, no strings attached. Your phone spins up a private mailbox that only you hold the keys to.</string>
+    <string name="onboarding_nickname_label">Display Nickname (optional)</string>
+    <string name="onboarding_nickname_placeholder">e.g. Alex</string>
+    <string name="onboarding_nickname_supporting_text">Stored locally on this device and included in your invite.</string>
+    <string name="onboarding_footer">Signal Protocol · PQXDH + Sealed Sender</string>
+    <string name="onboarding_create_mailbox">Create Encrypted Mailbox</string>
+    <string name="onboarding_generating_keys">Generating secure keys…</string>
+    <string name="onboarding_dismiss">Dismiss</string>
+    <string name="onboarding_error_verification">We could not verify your mailbox. Please try again.</string>
+    <string name="onboarding_error_connection">Could not connect. Check your connection and try again.</string>
+    <string name="onboarding_error_registration">Could not create your mailbox. Please try again.</string>
+</resources>
