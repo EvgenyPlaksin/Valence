@@ -1,0 +1,8 @@
+<resources>
+    <string name="valence_trust_verified">Verified</string>
+    <string name="valence_trust_unverified">Unverified</string>
+    <string name="valence_trust_changed">Changed</string>
+    <string name="valence_connection_connected">Connected</string>
+    <string name="valence_connection_connecting">Connecting</string>
+    <string name="valence_connection_offline">Offline</string>
+</resources>

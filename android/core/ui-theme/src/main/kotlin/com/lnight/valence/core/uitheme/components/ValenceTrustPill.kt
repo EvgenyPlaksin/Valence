@@ -17,10 +17,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lnight.valence.core.uitheme.LocalValenceThemeColors
+import com.lnight.valence.core.uitheme.R
 
 @Composable
 fun ValenceTrustPill(
@@ -31,19 +33,27 @@ fun ValenceTrustPill(
     val (label, background, foreground) =
         when (state) {
             ValenceTrustState.Verified -> {
-                Triple("Verified", semanticColors.success.copy(alpha = 0.18f), semanticColors.success)
+                Triple(
+                    stringResource(R.string.valence_trust_verified),
+                    semanticColors.success.copy(alpha = 0.18f),
+                    semanticColors.success,
+                )
             }
 
             ValenceTrustState.Unverified -> {
                 Triple(
-                    "Unverified",
+                    stringResource(R.string.valence_trust_unverified),
                     MaterialTheme.colorScheme.surfaceContainerHighest,
                     MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
             ValenceTrustState.Changed -> {
-                Triple("Changed", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+                Triple(
+                    stringResource(R.string.valence_trust_changed),
+                    MaterialTheme.colorScheme.errorContainer,
+                    MaterialTheme.colorScheme.onErrorContainer,
+                )
             }
         }
     Row(
