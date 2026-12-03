@@ -1,0 +1,192 @@
+package com.lnight.valence.features.conversation.impl.presentation
+
+import com.lnight.valence.core.common.AppResult
+import com.lnight.valence.core.common.Clock
+import com.lnight.valence.core.common.IdGenerator
+import com.lnight.valence.core.model.Contact
+import com.lnight.valence.core.model.ContactId
+import com.lnight.valence.core.model.ContactSafetyNumberResult
+import com.lnight.valence.core.model.ContactTrustState
+import com.lnight.valence.core.model.ConversationDetail
+import com.lnight.valence.core.model.ConversationId
+import com.lnight.valence.core.model.IdentityChangeConfirmation
+import com.lnight.valence.core.model.IdentityChangeConfirmationResult
+import com.lnight.valence.core.model.MailboxId
+import com.lnight.valence.core.model.Message
+import com.lnight.valence.core.model.MessageId
+import com.lnight.valence.core.model.SessionSetupResult
+import com.lnight.valence.core.model.repository.ContactRepository
+import com.lnight.valence.core.model.repository.ConversationRepository
+import com.lnight.valence.core.model.repository.MessageEnqueueResult
+import com.lnight.valence.core.model.repository.MessageRepository
+import com.lnight.valence.core.model.repository.MessageRetryResult
+import com.lnight.valence.core.model.repository.SessionRepository
+import com.lnight.valence.features.conversation.impl.domain.AcceptChangedIdentityUseCase
+import com.lnight.valence.features.conversation.impl.domain.LoadSafetyNumberUseCase
+import com.lnight.valence.features.conversation.impl.domain.ObserveConversationDetailUseCase
+import com.lnight.valence.features.conversation.impl.domain.RetryMessageUseCase
+import com.lnight.valence.features.conversation.impl.domain.SendMessageUseCase
+import com.lnight.valence.features.conversation.impl.domain.VerifySafetyNumberUseCase
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ConversationViewModelTest {
+    private val dispatcher: TestDispatcher = StandardTestDispatcher()
+
+    @Before
+    fun setMainDispatcher() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @After
+    fun resetMainDispatcher() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun loadingConversationEmitsContactAndEmptyMessages() =
+        runTest {
+            val viewModel = viewModel()
+            viewModel.onAction(ConversationUiAction.Load(ContactId("contact-1")))
+            advanceUntilIdle()
+
+            assertEquals(
+                "Maya",
+                viewModel.uiState.value.contact
+                    ?.displayName,
+            )
+            assertTrue(
+                viewModel.uiState.value.messages
+                    .isEmpty(),
+            )
+            assertFalse(viewModel.uiState.value.isLoading)
+        }
+
+    @Test
+    fun sendIsBlockedWhenMessagingIsPaused() =
+        runTest {
+            val viewModel = viewModel(ContactTrustState.CHANGED, hasStaleDeliveryKey = true)
+            viewModel.onAction(ConversationUiAction.Load(ContactId("contact-1")))
+            testScheduler.runCurrent()
+            viewModel.onAction(ConversationUiAction.UpdateComposerText("Hello"))
+            viewModel.onAction(ConversationUiAction.SendMessage)
+            advanceUntilIdle()
+
+            assertEquals("Hello", viewModel.uiState.value.composerText)
+            assertTrue(viewModel.uiState.value.isMessagingPaused)
+        }
+
+    private fun viewModel(
+        trustState: ContactTrustState = ContactTrustState.VERIFIED,
+        hasStaleDeliveryKey: Boolean = false,
+    ): ConversationViewModel {
+        val contact =
+            Contact(
+                id = ContactId("contact-1"),
+                mailboxId = MailboxId("mbx_test"),
+                displayName = "Maya",
+                createdAtMillis = 1L,
+                trustState = trustState,
+            )
+        val detail =
+            ConversationDetail(
+                contact = contact,
+                conversation = null,
+                messages = emptyList(),
+                hasStaleDeliveryKey = hasStaleDeliveryKey,
+            )
+        val conversationRepository =
+            object : ConversationRepository {
+                override fun observeConversations(): Flow<List<com.lnight.valence.core.model.Conversation>> =
+                    flowOf(emptyList())
+
+                override fun observeConversation(conversationId: ConversationId) = flowOf(null)
+
+                override fun observeConversationDetail(contactId: ContactId): Flow<ConversationDetail?> = flowOf(detail)
+
+                override fun observeSummaries(): Flow<List<com.lnight.valence.core.model.ConversationSummary>> =
+                    flowOf(emptyList())
+            }
+        val messageRepository =
+            object : MessageRepository {
+                override suspend fun enqueue(
+                    contactId: ContactId,
+                    message: Message,
+                ): MessageEnqueueResult = MessageEnqueueResult.Enqueued(message)
+
+                override fun observeMessages(conversationId: ConversationId): Flow<List<Message>> = flowOf(emptyList())
+
+                override suspend fun findMessage(messageId: MessageId) = null
+
+                override suspend fun retryMessage(messageId: MessageId) = MessageRetryResult.NotFailed
+            }
+        val sessionRepository =
+            object : SessionRepository {
+                override suspend fun ensureSession(contactId: ContactId) = SessionSetupResult.AlreadyEstablished
+
+                override suspend fun safetyNumber(contactId: ContactId) = ContactSafetyNumberResult.IdentityUnavailable
+
+                override suspend fun confirmIdentityChange(
+                    contactId: ContactId,
+                    confirmation: IdentityChangeConfirmation,
+                ) = IdentityChangeConfirmationResult.NoPendingIdentity
+            }
+        val contactRepository =
+            object : ContactRepository {
+                override fun observeContacts(): Flow<List<Contact>> = flowOf(emptyList())
+
+                override suspend fun findContact(contactId: ContactId) = contact
+
+                override suspend fun previewInvite(invite: String) =
+                    com.lnight.valence.core.model.ContactInvitePreviewResult.InvalidInvite
+
+                override suspend fun importInvite(
+                    invite: String,
+                    displayNameOverride: String?,
+                ) = com.lnight.valence.core.model.ContactImportResult.InvalidInvite
+
+                override suspend fun verifyTofuSafetyNumber(contactId: ContactId) =
+                    com.lnight.valence.core.model.ContactSafetyNumberVerificationResult.Verified
+            }
+        val clock =
+            object : Clock {
+                override fun nowMillis() = 1_000L
+            }
+        val idGenerator =
+            object : IdGenerator {
+                override fun newMessageId() = MessageId("message-1")
+
+                override fun newConversationId() = ConversationId("conversation-1")
+            }
+
+        val observeDetail = ObserveConversationDetailUseCase(conversationRepository)
+        val send = SendMessageUseCase(messageRepository, idGenerator, clock)
+        val retry = RetryMessageUseCase(messageRepository)
+        val loadSafety = LoadSafetyNumberUseCase(sessionRepository)
+        val verifySafety = VerifySafetyNumberUseCase(contactRepository, sessionRepository)
+        val acceptChanged = AcceptChangedIdentityUseCase(sessionRepository)
+        return ConversationViewModel(
+            observeDetail,
+            send,
+            retry,
+            loadSafety,
+            verifySafety,
+            acceptChanged,
+        )
+    }
+}

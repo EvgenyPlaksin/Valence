@@ -5,6 +5,7 @@ import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.repository.MessageEnqueueResult
+import com.lnight.valence.core.model.repository.MessageRetryResult
 import kotlinx.coroutines.flow.Flow
 
 interface LocalMessageStore {
@@ -16,6 +17,11 @@ interface LocalMessageStore {
     fun observeMessages(conversationId: ConversationId): Flow<List<Message>>
 
     suspend fun getMessage(messageId: MessageId): Message?
+
+    suspend fun retryMessage(
+        messageId: MessageId,
+        nowMillis: Long,
+    ): MessageRetryResult = MessageRetryResult.NotFound
 
     suspend fun commitInbound(commit: InboundMessageCommit): InboundCommitResult
 

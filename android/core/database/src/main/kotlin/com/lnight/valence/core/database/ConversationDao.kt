@@ -8,6 +8,7 @@ import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
+@Suppress("TooManyFunctions")
 internal interface ConversationDao {
     @Query("SELECT * FROM conversation ORDER BY pinned DESC, last_message_at DESC")
     fun observeConversations(): Flow<List<ConversationEntity>>
@@ -44,6 +45,22 @@ internal interface ConversationDao {
 
     @Query("SELECT * FROM conversation WHERE conversation_id = :conversationId")
     fun observeConversation(conversationId: String): Flow<ConversationEntity?>
+
+    @Query("SELECT * FROM conversation WHERE contact_id = :contactId")
+    fun observeConversationByContactId(contactId: String): Flow<ConversationEntity?>
+
+    @Query(
+        """
+        SELECT EXISTS (
+            SELECT 1
+            FROM conversation
+            INNER JOIN message ON message.conversation_id = conversation.conversation_id
+            INNER JOIN outbox ON outbox.message_id = message.message_id
+            WHERE conversation.contact_id = :contactId AND outbox.state = 1
+        )
+        """,
+    )
+    fun observeHasStaleDeliveryKey(contactId: String): Flow<Boolean>
 
     @Query("SELECT * FROM conversation WHERE conversation_id = :conversationId")
     suspend fun getConversation(conversationId: String): ConversationEntity?

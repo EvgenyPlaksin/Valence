@@ -33,6 +33,19 @@ internal interface MessageDao {
         status: Int,
     )
 
+    @Query(
+        """
+        UPDATE message
+        SET status = :pendingStatus
+        WHERE message_id = :messageId AND status = :failedStatus
+        """,
+    )
+    suspend fun retryFailedMessage(
+        messageId: String,
+        failedStatus: Int,
+        pendingStatus: Int,
+    ): Int
+
     @Query("DELETE FROM message WHERE message_id = :messageId")
     suspend fun deleteMessage(messageId: String): Int
 }

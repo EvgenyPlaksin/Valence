@@ -1,0 +1,326 @@
+@file:Suppress("TooManyFunctions")
+
+package com.lnight.valence.features.conversation.impl.ui
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.RoboVideoOptions
+import com.github.takahirom.roborazzi.recordRoboVideo
+import com.lnight.valence.core.model.Contact
+import com.lnight.valence.core.model.ContactId
+import com.lnight.valence.core.model.ContactTrustState
+import com.lnight.valence.core.model.MailboxId
+import com.lnight.valence.core.model.Message
+import com.lnight.valence.core.model.MessageDirection
+import com.lnight.valence.core.model.MessageId
+import com.lnight.valence.core.model.MessageKind
+import com.lnight.valence.core.model.MessageStatus
+import com.lnight.valence.core.uitheme.ValenceTheme
+import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
+import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
+import com.lnight.valence.features.conversation.impl.presentation.SafetyNumberUiState
+import org.junit.After
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.util.TimeZone
+
+@OptIn(ExperimentalRoborazziApi::class)
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-mdpi")
+class ConversationMotionRecordingTest {
+    private lateinit var initialTimeZone: TimeZone
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Before
+    fun useUtcForRecording() {
+        initialTimeZone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+    }
+
+    @After
+    fun restoreTimeZone() {
+        TimeZone.setDefault(initialTimeZone)
+    }
+
+    @Test
+    fun recordsSwipeReplyAndReplyBarGifWhenOptedIn() {
+        assumeTrue(java.lang.Boolean.getBoolean("valence.animation.record"))
+        val state = mutableStateOf(motionRestingState())
+        composeRule.setContent {
+            ConversationMotionTheme {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = { action ->
+                        if (action is ConversationUiAction.StartReply) {
+                            state.value =
+                                state.value.copy(
+                                    replyTo = state.value.messages.firstOrNull { it.id == action.messageId },
+                                )
+                        }
+                    },
+                    modifier = Modifier,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onRoot().recordRoboVideo(
+            composeRule = composeRule,
+            filePath = "build/outputs/roborazzi/conversation_swipe_reply.gif",
+            videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
+        ) {
+            val message = composeRule.onNodeWithText("Morning! Did you get a chance to look at the relay design?")
+            message.performTouchInput { down(center) }
+            repeat(6) {
+                message.performTouchInput { moveBy(Offset(12f, 0f), delayMillis = 50) }
+                delay(50L)
+            }
+            message.performTouchInput { up() }
+            delay(700L)
+        }
+    }
+
+    @Test
+    fun recordsAttachmentSheetGifWhenOptedIn() {
+        assumeTrue(java.lang.Boolean.getBoolean("valence.animation.record"))
+        val state = mutableStateOf(motionRestingState())
+        composeRule.setContent {
+            ConversationMotionTheme {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = { action ->
+                        if (action == ConversationUiAction.ToggleAttachmentSheet) {
+                            state.value =
+                                state.value.copy(isAttachmentSheetVisible = !state.value.isAttachmentSheetVisible)
+                        }
+                    },
+                    modifier = Modifier,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onRoot().recordRoboVideo(
+            composeRule = composeRule,
+            filePath = "build/outputs/roborazzi/conversation_attachment_sheet.gif",
+            videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
+        ) {
+            state.value = state.value.copy(isAttachmentSheetVisible = true)
+            delay(700L)
+        }
+    }
+
+    @Test
+    fun recordsSafetySheetEntranceGifWhenOptedIn() {
+        assumeTrue(java.lang.Boolean.getBoolean("valence.animation.record"))
+        val state =
+            mutableStateOf(
+                motionSafetyState(ContactTrustState.TOFU).copy(
+                    isSafetyNumberVisible = false,
+                ),
+            )
+        composeRule.setContent {
+            ConversationMotionTheme {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = {},
+                    modifier = Modifier,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onRoot().recordRoboVideo(
+            composeRule = composeRule,
+            filePath = "build/outputs/roborazzi/conversation_safety_sheet.gif",
+            videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
+        ) {
+            state.value =
+                state.value.copy(
+                    isSafetyNumberVisible = true,
+                    safetyNumber = state.value.safetyNumber,
+                )
+            delay(700L)
+        }
+    }
+
+    @Test
+    fun recordsVerifyButtonMorphGifWhenOptedIn() {
+        assumeTrue(java.lang.Boolean.getBoolean("valence.animation.record"))
+        val state = mutableStateOf(motionSafetyState(ContactTrustState.TOFU))
+        composeRule.setContent {
+            ConversationMotionTheme {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = {},
+                    modifier = Modifier,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onRoot().recordRoboVideo(
+            composeRule = composeRule,
+            filePath = "build/outputs/roborazzi/conversation_verify_morph.gif",
+            videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
+        ) {
+            state.value =
+                state.value.copy(
+                    safetyNumber =
+                        state.value.safetyNumber.copy(
+                            isVerifying = true,
+                        ),
+                )
+            delay(900L)
+            state.value =
+                state.value.copy(
+                    contact = state.value.contact?.copy(trustState = ContactTrustState.VERIFIED),
+                    safetyNumber =
+                        state.value.safetyNumber.copy(
+                            isVerifying = false,
+                            trustState = ContactTrustState.VERIFIED,
+                        ),
+                )
+            delay(620L)
+        }
+    }
+
+    @Test
+    fun recordsIdentityChangedToVerifiedGifWhenOptedIn() {
+        assumeTrue(java.lang.Boolean.getBoolean("valence.animation.record"))
+        val state = mutableStateOf(motionSafetyState(ContactTrustState.CHANGED))
+        composeRule.setContent {
+            ConversationMotionTheme {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = {},
+                    modifier = Modifier,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onRoot().recordRoboVideo(
+            composeRule = composeRule,
+            filePath = "build/outputs/roborazzi/conversation_identity_changed_verified.gif",
+            videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
+        ) {
+            state.value =
+                state.value.copy(
+                    contact = state.value.contact?.copy(trustState = ContactTrustState.VERIFIED),
+                    isSafetyNumberVisible = false,
+                    safetyNumber =
+                        state.value.safetyNumber.copy(
+                            trustState = ContactTrustState.VERIFIED,
+                        ),
+                )
+            delay(700L)
+        }
+    }
+}
+
+private fun motionRestingState(): ConversationUiState =
+    ConversationUiState(
+        contactId = ContactId("maya"),
+        contact = motionContact(ContactTrustState.VERIFIED),
+        messages = motionMessages(),
+    )
+
+private fun motionSafetyState(trustState: ContactTrustState): ConversationUiState =
+    ConversationUiState(
+        contactId = ContactId("maya"),
+        contact = motionContact(trustState),
+        messages = motionMessages(),
+        isSafetyNumberVisible = true,
+        safetyNumber =
+            SafetyNumberUiState(
+                digits =
+                    listOf(
+                        "48291",
+                        "03942",
+                        "77105",
+                        "61830",
+                        "29457",
+                        "18064",
+                        "93726",
+                        "50418",
+                        "37592",
+                        "84013",
+                        "66209",
+                        "15873",
+                    ),
+                qrPayloadBase64 = "VkFMRU5DRS1TTjp2MTowMTIzNDU2Nzg5",
+                trustState = trustState,
+            ),
+    )
+
+private fun motionContact(trustState: ContactTrustState): Contact =
+    Contact(
+        id = ContactId("maya"),
+        mailboxId = MailboxId("mbx_maya"),
+        displayName = "Maya Chen",
+        createdAtMillis = 1L,
+        trustState = trustState,
+    )
+
+private fun motionMessages(): List<Message> =
+    listOf(
+        Message(
+            id = MessageId("message-1"),
+            conversationId =
+                com.lnight.valence.core.model
+                    .ConversationId("conversation"),
+            direction = MessageDirection.Inbound,
+            status = MessageStatus.Delivered,
+            kind = MessageKind.Text,
+            body = "Morning! Did you get a chance to look at the relay design?",
+            replyToId = null,
+            sentAtMillis = 1_000L,
+            serverSeq = 1L,
+            serverTsMillis = 1_000L,
+            receivedAtMillis = 1_000L,
+            createdAtMillis = 1_000L,
+        ),
+        Message(
+            id = MessageId("message-2"),
+            conversationId =
+                com.lnight.valence.core.model
+                    .ConversationId("conversation"),
+            direction = MessageDirection.Outbound,
+            status = MessageStatus.Read,
+            kind = MessageKind.Attachment,
+            body = "architecture-notes.pdf",
+            replyToId = null,
+            sentAtMillis = 2_000L,
+            serverSeq = null,
+            serverTsMillis = 2_000L,
+            receivedAtMillis = null,
+            createdAtMillis = 2_000L,
+        ),
+    )
+
+@androidx.compose.runtime.Composable
+private fun ConversationMotionTheme(content: @androidx.compose.runtime.Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f)) {
+        ValenceTheme(darkTheme = false, dynamicColor = false, content = content)
+    }
+}

@@ -16,6 +16,7 @@ import com.lnight.valence.core.model.MessageDirection
 import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.MessageStatus
+import com.lnight.valence.core.model.OutboxState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +39,46 @@ class ConversationSummaryInstrumentedTest {
             override val main = Dispatchers.Main
             override val io = Dispatchers.IO
             override val default = Dispatchers.Default
+        }
+
+    @Test
+    fun detailEmitsContactAndEmptyMessagesWithoutConversationRow() =
+        runBlocking {
+            withDatabase { database ->
+                val contactId = ContactId("detail-contact")
+                seedContact(database, contactId)
+                val detail =
+                    database.conversationStore
+                        .observeConversationByContactId(contactId)
+                        .first()
+                assertEquals(null, detail)
+                assertEquals(contactId, database.contactStore.getContact(contactId)?.id)
+            }
+        }
+
+    @Test
+    fun retryMovesFailedMessageBackToPendingAndCreatesReadyOutbox() =
+        runBlocking {
+            withDatabase { database ->
+                val contactId = ContactId("retry-contact")
+                val conversationId = ConversationId("retry-conversation")
+                seedContact(database, contactId)
+                seedConversation(database, contactId, conversationId)
+                val databaseRows = (database as ValenceDatabaseImpl).roomDatabase
+                val messageId = MessageId("summary-message")
+                databaseRows.messageDao().updateStatus(messageId.value, MessageStatus.Failed.ordinal)
+
+                val result = database.messageStore.retryMessage(messageId, 2_000L)
+
+                assertTrue(result is com.lnight.valence.core.model.repository.MessageRetryResult.Retried)
+                assertEquals(
+                    MessageStatus.Pending,
+                    databaseRows.messageDao().getMessage(messageId.value)?.let {
+                        MessageStatus.entries[it.status]
+                    },
+                )
+                assertEquals(OutboxState.Ready.ordinal, databaseRows.outboxDao().getOutbox(messageId.value)?.state)
+            }
         }
 
     @Test

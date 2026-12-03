@@ -6,8 +6,11 @@ import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.Conversation
 import kotlinx.coroutines.flow.Flow
 
+@Suppress("TooManyFunctions")
 interface LocalContactStore {
     fun observeContacts(): Flow<List<Contact>>
+
+    fun observeContact(contactId: ContactId): Flow<Contact?> = kotlinx.coroutines.flow.flowOf(null)
 
     suspend fun getContact(contactId: ContactId): Contact?
 
@@ -47,6 +50,12 @@ interface LocalContactStore {
         nowMillis: Long,
     ): ContactIdentityConfirmationStoreResult
 
+    suspend fun verifyTofuSafetyNumber(
+        contactId: ContactId,
+        expectedIdentityKey: ImmutableBytes,
+        safetyNumberHash: ImmutableBytes,
+    ): ContactSafetyNumberVerificationStoreResult = ContactSafetyNumberVerificationStoreResult.UnknownContact
+
     suspend fun updateDeliveryKeyAndResumeOutbox(
         contactId: ContactId,
         deliveryKey: ImmutableBytes,
@@ -82,6 +91,13 @@ enum class ContactIdentityConfirmationStoreResult {
     Confirmed,
     NoPendingIdentity,
     UnknownContact,
+}
+
+enum class ContactSafetyNumberVerificationStoreResult {
+    Verified,
+    NotTofu,
+    UnknownContact,
+    IdentityChanged,
 }
 
 enum class ContactSessionCommitResult {

@@ -1,0 +1,401 @@
+package com.lnight.valence.features.conversation.impl.ui
+
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import com.github.takahirom.roborazzi.RoborazziRule
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.lnight.valence.core.model.Contact
+import com.lnight.valence.core.model.ContactId
+import com.lnight.valence.core.model.ContactTrustState
+import com.lnight.valence.core.model.MailboxId
+import com.lnight.valence.core.model.Message
+import com.lnight.valence.core.model.MessageDirection
+import com.lnight.valence.core.model.MessageId
+import com.lnight.valence.core.model.MessageKind
+import com.lnight.valence.core.model.MessageStatus
+import com.lnight.valence.core.uitheme.ValenceTheme
+import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
+import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
+import com.lnight.valence.features.conversation.impl.presentation.SafetyNumberUiState
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.util.TimeZone
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-mdpi")
+class ConversationVisualSnapshotTest {
+    private lateinit var initialTimeZone: TimeZone
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @get:Rule
+    val roborazziRule = RoborazziRule()
+
+    @Before
+    fun useUtcForSnapshots() {
+        initialTimeZone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+    }
+
+    @After
+    fun restoreTimeZone() {
+        TimeZone.setDefault(initialTimeZone)
+    }
+
+    @Test
+    fun conversationRestingRendersInLightTheme() =
+        captureConversation(restingState(), false, "conversation/resting_light.png")
+
+    @Test
+    fun conversationRestingRendersInDarkTheme() =
+        captureConversation(restingState(), true, "conversation/resting_dark.png")
+
+    @Test
+    fun failedMessageRetryNoteDispatchesRetryAction() {
+        val actions = mutableListOf<ConversationUiAction>()
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = restingState(),
+                    onAction = actions::add,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag("failed-message-retry-message-3")
+            .performClick()
+
+        assertEquals(
+            ConversationUiAction.RetryMessage(MessageId("message-3")),
+            actions.single(),
+        )
+    }
+
+    @Test
+    fun swipingRightOnMessageStartsReply() {
+        val actions = mutableListOf<ConversationUiAction>()
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = restingState(),
+                    onAction = actions::add,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithText("Morning! Did you get a chance to look at the relay design?")
+            .performTouchInput {
+                down(center)
+                moveTo(center + Offset(72f, 0f), delayMillis = 200)
+                up()
+            }
+
+        assertEquals(
+            ConversationUiAction.StartReply(MessageId("message-1")),
+            actions.single(),
+        )
+    }
+
+    @Test
+    fun conversationReplyBarRendersInLightTheme() =
+        captureConversation(
+            restingState().copy(replyTo = restingState().messages.first()),
+            false,
+            "conversation/reply_light.png",
+        )
+
+    @Test
+    fun conversationReplyBarRendersInDarkTheme() =
+        captureConversation(
+            restingState().copy(replyTo = restingState().messages.first()),
+            true,
+            "conversation/reply_dark.png",
+        )
+
+    @Test
+    fun emptyComposerShowsEncryptedMessageHint() {
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = restingState(),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Encrypted message…").assertExists()
+    }
+
+    @Test
+    fun safetyInstructionsUseUnambiguousWording() {
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = safetyState(ContactTrustState.TOFU),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithText(
+                "Compare these numbers or scan the QR code with Maya Chen in person or on another trusted call. " +
+                    "If they match, your encryption has not been tampered with.",
+            ).assertExists()
+    }
+
+    @Test
+    fun conversationAttachmentSheetRendersInLightTheme() =
+        captureConversation(
+            restingState().copy(isAttachmentSheetVisible = true),
+            false,
+            "conversation/attachment-light.png",
+        )
+
+    @Test
+    fun conversationAttachmentSheetRendersInDarkTheme() =
+        captureConversation(
+            restingState().copy(isAttachmentSheetVisible = true),
+            true,
+            "conversation/attachment-dark.png",
+        )
+
+    @Test
+    fun conversationIdentityChangedRendersInLightTheme() =
+        captureConversation(changedState(), false, "conversation/identity-changed_light.png")
+
+    @Test
+    fun conversationIdentityChangedRendersInDarkTheme() =
+        captureConversation(changedState(), true, "conversation/identity-changed_dark.png")
+
+    @Test
+    fun conversationStaleKeyRendersInLightTheme() =
+        captureConversation(restingState().copy(hasStaleDeliveryKey = true), false, "conversation/stale-key_light.png")
+
+    @Test
+    fun conversationStaleKeyRendersInDarkTheme() =
+        captureConversation(restingState().copy(hasStaleDeliveryKey = true), true, "conversation/stale-key_dark.png")
+
+    @Test
+    fun safetyNumberTofuRendersInLightTheme() =
+        captureConversation(safetyState(ContactTrustState.TOFU), false, "conversation/safety-tofu_light.png")
+
+    @Test
+    fun safetyNumberTofuRendersInDarkTheme() =
+        captureConversation(safetyState(ContactTrustState.TOFU), true, "conversation/safety-tofu_dark.png")
+
+    @Test
+    fun safetyNumberChangedRendersInLightTheme() =
+        captureConversation(safetyState(ContactTrustState.CHANGED), false, "conversation/safety-changed_light.png")
+
+    @Test
+    fun safetyNumberChangedRendersInDarkTheme() =
+        captureConversation(safetyState(ContactTrustState.CHANGED), true, "conversation/safety-changed_dark.png")
+
+    @Test
+    fun safetyNumberVerifiedRendersInLightTheme() =
+        captureConversation(safetyState(ContactTrustState.VERIFIED), false, "conversation/safety-verified_light.png")
+
+    @Test
+    fun safetyNumberVerifiedRendersInDarkTheme() =
+        captureConversation(safetyState(ContactTrustState.VERIFIED), true, "conversation/safety-verified_dark.png")
+
+    @Test
+    fun swipeToReplyRevealKeyframesRenderInLightTheme() {
+        composeRule.mainClock.autoAdvance = false
+        val state = mutableStateOf(restingState())
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(16L)
+        state.value = restingState().copy(replyTo = restingState().messages.first())
+        composeRule.mainClock.advanceTimeBy(260L)
+        composeRule.onRoot().captureRoboImage(snapshotPath("conversation/reply-reveal-260ms_light.png"))
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.onRoot().captureRoboImage(snapshotPath("conversation/reply-reveal-560ms_light.png"))
+    }
+
+    @Test
+    fun verifyButtonMorphKeyframesRenderInDarkTheme() {
+        composeRule.mainClock.autoAdvance = false
+        val state = mutableStateOf(safetyState(ContactTrustState.TOFU))
+        composeRule.setContent {
+            SnapshotTheme(true) {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(16L)
+        state.value =
+            safetyState(ContactTrustState.TOFU).copy(
+                safetyNumber =
+                    safetyState(ContactTrustState.TOFU).safetyNumber.copy(isVerifying = true),
+            )
+        composeRule.mainClock.advanceTimeBy(380L)
+        composeRule.onRoot().captureRoboImage(snapshotPath("conversation/verify-morph-380ms_dark.png"))
+        composeRule.mainClock.advanceTimeBy(620L)
+        state.value = safetyState(ContactTrustState.VERIFIED)
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.onRoot().captureRoboImage(snapshotPath("conversation/verify-morph-1416ms_dark.png"))
+    }
+
+    private fun captureConversation(
+        state: ConversationUiState,
+        dark: Boolean,
+        path: String,
+    ) {
+        composeRule.setContent {
+            SnapshotTheme(dark) {
+                ConversationScreen(
+                    state = state,
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        composeRule.onRoot().captureRoboImage(snapshotPath(path))
+    }
+
+    @Suppress("LongMethod")
+    private fun restingState(): ConversationUiState =
+        ConversationUiState(
+            contactId =
+                com.lnight.valence.core.model
+                    .ContactId("maya"),
+            contact =
+                Contact(
+                    id =
+                        com.lnight.valence.core.model
+                            .ContactId("maya"),
+                    mailboxId = MailboxId("mbx_maya"),
+                    displayName = "Maya Chen",
+                    createdAtMillis = 1L,
+                    trustState = ContactTrustState.VERIFIED,
+                ),
+            messages =
+                listOf(
+                    Message(
+                        id = MessageId("message-1"),
+                        conversationId =
+                            com.lnight.valence.core.model
+                                .ConversationId("conversation"),
+                        direction = MessageDirection.Inbound,
+                        status = MessageStatus.Delivered,
+                        kind = MessageKind.Text,
+                        body = "Morning! Did you get a chance to look at the relay design?",
+                        replyToId = null,
+                        sentAtMillis = 1_000L,
+                        serverSeq = 1L,
+                        serverTsMillis = 1_000L,
+                        receivedAtMillis = 1_000L,
+                        createdAtMillis = 1_000L,
+                    ),
+                    Message(
+                        id = MessageId("message-2"),
+                        conversationId =
+                            com.lnight.valence.core.model
+                                .ConversationId("conversation"),
+                        direction = MessageDirection.Outbound,
+                        status = MessageStatus.Read,
+                        kind = MessageKind.Attachment,
+                        body = "architecture-notes.pdf",
+                        replyToId = null,
+                        sentAtMillis = 2_000L,
+                        serverSeq = null,
+                        serverTsMillis = 2_000L,
+                        receivedAtMillis = null,
+                        createdAtMillis = 2_000L,
+                    ),
+                    Message(
+                        id = MessageId("message-3"),
+                        conversationId =
+                            com.lnight.valence.core.model
+                                .ConversationId("conversation"),
+                        direction = MessageDirection.Outbound,
+                        status = MessageStatus.Failed,
+                        kind = MessageKind.Text,
+                        body = "Draft threat model attached below",
+                        replyToId = null,
+                        sentAtMillis = 3_000L,
+                        serverSeq = null,
+                        serverTsMillis = null,
+                        receivedAtMillis = null,
+                        createdAtMillis = 3_000L,
+                    ),
+                ),
+        )
+
+    private fun changedState(): ConversationUiState =
+        restingState().copy(
+            contact = restingState().contact?.copy(trustState = ContactTrustState.CHANGED),
+        )
+
+    private fun safetyState(trustState: ContactTrustState): ConversationUiState =
+        restingState().copy(
+            contact = restingState().contact?.copy(trustState = trustState),
+            isSafetyNumberVisible = true,
+            safetyNumber =
+                SafetyNumberUiState(
+                    digits =
+                        listOf(
+                            "48291",
+                            "03942",
+                            "77105",
+                            "61830",
+                            "29457",
+                            "18064",
+                            "93726",
+                            "50418",
+                            "37592",
+                            "84013",
+                            "66209",
+                            "15873",
+                        ),
+                    qrPayloadBase64 = "VkFMRU5DRS1TTjp2MTowMTIzNDU2Nzg5",
+                    trustState = trustState,
+                ),
+        )
+
+    private fun snapshotPath(path: String): String = "src/test/snapshots/images/$path"
+}
+
+@Composable
+private fun SnapshotTheme(
+    dark: Boolean,
+    content: @Composable () -> Unit,
+) {
+    ValenceTheme(darkTheme = dark, content = content)
+}
