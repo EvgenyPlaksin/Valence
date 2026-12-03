@@ -28,6 +28,7 @@ import com.lnight.valence.core.uitheme.ValenceTheme
 import com.lnight.valence.features.chatlist.api.AddContactTab
 import com.lnight.valence.features.chatlist.impl.presentation.AddContactUiState
 import com.lnight.valence.features.chatlist.impl.presentation.CameraPermissionState
+import com.lnight.valence.features.chatlist.impl.presentation.ChatListUiAction
 import com.lnight.valence.features.chatlist.impl.presentation.ChatListUiState
 import com.lnight.valence.features.chatlist.impl.presentation.InviteValidation
 import org.junit.After
@@ -123,6 +124,16 @@ class ChatListVisualSnapshotTest {
     }
 
     @Test
+    fun chatListFabKeyframesRenderInLightTheme() {
+        captureFabKeyframes(false, "light")
+    }
+
+    @Test
+    fun chatListFabKeyframesRenderInDarkTheme() {
+        captureFabKeyframes(true, "dark")
+    }
+
+    @Test
     fun addContactScanPermissionRendersInLightTheme() {
         captureAddContact(scanPermissionState(), false, "add-contact/scan-permission_light.png")
     }
@@ -185,6 +196,49 @@ class ChatListVisualSnapshotTest {
         }
         composeRule.mainClock.advanceTimeBy(900L)
         composeRule.onRoot().captureRoboImage(snapshotPath(path))
+    }
+
+    private fun captureFabKeyframes(
+        darkTheme: Boolean,
+        themeName: String,
+    ) {
+        composeRule.mainClock.autoAdvance = false
+        val state =
+            mutableStateOf(
+                populatedChatList().copy(
+                    connectionState = ConnectionState.Connected,
+                    isFabExpanded = false,
+                ),
+            )
+        composeRule.setContent {
+            SnapshotTheme(darkTheme) {
+                ChatListScreen(
+                    state.value,
+                    onAction = { action ->
+                        if (action == ChatListUiAction.ToggleFab) {
+                            state.value = state.value.copy(isFabExpanded = !state.value.isFabExpanded)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule
+            .onRoot()
+            .captureRoboImage(snapshotPath("chat-list/fab-animation-000ms_$themeName.png"))
+
+        state.value = state.value.copy(isFabExpanded = true)
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeBy(200L, ignoreFrameDuration = true)
+        composeRule
+            .onRoot()
+            .captureRoboImage(snapshotPath("chat-list/fab-animation-200ms_$themeName.png"))
+
+        composeRule.mainClock.advanceTimeBy(500L, ignoreFrameDuration = true)
+        composeRule
+            .onRoot()
+            .captureRoboImage(snapshotPath("chat-list/fab-animation-700ms_$themeName.png"))
     }
 
     private fun captureScannerViewfinder(
