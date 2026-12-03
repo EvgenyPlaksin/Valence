@@ -7,19 +7,19 @@ import com.lnight.valence.features.auth.impl.presentation.OnboardingFailure
 import com.lnight.valence.features.auth.impl.presentation.OnboardingPhase
 import com.lnight.valence.features.auth.impl.presentation.OnboardingUiState
 
-@Preview(name = "Onboarding idle light", showBackground = true)
+@Preview(showBackground = true)
 @Composable
 private fun OnboardingIdleLightPreview() {
     OnboardingPreview(darkTheme = false, state = OnboardingUiState())
 }
 
-@Preview(name = "Onboarding idle dark", showBackground = true)
+@Preview(showBackground = true)
 @Composable
 private fun OnboardingIdleDarkPreview() {
     OnboardingPreview(darkTheme = true, state = OnboardingUiState())
 }
 
-@Preview(name = "Onboarding loading light", showBackground = true)
+@Preview(showBackground = true)
 @Composable
 private fun OnboardingLoadingLightPreview() {
     OnboardingPreview(
@@ -28,7 +28,7 @@ private fun OnboardingLoadingLightPreview() {
     )
 }
 
-@Preview(name = "Onboarding loading dark", showBackground = true)
+@Preview(showBackground = true)
 @Composable
 private fun OnboardingLoadingDarkPreview() {
     OnboardingPreview(
@@ -37,7 +37,7 @@ private fun OnboardingLoadingDarkPreview() {
     )
 }
 
-@Preview(name = "Onboarding error light", showBackground = true)
+@Preview(showBackground = true)
 @Composable
 private fun OnboardingErrorLightPreview() {
     OnboardingPreview(
@@ -51,7 +51,7 @@ private fun OnboardingErrorLightPreview() {
     )
 }
 
-@Preview(name = "Onboarding error dark", showBackground = true)
+@Preview(showBackground = true)
 @Composable
 private fun OnboardingErrorDarkPreview() {
     OnboardingPreview(
