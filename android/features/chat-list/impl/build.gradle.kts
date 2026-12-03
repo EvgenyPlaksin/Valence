@@ -1,3 +1,5 @@
+import org.gradle.api.tasks.testing.Test
+
 plugins {
     id("valence.android.compose")
     id("valence.android.hilt")
@@ -12,4 +14,8 @@ dependencies {
     implementation(project(":features:conversation:api"))
     implementation(project(":core:model"))
     implementation(project(":core:common"))
+}
+
+tasks.withType<Test>().configureEach {
+    failOnNoDiscoveredTests = false
 }
