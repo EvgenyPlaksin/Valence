@@ -47,6 +47,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -64,7 +67,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -582,6 +587,21 @@ private fun InviteLinkTextInput(
     colors: androidx.compose.material3.ColorScheme,
     modifier: Modifier,
 ) {
+    val textFieldState = rememberTextFieldState(initialText = state.inviteText)
+    val currentInviteText by rememberUpdatedState(state.inviteText)
+    val currentOnAction by rememberUpdatedState(onAction)
+    LaunchedEffect(state.inviteText, textFieldState) {
+        if (textFieldState.text.toString() != state.inviteText) {
+            textFieldState.setTextAndPlaceCursorAtEnd(state.inviteText)
+        }
+    }
+    LaunchedEffect(textFieldState) {
+        snapshotFlow { textFieldState.text.toString() }.collect { value ->
+            if (value != currentInviteText) {
+                currentOnAction(AddContactUiAction.UpdateInviteText(value))
+            }
+        }
+    }
     Column(modifier) {
         Text(
             text = label,
@@ -590,14 +610,13 @@ private fun InviteLinkTextInput(
             fontWeight = FontWeight.Medium,
         )
         BasicTextField(
-            value = state.inviteText,
-            onValueChange = { onAction(AddContactUiAction.UpdateInviteText(it)) },
+            state = textFieldState,
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .padding(top = 3.dp)
                     .semantics { contentDescription = label },
-            singleLine = true,
+            lineLimits = TextFieldLineLimits.SingleLine,
             textStyle =
                 MaterialTheme.typography.bodyMedium.copy(
                     color = colors.onSurface,
@@ -606,9 +625,9 @@ private fun InviteLinkTextInput(
                 ),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
             interactionSource = interactionSource,
-            decorationBox = { innerTextField ->
+            decorator = { innerTextField ->
                 Box {
-                    if (state.inviteText.isEmpty()) {
+                    if (textFieldState.text.isEmpty()) {
                         Text(
                             text = stringResource(R.string.add_contact_invite_placeholder),
                             color = colors.onSurfaceVariant,

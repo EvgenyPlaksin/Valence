@@ -5,8 +5,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactInvitePreview
@@ -67,6 +69,28 @@ class AddContactScreenTest {
         }
 
         composeRule.onNodeWithText(context.getString(R.string.add_contact_invalid_invite)).assertIsDisplayed()
+    }
+
+    @Test
+    fun typingInviteDispatchesUpdatedText() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val actions = mutableListOf<AddContactUiAction>()
+        composeRule.setContent {
+            ValenceTheme(dynamicColor = false) {
+                AddContactScreen(
+                    state = AddContactUiState(selectedTab = AddContactTab.Paste),
+                    onAction = actions::add,
+                    onRequestCamera = {},
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithContentDescription(context.getString(R.string.add_contact_invite_link))
+            .performTextInput("valence://invite/v1?test")
+        composeRule.waitUntil {
+            actions.contains(AddContactUiAction.UpdateInviteText("valence://invite/v1?test"))
+        }
     }
 
     @Test
