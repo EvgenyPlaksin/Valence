@@ -49,7 +49,15 @@ jobs:
         run: ./gradlew :architecture-tests:test
 
       - name: Unit tests
-        run: ./gradlew test
+        run: ./gradlew test -Proborazzi.test.verify=true
 
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug
+
+      - name: Upload Roborazzi failure images
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: roborazzi-images-${{ github.run_id }}
+          path: "**/build/outputs/roborazzi/**"
+          if-no-files-found: ignore

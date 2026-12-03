@@ -15,10 +15,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.lnight.valence.core.uitheme.LocalValenceThemeColors
+import com.lnight.valence.core.uitheme.R
 
 private const val CONNECTING_PULSE_MIN_SCALE = 0.6f
 private const val OFFLINE_DOT_COLOR_VALUE = 0xFF777782
@@ -32,11 +34,19 @@ fun ValenceConnectionDot(
     val offlineError = MaterialTheme.colorScheme.error
     val pulse = rememberConnectionPulse()
     val dotColor = connectionColor(state, themeColors.success, themeColors.warning)
+    val description =
+        stringResource(
+            when (state) {
+                ValenceConnectionState.Connected -> R.string.valence_connection_connected
+                ValenceConnectionState.Connecting -> R.string.valence_connection_connecting
+                ValenceConnectionState.Offline -> R.string.valence_connection_offline
+            },
+        )
     Canvas(
         modifier =
             modifier
                 .size(16.dp)
-                .semantics { contentDescription = state.name },
+                .semantics { contentDescription = description },
     ) {
         drawConnectionDot(state, dotColor, offlineError, pulse)
     }
