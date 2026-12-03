@@ -162,8 +162,8 @@ class ConversationVisualSnapshotTest {
         composeRule.onRoot().captureRoboImage(snapshotPath("conversation/verify-morph-380ms_dark.png"))
         composeRule.mainClock.advanceTimeBy(620L)
         state.value = safetyState(ContactTrustState.VERIFIED)
-        composeRule.mainClock.advanceTimeBy(16L)
-        composeRule.onRoot().captureRoboImage(snapshotPath("conversation/verify-morph-1016ms_dark.png"))
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.onRoot().captureRoboImage(snapshotPath("conversation/verify-morph-1416ms_dark.png"))
     }
 
     private fun captureConversation(

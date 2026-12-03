@@ -2,9 +2,9 @@
 
 package com.lnight.valence.features.conversation.impl.ui
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,7 +48,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import com.lnight.valence.core.model.ContactTrustState
@@ -102,9 +102,10 @@ fun SafetyNumberSheet(
                                 closeDescription
                         },
                 ) {
-                    Text(
-                        text = "×",
-                        fontSize = 24.sp,
+                    ConversationIcon(
+                        icon = ConversationIcon.Close,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(24.dp),
                     )
                 }
                 Text(
@@ -339,6 +340,7 @@ private fun RowScope.SpacerWeight() {
 }
 
 @Composable
+@Suppress("LongMethod")
 private fun SafetyFooter(
     state: ConversationUiState,
     trustState: ContactTrustState?,
@@ -354,37 +356,66 @@ private fun SafetyFooter(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         val verified = trustState == ContactTrustState.VERIFIED
-        AnimatedContent(targetState = verified) { isVerified ->
-            val buttonWidth =
-                if (isVerified) {
-                    168.dp
-                } else if (state.safetyNumber.isVerifying) {
-                    56.dp
-                } else {
-                    360.dp
+        val verifying = state.safetyNumber.isVerifying
+        androidx.compose.foundation.layout.BoxWithConstraints(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+        ) {
+            val buttonWidthTarget =
+                when {
+                    verifying -> 56.dp
+                    verified -> 168.dp
+                    else -> maxWidth
                 }
+            val buttonWidth by
+                animateDpAsState(
+                    targetValue = buttonWidthTarget,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                    label = "safetyVerificationButtonWidth",
+                )
             Button(
                 onClick = { onAction(ConversationUiAction.VerifySafetyNumber) },
-                enabled = !state.safetyNumber.isVerifying && trustState != null,
-                modifier = Modifier.width(buttonWidth),
+                enabled = !verifying && trustState != null,
+                modifier = Modifier.width(buttonWidth).height(56.dp),
                 colors =
-                    if (isVerified) {
-                        ButtonDefaults.buttonColors(
-                            containerColor = themeColors.success.copy(alpha = 0.20f),
-                            contentColor = themeColors.success,
-                        )
-                    } else {
-                        ButtonDefaults.buttonColors()
+                    when {
+                        verified -> {
+                            ButtonDefaults.buttonColors(
+                                containerColor = themeColors.success.copy(alpha = 0.20f),
+                                contentColor = themeColors.success,
+                            )
+                        }
+
+                        verifying -> {
+                            ButtonDefaults.buttonColors(
+                                containerColor = themeColors.success,
+                                contentColor = themeColors.onSuccess,
+                            )
+                        }
+
+                        else -> {
+                            ButtonDefaults.buttonColors()
+                        }
                     },
             ) {
-                Text(
-                    text =
-                        if (isVerified) {
-                            stringResource(R.string.conversation_safety_verified)
-                        } else {
-                            stringResource(R.string.conversation_mark_verified)
-                        },
-                )
+                when {
+                    verifying -> {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    }
+
+                    verified -> {
+                        ConversationIcon(
+                            icon = ConversationIcon.VerifiedCheck,
+                            tint = themeColors.success,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(stringResource(R.string.conversation_safety_verified), maxLines = 1)
+                    }
+
+                    else -> {
+                        Text(stringResource(R.string.conversation_mark_verified), maxLines = 1)
+                    }
+                }
             }
         }
         if (trustState == ContactTrustState.CHANGED) {

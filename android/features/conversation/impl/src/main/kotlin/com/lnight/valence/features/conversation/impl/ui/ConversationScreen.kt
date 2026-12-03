@@ -3,13 +3,15 @@
 package com.lnight.valence.features.conversation.impl.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,7 +22,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -50,15 +51,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -106,18 +103,60 @@ fun ConversationScreen(
         }
         AnimatedVisibility(
             visible = state.isAttachmentSheetVisible,
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = EnterTransition.None,
+            exit = ExitTransition.None,
+            modifier = Modifier.fillMaxSize(),
         ) {
-            AttachmentSheet(onAction)
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .animateEnterExit(
+                            enter = fadeIn(tween(240)),
+                            exit = fadeOut(tween(280)),
+                        ).clickableNoIndication { onAction(ConversationUiAction.ToggleAttachmentSheet) },
+                )
+                AttachmentSheet(
+                    onAction = onAction,
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .animateEnterExit(
+                                enter = slideInVertically { it },
+                                exit = slideOutVertically(tween(360)) { it },
+                            ),
+                )
+            }
         }
-        if (state.isSafetyNumberVisible) {
-            SafetyNumberSheet(
-                state = state,
-                onAction = onAction,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
+        AnimatedVisibility(
+            visible = state.isSafetyNumberVisible,
+            enter = EnterTransition.None,
+            exit = ExitTransition.None,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .animateEnterExit(
+                            enter = fadeIn(tween(240)),
+                            exit = fadeOut(tween(280)),
+                        ).clickableNoIndication { onAction(ConversationUiAction.CloseSafetyNumber) },
+                )
+                SafetyNumberSheet(
+                    state = state,
+                    onAction = onAction,
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .animateEnterExit(
+                                enter = slideInVertically { it },
+                                exit = slideOutVertically(tween(360)) { it },
+                            ),
+                )
+            }
         }
         androidx.compose.animation.AnimatedVisibility(
             visible = state.isOverflowMenuVisible,
@@ -176,7 +215,7 @@ private fun ConversationHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         HeaderIconButton(
-            text = "‹",
+            icon = ConversationIcon.ArrowBack,
             description = stringResource(R.string.conversation_back),
             onClick = { onAction(ConversationUiAction.NavigateBack) },
         )
@@ -217,7 +256,7 @@ private fun ConversationHeader(
             }
         }
         HeaderIconButton(
-            text = "⋮",
+            icon = ConversationIcon.More,
             description = stringResource(R.string.conversation_more_options),
             onClick = { onAction(ConversationUiAction.ToggleOverflowMenu) },
         )
@@ -227,14 +266,23 @@ private fun ConversationHeader(
 private fun Modifier.fillFillWidth(): Modifier = fillMaxWidth()
 
 @Composable
-@Suppress("UnusedParameter")
 private fun HeaderIconButton(
-    text: String,
+    icon: ConversationIcon,
     description: String,
     onClick: () -> Unit,
 ) {
-    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
-        Text(text, fontSize = 26.sp)
+    IconButton(
+        onClick = onClick,
+        modifier =
+            Modifier
+                .size(48.dp)
+                .semantics { contentDescription = description },
+    ) {
+        ConversationIcon(
+            icon = icon,
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(24.dp),
+        )
     }
 }
 
@@ -418,6 +466,7 @@ private fun MessageBubble(
                         text = message.body.orEmpty(),
                         style = MaterialTheme.typography.bodyLarge,
                         fontSize = 15.sp,
+                        lineHeight = 21.sp,
                     )
                 }
                 Row(
@@ -428,6 +477,7 @@ private fun MessageBubble(
                     Text(
                         text = formatTime(message.sentAtMillis),
                         fontSize = 11.sp,
+                        lineHeight = 13.sp,
                         color = contentColor.copy(alpha = 0.75f),
                     )
                     if (message.direction == MessageDirection.Outbound) {
@@ -611,7 +661,7 @@ private fun Composer(
                             )
                         }
                         HeaderIconButton(
-                            text = "×",
+                            icon = ConversationIcon.Close,
                             description = stringResource(R.string.conversation_cancel_reply),
                             onClick = { onAction(ConversationUiAction.ClearReply) },
                         )
@@ -628,11 +678,22 @@ private fun Composer(
                 Modifier.fillMaxSize().padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                HeaderIconButton(
-                    text = "+",
-                    description = stringResource(R.string.conversation_add_attachment),
+                val addAttachmentDescription = stringResource(R.string.conversation_add_attachment)
+                IconButton(
                     onClick = { onAction(ConversationUiAction.ToggleAttachmentSheet) },
-                )
+                    modifier =
+                        Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .semantics { contentDescription = addAttachmentDescription },
+                ) {
+                    ConversationIcon(
+                        icon = ConversationIcon.Add,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
                 BasicTextField(
                     state = textState,
                     modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
@@ -643,11 +704,22 @@ private fun Composer(
                             fontSize = 16.sp,
                         ),
                 )
-                HeaderIconButton(
-                    text = "→",
-                    description = stringResource(R.string.conversation_send),
+                val sendDescription = stringResource(R.string.conversation_send)
+                IconButton(
                     onClick = { onAction(ConversationUiAction.SendMessage) },
-                )
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                            .semantics { contentDescription = sendDescription },
+                ) {
+                    ConversationIcon(
+                        icon = ConversationIcon.Send,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
             }
         }
     }
@@ -671,9 +743,12 @@ private fun OverflowMenuItem(
 }
 
 @Composable
-private fun AttachmentSheet(onAction: (ConversationUiAction) -> Unit) {
+private fun AttachmentSheet(
+    onAction: (ConversationUiAction) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Surface(
-        modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+        modifier = modifier.fillMaxWidth().navigationBarsPadding(),
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
@@ -695,9 +770,9 @@ private fun AttachmentSheet(onAction: (ConversationUiAction) -> Unit) {
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                AttachmentTile("▧", R.string.conversation_gallery, onAction)
-                AttachmentTile("◉", R.string.conversation_camera, onAction)
-                AttachmentTile("▤", R.string.conversation_file, onAction)
+                AttachmentTile(ConversationIcon.Gallery, R.string.conversation_gallery, onAction)
+                AttachmentTile(ConversationIcon.Camera, R.string.conversation_camera, onAction)
+                AttachmentTile(ConversationIcon.File, R.string.conversation_file, onAction)
             }
             Text(
                 text = stringResource(R.string.conversation_attachment_note),
@@ -711,7 +786,7 @@ private fun AttachmentSheet(onAction: (ConversationUiAction) -> Unit) {
 
 @Composable
 private fun RowScope.AttachmentTile(
-    icon: String,
+    icon: ConversationIcon,
     labelResource: Int,
     onAction: (ConversationUiAction) -> Unit,
 ) {
@@ -727,7 +802,16 @@ private fun RowScope.AttachmentTile(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(icon, fontSize = 24.sp)
+        Surface(
+            modifier = Modifier.size(52.dp),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ) {
+            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                ConversationIcon(icon, MaterialTheme.colorScheme.onPrimaryContainer, Modifier.size(24.dp))
+            }
+        }
         Text(
             text = stringResource(labelResource),
             fontWeight = FontWeight.SemiBold,
