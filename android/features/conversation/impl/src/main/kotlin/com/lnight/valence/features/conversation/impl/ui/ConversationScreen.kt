@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -436,11 +437,13 @@ private fun MessageBubble(
         horizontalArrangement =
             if (message.direction == MessageDirection.Outbound) Arrangement.End else Arrangement.Start,
     ) {
-        Surface(
-            modifier =
-                Modifier
-                    .widthIn(max = 300.dp)
-                    .border(
+        Column(
+            modifier = Modifier.widthIn(max = 300.dp),
+            horizontalAlignment = Alignment.End,
+        ) {
+            Surface(
+                modifier =
+                    Modifier.border(
                         width = if (message.status == MessageStatus.Failed) 1.5.dp else 0.dp,
                         color =
                             if (message.status == MessageStatus.Failed) {
@@ -450,60 +453,75 @@ private fun MessageBubble(
                             },
                         shape = RoundedCornerShape(20.dp),
                     ),
-            shape = RoundedCornerShape(20.dp),
-            color = bubbleColor,
-            contentColor = contentColor,
-        ) {
-            Column(Modifier.padding(start = 14.dp, top = 9.dp, end = 14.dp, bottom = 7.dp)) {
-                val reply = state.messages.firstOrNull { it.id == message.replyToId }
-                if (reply != null) {
-                    QuotedReply(reply)
-                }
-                if (message.kind == MessageKind.Attachment) {
-                    AttachmentCard(message)
-                } else {
-                    Text(
-                        text = message.body.orEmpty(),
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontSize = 15.sp,
-                        lineHeight = 21.sp,
-                    )
-                }
-                Row(
-                    modifier = Modifier.align(Alignment.End).padding(top = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = formatTime(message.sentAtMillis),
-                        fontSize = 11.sp,
-                        lineHeight = 13.sp,
-                        color = contentColor.copy(alpha = 0.75f),
-                    )
-                    if (message.direction == MessageDirection.Outbound) {
-                        StatusIcon(message.status)
+                shape = RoundedCornerShape(20.dp),
+                color = bubbleColor,
+                contentColor = contentColor,
+            ) {
+                Column(Modifier.padding(start = 14.dp, top = 9.dp, end = 14.dp, bottom = 7.dp)) {
+                    val reply = state.messages.firstOrNull { it.id == message.replyToId }
+                    if (reply != null) {
+                        QuotedReply(reply)
                     }
-                }
-                if (message.status == MessageStatus.Failed) {
-                    Row(
-                        modifier =
-                            Modifier
-                                .padding(top = 4.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickableNoIndication {
-                                    onAction(ConversationUiAction.RetryMessage(message.id))
-                                }.padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text("!", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                    if (message.kind == MessageKind.Attachment) {
+                        AttachmentCard(message)
+                    } else {
                         Text(
-                            text = stringResource(R.string.conversation_retry_message),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.error,
+                            text = message.body.orEmpty(),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontSize = 15.sp,
+                            lineHeight = 21.sp,
                         )
                     }
+                    Row(
+                        modifier = Modifier.align(Alignment.End).padding(top = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = formatTime(message.sentAtMillis),
+                            fontSize = 11.sp,
+                            lineHeight = 13.sp,
+                            color = contentColor.copy(alpha = 0.75f),
+                        )
+                        if (message.direction == MessageDirection.Outbound) {
+                            StatusIcon(message.status)
+                        }
+                    }
+                }
+            }
+            if (message.status == MessageStatus.Failed) {
+                val failedLabel = stringResource(R.string.conversation_status_failed)
+                val retryLabel = stringResource(R.string.conversation_retry_message)
+                val retryDescription =
+                    stringResource(
+                        R.string.conversation_failed_retry,
+                        failedLabel,
+                        retryLabel,
+                    )
+                Row(
+                    modifier =
+                        Modifier
+                            .padding(top = 4.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickableNoIndication {
+                                onAction(ConversationUiAction.RetryMessage(message.id))
+                            }.semantics { contentDescription = retryDescription }
+                            .testTag("failed-message-retry-${message.id.value}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ConversationIcon(
+                        icon = ConversationIcon.Refresh,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = retryDescription,
+                        fontSize = 12.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
             }
         }
@@ -576,28 +594,39 @@ private fun AttachmentCard(message: Message) {
 
 @Composable
 private fun StatusIcon(status: MessageStatus) {
-    val text =
+    val icon =
         when (status) {
-            MessageStatus.Pending -> "◷"
+            MessageStatus.Pending -> ConversationIcon.Schedule
 
-            MessageStatus.Sent -> "✓"
+            MessageStatus.Sent -> ConversationIcon.Done
+
+            MessageStatus.Failed -> ConversationIcon.Error
 
             MessageStatus.Delivered,
             MessageStatus.Read,
-            -> "✓✓"
-
-            MessageStatus.Failed -> "!"
+            -> ConversationIcon.DoneAll
         }
-    Text(
-        text = text,
-        fontSize = 15.sp,
-        color =
-            if (status == MessageStatus.Delivered || status == MessageStatus.Read) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
-            },
-        fontWeight = FontWeight.Bold,
+    val description =
+        when (status) {
+            MessageStatus.Pending -> stringResource(R.string.conversation_icon_pending)
+            MessageStatus.Sent -> stringResource(R.string.conversation_icon_sent)
+            MessageStatus.Delivered -> stringResource(R.string.conversation_icon_delivered)
+            MessageStatus.Read -> stringResource(R.string.conversation_icon_read)
+            MessageStatus.Failed -> stringResource(R.string.conversation_icon_failed)
+        }
+    val tint =
+        when (status) {
+            MessageStatus.Delivered, MessageStatus.Read -> MaterialTheme.colorScheme.primary
+            MessageStatus.Failed -> MaterialTheme.colorScheme.error
+            else -> MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
+        }
+    ConversationIcon(
+        icon = icon,
+        tint = tint,
+        modifier =
+            Modifier
+                .size(15.dp)
+                .semantics { contentDescription = description },
     )
 }
 

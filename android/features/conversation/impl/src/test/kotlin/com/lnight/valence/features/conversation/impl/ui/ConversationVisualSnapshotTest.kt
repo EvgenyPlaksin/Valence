@@ -5,7 +5,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.RoborazziRule
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.lnight.valence.core.model.Contact
@@ -21,6 +23,7 @@ import com.lnight.valence.core.uitheme.ValenceTheme
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
 import com.lnight.valence.features.conversation.impl.presentation.SafetyNumberUiState
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,6 +48,29 @@ class ConversationVisualSnapshotTest {
     @Test
     fun conversationRestingRendersInDarkTheme() =
         captureConversation(restingState(), true, "conversation/resting_dark.png")
+
+    @Test
+    fun failedMessageRetryNoteDispatchesRetryAction() {
+        val actions = mutableListOf<ConversationUiAction>()
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = restingState(),
+                    onAction = actions::add,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag("failed-message-retry-message-3")
+            .performClick()
+
+        assertEquals(
+            ConversationUiAction.RetryMessage(MessageId("message-3")),
+            actions.single(),
+        )
+    }
 
     @Test
     fun conversationReplyBarRendersInLightTheme() =
