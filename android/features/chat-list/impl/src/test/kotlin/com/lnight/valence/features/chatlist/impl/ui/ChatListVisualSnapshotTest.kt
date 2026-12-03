@@ -30,22 +30,38 @@ import com.lnight.valence.features.chatlist.impl.presentation.AddContactUiState
 import com.lnight.valence.features.chatlist.impl.presentation.CameraPermissionState
 import com.lnight.valence.features.chatlist.impl.presentation.ChatListUiState
 import com.lnight.valence.features.chatlist.impl.presentation.InviteValidation
+import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-mdpi")
 class ChatListVisualSnapshotTest {
+    private lateinit var initialTimeZone: TimeZone
+
     @get:Rule
     val composeRule = createComposeRule()
 
     @get:Rule
     val roborazziRule = RoborazziRule()
+
+    @Before
+    fun useUtcForSnapshots() {
+        initialTimeZone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+    }
+
+    @After
+    fun restoreTimeZone() {
+        TimeZone.setDefault(initialTimeZone)
+    }
 
     @Test
     fun chatListEmptyStateRendersInLightTheme() {
