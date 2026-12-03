@@ -4,10 +4,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import com.github.takahirom.roborazzi.RoborazziRule
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.lnight.valence.core.model.Contact
@@ -73,6 +76,33 @@ class ConversationVisualSnapshotTest {
     }
 
     @Test
+    fun swipingRightOnMessageStartsReply() {
+        val actions = mutableListOf<ConversationUiAction>()
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = restingState(),
+                    onAction = actions::add,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithText("Morning! Did you get a chance to look at the relay design?")
+            .performTouchInput {
+                down(center)
+                moveTo(center + Offset(72f, 0f), delayMillis = 200)
+                up()
+            }
+
+        assertEquals(
+            ConversationUiAction.StartReply(MessageId("message-1")),
+            actions.single(),
+        )
+    }
+
+    @Test
     fun conversationReplyBarRendersInLightTheme() =
         captureConversation(
             restingState().copy(replyTo = restingState().messages.first()),
@@ -87,6 +117,21 @@ class ConversationVisualSnapshotTest {
             true,
             "conversation/reply_dark.png",
         )
+
+    @Test
+    fun emptyComposerShowsEncryptedMessageHint() {
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = restingState(),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Encrypted message…").assertExists()
+    }
 
     @Test
     fun conversationAttachmentSheetRendersInLightTheme() =

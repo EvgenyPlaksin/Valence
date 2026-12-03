@@ -37,7 +37,7 @@
     <string name="conversation_safety_title">Verify Safety Number</string>
     <string name="conversation_close_safety_number">Close safety number</string>
     <string name="conversation_safety_bond_description">Identity safety number connection</string>
-    <string name="conversation_safety_instructions">Compare these numbers or scan the QR code with %1$s in person or on another trusted call. If they match, your encryption hasn’t been tampered with.</string>
+    <string name="conversation_safety_instructions">Compare these numbers or scan the QR code with %1$s in person or on another trusted call. If they match, your encryption hasn\'t been tampered with.</string>
     <string name="conversation_safety_qr_description">Scannable safety number for %1$s</string>
     <string name="conversation_safety_digits_description">Safety number, 60 digits in twelve groups</string>
     <string name="conversation_safety_tofu">Not Yet Verified · TOFU</string>

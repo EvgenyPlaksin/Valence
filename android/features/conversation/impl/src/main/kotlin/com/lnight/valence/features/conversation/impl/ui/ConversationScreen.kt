@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -52,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -395,6 +397,12 @@ private fun MessageBubble(
     onAction: (ConversationUiAction) -> Unit,
 ) {
     var drag by remember { mutableFloatStateOf(0f) }
+    val displayedDrag by
+        animateFloatAsState(
+            targetValue = drag,
+            animationSpec = spring(stiffness = Spring.StiffnessMedium),
+            label = "messageReplySwipeOffset",
+        )
     val bubbleColor =
         if (message.direction == MessageDirection.Outbound) {
             MaterialTheme.colorScheme.primaryContainer
@@ -427,7 +435,10 @@ private fun MessageBubble(
             if (message.direction == MessageDirection.Outbound) Arrangement.End else Arrangement.Start,
     ) {
         Column(
-            modifier = Modifier.widthIn(max = 300.dp),
+            modifier =
+                Modifier
+                    .widthIn(max = 300.dp)
+                    .graphicsLayer { translationX = displayedDrag },
             horizontalAlignment = Alignment.End,
         ) {
             Surface(
@@ -721,6 +732,18 @@ private fun Composer(
                             color = MaterialTheme.colorScheme.onSurface,
                             fontSize = 16.sp,
                         ),
+                    decorator = { innerTextField ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (textState.text.isEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.conversation_encrypted_message),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 16.sp,
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
                 )
                 val sendDescription = stringResource(R.string.conversation_send)
                 IconButton(

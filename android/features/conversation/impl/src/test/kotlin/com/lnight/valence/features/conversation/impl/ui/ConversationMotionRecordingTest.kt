@@ -5,9 +5,12 @@ package com.lnight.valence.features.conversation.impl.ui
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoboVideoOptions
@@ -84,10 +87,13 @@ class ConversationMotionRecordingTest {
             filePath = "build/outputs/roborazzi/conversation_swipe_reply.gif",
             videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
         ) {
-            state.value =
-                state.value.copy(
-                    replyTo = state.value.messages.firstOrNull { it.direction == MessageDirection.Inbound },
-                )
+            composeRule
+                .onNodeWithText("Morning! Did you get a chance to look at the relay design?")
+                .performTouchInput {
+                    down(center)
+                    moveTo(center + Offset(72f, 0f), delayMillis = 300)
+                    up()
+                }
             delay(700L)
         }
     }
@@ -183,7 +189,7 @@ class ConversationMotionRecordingTest {
                             isVerifying = true,
                         ),
                 )
-            delay(380L)
+            delay(900L)
             state.value =
                 state.value.copy(
                     contact = state.value.contact?.copy(trustState = ContactTrustState.VERIFIED),

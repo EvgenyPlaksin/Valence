@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,6 +47,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -65,9 +67,6 @@ import com.lnight.valence.core.uitheme.components.ValencePastel
 import com.lnight.valence.features.conversation.impl.R
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
-
-private val qrDotColor = Color(0xFF17151A)
-private val qrEyeColor = Color(0xFF2915D9)
 
 @Composable
 @Suppress("LongMethod")
@@ -226,10 +225,23 @@ private fun SafetyTrustPill(trustState: ContactTrustState?) =
 
 @Composable
 private fun SafetyQrCard(state: ConversationUiState) {
+    val colorScheme = MaterialTheme.colorScheme
+    val qrColor =
+        if (colorScheme.primary.luminance() < colorScheme.primaryContainer.luminance()) {
+            colorScheme.primary
+        } else {
+            colorScheme.primaryContainer
+        }
+    val qrBackgroundColor =
+        if (colorScheme.surface.luminance() > 0.5f) {
+            colorScheme.surface
+        } else {
+            colorScheme.inverseSurface
+        }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = colorScheme.surfaceContainerHigh,
     ) {
         Box(
             Modifier
@@ -243,11 +255,11 @@ private fun SafetyQrCard(state: ConversationUiState) {
                         .size(224.dp)
                         .border(
                             width = 6.dp,
-                            color = qrEyeColor.copy(alpha = 0.24f),
+                            color = qrColor.copy(alpha = 0.24f),
                             shape = RoundedCornerShape(36.dp),
                         ).padding(6.dp),
                 shape = RoundedCornerShape(30.dp),
-                color = Color(0xFFF7F2F6),
+                color = qrBackgroundColor,
             ) {
                 val payload = state.safetyNumber.qrPayloadBase64
                 if (payload == null) {
@@ -255,7 +267,7 @@ private fun SafetyQrCard(state: ConversationUiState) {
                         CircularProgressIndicator()
                     }
                 } else {
-                    SafetyQr(payload)
+                    SafetyQr(payload, qrColor)
                 }
             }
         }
@@ -263,7 +275,10 @@ private fun SafetyQrCard(state: ConversationUiState) {
 }
 
 @Composable
-private fun SafetyQr(payloadBase64: String) {
+private fun SafetyQr(
+    payloadBase64: String,
+    qrColor: Color,
+) {
     val description =
         stringResource(R.string.conversation_safety_qr_description, "")
     val matrix =
@@ -295,7 +310,7 @@ private fun SafetyQr(payloadBase64: String) {
                 width = size.width / matrix.width,
                 height = size.height / matrix.height,
             )
-        drawSafetyMatrix(matrix, moduleSize, qrDotColor, qrEyeColor)
+        drawSafetyMatrix(matrix, moduleSize, qrColor, qrColor)
     }
 }
 
@@ -431,6 +446,7 @@ private fun SafetyFooter(
                 onClick = { onAction(ConversationUiAction.VerifySafetyNumber) },
                 enabled = !verifying && trustState != null,
                 modifier = Modifier.width(buttonWidth).height(56.dp),
+                contentPadding = if (verifying) PaddingValues(0.dp) else ButtonDefaults.ContentPadding,
                 colors =
                     when {
                         verified -> {
@@ -454,7 +470,22 @@ private fun SafetyFooter(
             ) {
                 when {
                     verifying -> {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(28.dp)
+                                    .border(
+                                        width = 2.dp,
+                                        color = themeColors.onSuccess.copy(alpha = 0.55f),
+                                        shape = CircleShape,
+                                    ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.fillMaxSize(),
+                                strokeWidth = 3.dp,
+                            )
+                        }
                     }
 
                     verified -> {
