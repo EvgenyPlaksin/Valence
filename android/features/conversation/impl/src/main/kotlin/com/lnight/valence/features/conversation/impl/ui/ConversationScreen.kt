@@ -74,6 +74,7 @@ import com.lnight.valence.core.uitheme.components.ValencePastel
 import com.lnight.valence.features.conversation.impl.R
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -397,12 +398,20 @@ private fun MessageBubble(
     onAction: (ConversationUiAction) -> Unit,
 ) {
     var drag by remember { mutableFloatStateOf(0f) }
+    var resetDragAfterReply by remember { mutableStateOf(false) }
     val displayedDrag by
         animateFloatAsState(
             targetValue = drag,
             animationSpec = spring(stiffness = Spring.StiffnessMedium),
             label = "messageReplySwipeOffset",
         )
+    LaunchedEffect(resetDragAfterReply) {
+        if (resetDragAfterReply) {
+            delay(220L)
+            drag = 0f
+            resetDragAfterReply = false
+        }
+    }
     val bubbleColor =
         if (message.direction == MessageDirection.Outbound) {
             MaterialTheme.colorScheme.primaryContainer
@@ -422,8 +431,20 @@ private fun MessageBubble(
                 .padding(vertical = 2.dp)
                 .pointerInput(message.id) {
                     detectHorizontalDragGestures(
+                        onDragStart = {
+                            resetDragAfterReply = false
+                            drag = 0f
+                        },
                         onDragEnd = {
-                            if (drag >= 56f) onAction(ConversationUiAction.StartReply(message.id))
+                            if (drag >= 56f) {
+                                onAction(ConversationUiAction.StartReply(message.id))
+                                resetDragAfterReply = true
+                            } else {
+                                drag = 0f
+                            }
+                        },
+                        onDragCancel = {
+                            resetDragAfterReply = false
                             drag = 0f
                         },
                         onHorizontalDrag = { _, delta ->
@@ -725,7 +746,7 @@ private fun Composer(
                 }
                 BasicTextField(
                     state = textState,
-                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                    modifier = Modifier.weight(1f).padding(start = 12.dp, end = 4.dp),
                     enabled = !state.isMessagingPaused,
                     textStyle =
                         androidx.compose.ui.text.TextStyle(

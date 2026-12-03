@@ -226,18 +226,10 @@ private fun SafetyTrustPill(trustState: ContactTrustState?) =
 @Composable
 private fun SafetyQrCard(state: ConversationUiState) {
     val colorScheme = MaterialTheme.colorScheme
-    val qrColor =
-        if (colorScheme.primary.luminance() < colorScheme.primaryContainer.luminance()) {
-            colorScheme.primary
-        } else {
-            colorScheme.primaryContainer
-        }
+    val isDarkTheme = colorScheme.surface.luminance() <= 0.5f
+    val qrColor = if (isDarkTheme) colorScheme.inversePrimary else colorScheme.primary
     val qrBackgroundColor =
-        if (colorScheme.surface.luminance() > 0.5f) {
-            colorScheme.surface
-        } else {
-            colorScheme.inverseSurface
-        }
+        if (isDarkTheme) colorScheme.inverseSurface else colorScheme.surface
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
@@ -476,7 +468,7 @@ private fun SafetyFooter(
                                     .size(28.dp)
                                     .border(
                                         width = 2.dp,
-                                        color = themeColors.onSuccess.copy(alpha = 0.55f),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                                         shape = CircleShape,
                                     ),
                             contentAlignment = Alignment.Center,

@@ -87,13 +87,13 @@ class ConversationMotionRecordingTest {
             filePath = "build/outputs/roborazzi/conversation_swipe_reply.gif",
             videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
         ) {
-            composeRule
-                .onNodeWithText("Morning! Did you get a chance to look at the relay design?")
-                .performTouchInput {
-                    down(center)
-                    moveTo(center + Offset(72f, 0f), delayMillis = 300)
-                    up()
-                }
+            val message = composeRule.onNodeWithText("Morning! Did you get a chance to look at the relay design?")
+            message.performTouchInput { down(center) }
+            repeat(6) {
+                message.performTouchInput { moveBy(Offset(12f, 0f), delayMillis = 50) }
+                delay(50L)
+            }
+            message.performTouchInput { up() }
             delay(700L)
         }
     }

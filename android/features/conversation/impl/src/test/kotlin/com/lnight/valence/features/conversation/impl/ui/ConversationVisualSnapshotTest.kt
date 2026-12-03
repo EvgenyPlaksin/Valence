@@ -26,23 +26,39 @@ import com.lnight.valence.core.uitheme.ValenceTheme
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
 import com.lnight.valence.features.conversation.impl.presentation.SafetyNumberUiState
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-mdpi")
 class ConversationVisualSnapshotTest {
+    private lateinit var initialTimeZone: TimeZone
+
     @get:Rule
     val composeRule = createComposeRule()
 
     @get:Rule
     val roborazziRule = RoborazziRule()
+
+    @Before
+    fun useUtcForSnapshots() {
+        initialTimeZone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+    }
+
+    @After
+    fun restoreTimeZone() {
+        TimeZone.setDefault(initialTimeZone)
+    }
 
     @Test
     fun conversationRestingRendersInLightTheme() =
@@ -131,6 +147,25 @@ class ConversationVisualSnapshotTest {
         }
 
         composeRule.onNodeWithText("Encrypted message…").assertExists()
+    }
+
+    @Test
+    fun safetyInstructionsUseUnambiguousWording() {
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = safetyState(ContactTrustState.TOFU),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithText(
+                "Compare these numbers or scan the QR code with Maya Chen in person or on another trusted call. " +
+                    "If they match, your encryption has not been tampered with.",
+            ).assertExists()
     }
 
     @Test
