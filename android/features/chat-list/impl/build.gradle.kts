@@ -45,3 +45,8 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
 }
+
+val recordAnimationGifs = providers.gradleProperty("valence.animation.record").orElse("false")
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    systemProperty("valence.animation.record", recordAnimationGifs.get())
+}
