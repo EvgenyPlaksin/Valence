@@ -18,6 +18,7 @@ import com.lnight.valence.core.database.ValenceDatabaseProvider
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactImportResult
+import com.lnight.valence.core.model.ContactInvitePreviewResult
 import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.repository.OutboundWorkScheduler
 import kotlinx.coroutines.Dispatchers
@@ -48,9 +49,51 @@ class ContactRepositoryImplTest {
             assertEquals(ContactTrustState.PENDING_TOFU, harness.insertedContact?.trustState)
             assertNull(harness.insertedKeys?.identityKey)
             assertEquals(ContactTrustState.PENDING_TOFU, harness.insertedKeys?.trustState)
+            assertEquals("Alice", harness.insertedContact?.displayName)
             assertArrayEquals(ByteArray(16) { it.toByte() }, harness.insertedKeys?.deliveryKey?.copyBytes())
             assertEquals(1, harness.insertCount)
             assertEquals(0, harness.conversationAccessCount)
+        }
+
+    @Test
+    fun `invite preview returns sanitized details without importing contact`() =
+        runBlocking {
+            val harness = harness()
+
+            val result =
+                harness.repository.previewInvite(
+                    "valence://invite/v1?m=$mailboxId&d=$encodedDeliveryKey&n=Alice%0A",
+                )
+
+            assertEquals(
+                ContactInvitePreviewResult.Available(
+                    com.lnight.valence.core.model.ContactInvitePreview(
+                        mailboxId =
+                            com.lnight.valence.core.model
+                                .MailboxId(mailboxId),
+                        displayName = "Alice",
+                        isExistingContact = false,
+                    ),
+                ),
+                result,
+            )
+            assertEquals(0, harness.insertCount)
+            assertEquals(0, harness.conversationAccessCount)
+        }
+
+    @Test
+    fun `invite import applies a nickname override to a new contact`() =
+        runBlocking {
+            val harness = harness()
+
+            val result =
+                harness.repository.importInvite(
+                    "valence://invite/v1?m=$mailboxId&d=$encodedDeliveryKey&n=Alice",
+                    "Alicia",
+                )
+
+            assertTrue(result is ContactImportResult.Added)
+            assertEquals("Alicia", harness.insertedContact?.displayName)
         }
 
     @Test
@@ -70,7 +113,23 @@ class ContactRepositoryImplTest {
             )
             assertEquals(0, duplicate.insertCount)
             assertEquals(1, duplicate.deliveryKeyUpdateCount)
+            assertNull(duplicate.updatedDisplayName)
             assertArrayEquals(ByteArray(16) { it.toByte() }, duplicate.updatedDeliveryKey?.copyBytes())
+        }
+
+    @Test
+    fun `invite reimport applies only an explicit display name override`() =
+        runBlocking {
+            val existing = harness(existingMailboxId = mailboxId)
+
+            val result =
+                existing.repository.importInvite(
+                    "valence://invite/v1?m=$mailboxId&d=$encodedDeliveryKey&n=Embedded",
+                    "Local name",
+                )
+
+            assertTrue(result is ContactImportResult.Updated)
+            assertEquals("Local name", existing.updatedDisplayName)
         }
 
     @Suppress("LongMethod", "ThrowsCount")
@@ -84,6 +143,7 @@ class ContactRepositoryImplTest {
         var conversationAccessCount = 0
         var deliveryKeyUpdateCount = 0
         var updatedDeliveryKey: ImmutableBytes? = null
+        var updatedDisplayName: String? = null
         val localKeyStore =
             proxy(LocalKeyStore::class.java) { method, _ ->
                 when (method.name.substringBefore('-')) {
@@ -133,6 +193,7 @@ class ContactRepositoryImplTest {
                     "updateDeliveryKeyAndResumeOutbox" -> {
                         deliveryKeyUpdateCount += 1
                         updatedDeliveryKey = arguments?.getOrNull(1) as ImmutableBytes
+                        updatedDisplayName = arguments.getOrNull(3) as String?
                         ContactDeliveryKeyUpdateResult.Updated(2)
                     }
 
@@ -214,6 +275,7 @@ class ContactRepositoryImplTest {
             { conversationAccessCount },
             { deliveryKeyUpdateCount },
             { updatedDeliveryKey },
+            { updatedDisplayName },
         )
     }
 
@@ -241,6 +303,7 @@ class ContactRepositoryImplTest {
         private val conversationAccesses: () -> Int,
         private val deliveryKeyUpdates: () -> Int,
         private val updatedKey: () -> ImmutableBytes?,
+        private val displayName: () -> String?,
     ) {
         val insertedContact get() = contact()
         val insertedKeys get() = keys()
@@ -248,5 +311,6 @@ class ContactRepositoryImplTest {
         val conversationAccessCount get() = conversationAccesses()
         val deliveryKeyUpdateCount get() = deliveryKeyUpdates()
         val updatedDeliveryKey get() = updatedKey()
+        val updatedDisplayName get() = displayName()
     }
 }

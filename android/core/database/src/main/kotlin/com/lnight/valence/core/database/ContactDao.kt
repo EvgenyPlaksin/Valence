@@ -77,13 +77,15 @@ internal interface ContactDao {
         """
         UPDATE contact
         SET delivery_key = :deliveryKey,
-            delivery_key_revision = delivery_key_revision + 1
+            delivery_key_revision = delivery_key_revision + 1,
+            display_name = COALESCE(:displayNameOverride, display_name)
         WHERE contact_id = :contactId
         """,
     )
     suspend fun updateDeliveryKey(
         contactId: String,
         deliveryKey: ByteArray,
+        displayNameOverride: String?,
     ): Int
 
     @Query("DELETE FROM contact WHERE contact_id = :contactId")

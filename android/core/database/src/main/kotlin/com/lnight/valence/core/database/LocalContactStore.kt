@@ -51,6 +51,7 @@ interface LocalContactStore {
         contactId: ContactId,
         deliveryKey: ImmutableBytes,
         nowMillis: Long,
+        displayNameOverride: String? = null,
     ): ContactDeliveryKeyUpdateResult
 }
 

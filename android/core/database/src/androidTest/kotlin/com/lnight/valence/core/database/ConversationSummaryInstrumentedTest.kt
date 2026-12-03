@@ -1,0 +1,193 @@
+package com.lnight.valence.core.database
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lnight.valence.core.common.DispatcherProvider
+import com.lnight.valence.core.model.Contact
+import com.lnight.valence.core.model.ContactId
+import com.lnight.valence.core.model.ContactTrustState
+import com.lnight.valence.core.model.Conversation
+import com.lnight.valence.core.model.ConversationId
+import com.lnight.valence.core.model.ConversationSummary
+import com.lnight.valence.core.model.MailboxId
+import com.lnight.valence.core.model.Message
+import com.lnight.valence.core.model.MessageDirection
+import com.lnight.valence.core.model.MessageId
+import com.lnight.valence.core.model.MessageKind
+import com.lnight.valence.core.model.MessageStatus
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ConversationSummaryInstrumentedTest {
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private val dispatchers =
+        object : DispatcherProvider {
+            override val main = Dispatchers.Main
+            override val io = Dispatchers.IO
+            override val default = Dispatchers.Default
+        }
+
+    @Test
+    fun summaryQueryMapsContactConversationAndLastMessage() {
+        withDatabase { database ->
+            seedSummary(database)
+            val summary =
+                database.conversationStore
+                    .observeSummaries()
+                    .first()
+                    .single()
+
+            assertSummary(summary)
+        }
+    }
+
+    @Test
+    fun summaryQueryReactsToPausedDeliveryKeyState() {
+        withDatabase { database ->
+            seedSummary(database)
+            val contactId = ContactId("summary-contact")
+            val databaseRows = (database as ValenceDatabaseImpl).roomDatabase
+            val firstEmission = CompletableDeferred<ConversationSummary>()
+            val secondEmission = CompletableDeferred<ConversationSummary>()
+            val collection =
+                launch {
+                    var isFirst = true
+                    database.conversationStore.observeSummaries().collect { rows ->
+                        if (isFirst) {
+                            firstEmission.complete(rows.single())
+                            isFirst = false
+                        } else {
+                            secondEmission.complete(rows.single())
+                        }
+                    }
+                }
+
+            val initial = firstEmission.await()
+            databaseRows.outboxDao().pauseForContact(contactId.value)
+            val updated = secondEmission.await()
+            collection.cancel()
+
+            assertFalse(initial.hasStaleDeliveryKey)
+            assertTrue(updated.hasStaleDeliveryKey)
+        }
+    }
+
+    private suspend fun seedSummary(database: ValenceDatabase) {
+        val contactId = ContactId("summary-contact")
+        val conversationId = ConversationId("summary-conversation")
+        seedContact(database, contactId)
+        seedConversation(database, contactId, conversationId)
+    }
+
+    private suspend fun seedContact(
+        database: ValenceDatabase,
+        contactId: ContactId,
+    ) {
+        database.contactStore.putContact(
+            Contact(
+                id = contactId,
+                mailboxId = MailboxId("mbx_summary_contact"),
+                displayName = "Maya",
+                createdAtMillis = 100L,
+                trustState = ContactTrustState.VERIFIED,
+            ),
+            ContactKeyStorage(
+                contactId = contactId.value,
+                identityKey = null,
+                deliveryKey = ImmutableBytes(ByteArray(16)),
+                safetyNumberHash = null,
+                trustState = ContactTrustState.VERIFIED,
+            ),
+        )
+    }
+
+    private suspend fun seedConversation(
+        database: ValenceDatabase,
+        contactId: ContactId,
+        conversationId: ConversationId,
+    ) {
+        database.conversationStore.putConversation(
+            Conversation(
+                id = conversationId,
+                contactId = contactId,
+                lastMessageId = null,
+                lastMessageAtMillis = null,
+                unreadCount = 3,
+                pinned = true,
+                mutedUntilMillis = 10_000L,
+            ),
+        )
+        database.messageStore.enqueue(
+            contactId,
+            Message(
+                id = MessageId("summary-message"),
+                conversationId = conversationId,
+                direction = MessageDirection.Outbound,
+                status = MessageStatus.Pending,
+                kind = MessageKind.Text,
+                body = "See you soon",
+                replyToId = null,
+                sentAtMillis = 1_000L,
+                serverSeq = null,
+                serverTsMillis = null,
+                receivedAtMillis = null,
+                createdAtMillis = 1_000L,
+            ),
+        )
+    }
+
+    private fun assertSummary(summary: ConversationSummary) {
+        assertEquals(ConversationId("summary-conversation"), summary.conversationId)
+        assertEquals(ContactId("summary-contact"), summary.contactId)
+        assertEquals("Maya", summary.contactDisplayName)
+        assertEquals(ContactTrustState.VERIFIED, summary.contactTrustState)
+        assertEquals(MessageKind.Text, summary.lastMessageKind)
+        assertEquals("See you soon", summary.lastMessagePreview)
+        assertEquals(1_000L, summary.lastMessageAtMillis)
+        assertEquals(3, summary.unreadCount)
+        assertTrue(summary.pinned)
+        assertEquals(10_000L, summary.mutedUntilMillis)
+        assertEquals("summary-contact".hashCode(), summary.avatarStyleKey)
+        assertFalse(summary.hasStaleDeliveryKey)
+    }
+
+    private fun withDatabase(block: suspend CoroutineScope.(ValenceDatabase) -> Unit) =
+        runBlocking {
+            val database = openInMemory()
+            try {
+                block(database)
+            } finally {
+                database.close()
+            }
+        }
+
+    private suspend fun openInMemory(): ValenceDatabase =
+        when (
+            val result =
+                ValenceDatabaseFactory.openInMemory(
+                    context,
+                    object : DatabasePassphraseProvider {
+                        override suspend fun takePassphrase(): DatabasePassphraseResult =
+                            DatabasePassphraseResult.Available(ByteArray(32))
+                    },
+                    dispatchers,
+                )
+        ) {
+            is DatabaseOpenResult.Opened -> result.database
+            is DatabaseOpenResult.OpenFailed -> throw AssertionError(result.cause)
+            DatabaseOpenResult.PassphraseUnavailable -> throw AssertionError(DatabaseOpenResult.PassphraseUnavailable)
+        }
+}

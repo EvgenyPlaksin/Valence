@@ -464,6 +464,7 @@ class AuthRepositoryImplTest {
             contactId: ContactId,
             deliveryKey: ImmutableBytes,
             nowMillis: Long,
+            displayNameOverride: String?,
         ): ContactDeliveryKeyUpdateResult = error("unused")
     }
 
@@ -471,6 +472,8 @@ class AuthRepositoryImplTest {
         override fun observeConversations(): Flow<List<Conversation>> = emptyFlow()
 
         override fun observeConversation(conversationId: ConversationId): Flow<Conversation?> = emptyFlow()
+
+        override fun observeSummaries(): Flow<List<com.lnight.valence.core.model.ConversationSummary>> = emptyFlow()
 
         override suspend fun putConversation(conversation: Conversation) = error("unused")
     }

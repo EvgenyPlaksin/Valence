@@ -1,0 +1,333 @@
+package com.lnight.valence.features.chatlist.impl.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import com.github.takahirom.roborazzi.RoborazziRule
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.lnight.valence.core.model.ConnectionState
+import com.lnight.valence.core.model.ContactId
+import com.lnight.valence.core.model.ContactInvitePreview
+import com.lnight.valence.core.model.ContactTrustState
+import com.lnight.valence.core.model.ConversationId
+import com.lnight.valence.core.model.ConversationSummary
+import com.lnight.valence.core.model.MailboxId
+import com.lnight.valence.core.model.MessageKind
+import com.lnight.valence.core.uitheme.ValenceTheme
+import com.lnight.valence.features.chatlist.api.AddContactTab
+import com.lnight.valence.features.chatlist.impl.presentation.AddContactUiState
+import com.lnight.valence.features.chatlist.impl.presentation.CameraPermissionState
+import com.lnight.valence.features.chatlist.impl.presentation.ChatListUiState
+import com.lnight.valence.features.chatlist.impl.presentation.InviteValidation
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.util.TimeZone
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-mdpi")
+class ChatListVisualSnapshotTest {
+    private lateinit var initialTimeZone: TimeZone
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @get:Rule
+    val roborazziRule = RoborazziRule()
+
+    @Before
+    fun useUtcForSnapshots() {
+        initialTimeZone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+    }
+
+    @After
+    fun restoreTimeZone() {
+        TimeZone.setDefault(initialTimeZone)
+    }
+
+    @Test
+    fun chatListEmptyStateRendersInLightTheme() {
+        captureChatList(ChatListUiState(isLoading = false), false, "chat-list/empty_light.png")
+    }
+
+    @Test
+    fun chatListEmptyStateRendersInDarkTheme() {
+        captureChatList(ChatListUiState(isLoading = false), true, "chat-list/empty_dark.png")
+    }
+
+    @Test
+    fun chatListPopulatedStateRendersInLightTheme() {
+        captureChatList(populatedChatList(), false, "chat-list/populated_light.png")
+    }
+
+    @Test
+    fun chatListPopulatedStateRendersInDarkTheme() {
+        captureChatList(populatedChatList(), true, "chat-list/populated_dark.png")
+    }
+
+    @Test
+    fun chatListSearchRendersInLightTheme() {
+        captureChatList(searchState(), false, "chat-list/search_light.png")
+    }
+
+    @Test
+    fun chatListSearchRendersInDarkTheme() {
+        captureChatList(searchState(), true, "chat-list/search_dark.png")
+    }
+
+    @Test
+    fun chatListExpandedFabRendersInLightTheme() {
+        captureChatList(populatedChatList().copy(isFabExpanded = true), false, "chat-list/fab-expanded_light.png")
+    }
+
+    @Test
+    fun chatListExpandedFabRendersInDarkTheme() {
+        captureChatList(populatedChatList().copy(isFabExpanded = true), true, "chat-list/fab-expanded_dark.png")
+    }
+
+    @Test
+    fun chatListFabShapeMorphRendersInLightTheme() {
+        composeRule.mainClock.autoAdvance = false
+        val expanded = mutableStateOf(false)
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ChatListScreen(
+                    populatedChatList().copy(isFabExpanded = expanded.value),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(16L)
+        expanded.value = true
+        composeRule.mainClock.advanceTimeBy(120L)
+        composeRule.onRoot().captureRoboImage(snapshotPath("chat-list/fab-morph_light.png"))
+    }
+
+    @Test
+    fun addContactScanPermissionRendersInLightTheme() {
+        captureAddContact(scanPermissionState(), false, "add-contact/scan-permission_light.png")
+    }
+
+    @Test
+    fun addContactScanPermissionRendersInDarkTheme() {
+        captureAddContact(scanPermissionState(), true, "add-contact/scan-permission_dark.png")
+    }
+
+    @Test
+    fun addContactScannerViewfinderRendersInLightTheme() {
+        captureScannerViewfinder(false, "add-contact/scan-viewfinder_light.png")
+    }
+
+    @Test
+    fun addContactScannerViewfinderRendersInDarkTheme() {
+        captureScannerViewfinder(true, "add-contact/scan-viewfinder_dark.png")
+    }
+
+    @Test
+    fun addContactInvalidInviteRendersInLightTheme() {
+        captureAddContact(invalidInviteState(), false, "add-contact/paste-invalid_light.png")
+    }
+
+    @Test
+    fun addContactInvalidInviteRendersInDarkTheme() {
+        captureAddContact(invalidInviteState(), true, "add-contact/paste-invalid_dark.png")
+    }
+
+    @Test
+    fun addContactPreviewRendersInLightTheme() {
+        captureAddContact(previewState(), false, "add-contact/paste-preview_light.png")
+    }
+
+    @Test
+    fun addContactPreviewRendersInDarkTheme() {
+        captureAddContact(previewState(), true, "add-contact/paste-preview_dark.png")
+    }
+
+    @Test
+    fun addContactConfirmationRendersInLightTheme() {
+        captureAddContact(confirmationState(), false, "add-contact/confirmation_light.png")
+    }
+
+    @Test
+    fun addContactConfirmationRendersInDarkTheme() {
+        captureAddContact(confirmationState(), true, "add-contact/confirmation_dark.png")
+    }
+
+    private fun captureChatList(
+        state: ChatListUiState,
+        darkTheme: Boolean,
+        path: String,
+    ) {
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            SnapshotTheme(darkTheme) {
+                ChatListScreen(state, onAction = {}, modifier = Modifier.fillMaxSize())
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(900L)
+        composeRule.onRoot().captureRoboImage(snapshotPath(path))
+    }
+
+    private fun captureScannerViewfinder(
+        darkTheme: Boolean,
+        path: String,
+    ) {
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            SnapshotTheme(darkTheme) {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(440.dp)
+                            .clip(RoundedCornerShape(28.dp)),
+                ) {
+                    CameraPreviewBackground(Modifier.fillMaxSize())
+                    CameraViewfinderOverlay(
+                        torchAvailable = true,
+                        torchEnabled = false,
+                        onTorchClick = {},
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(900L)
+        composeRule.onRoot().captureRoboImage(snapshotPath(path))
+    }
+
+    private fun captureAddContact(
+        state: AddContactUiState,
+        darkTheme: Boolean,
+        path: String,
+    ) {
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            SnapshotTheme(darkTheme) {
+                AddContactScreen(
+                    state = state,
+                    onAction = {},
+                    onRequestCamera = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(900L)
+        composeRule.onRoot().captureRoboImage(snapshotPath(path))
+    }
+
+    private fun searchState() =
+        populatedChatList().copy(
+            pinnedConversations = listOf(populatedChatList().pinnedConversations.first()),
+            recentConversations = emptyList(),
+            searchExpanded = true,
+            searchQuery = "Maya",
+        )
+
+    private fun scanPermissionState() =
+        AddContactUiState(
+            selectedTab = AddContactTab.Scan,
+            cameraPermission = CameraPermissionState.Unknown,
+        )
+
+    private fun invalidInviteState() =
+        AddContactUiState(
+            selectedTab = AddContactTab.Paste,
+            inviteText = "synthetic-invite",
+            validation = InviteValidation.InvalidInvite,
+        )
+
+    private fun previewState() =
+        AddContactUiState(
+            selectedTab = AddContactTab.Paste,
+            inviteText = "synthetic-invite",
+            validation =
+                InviteValidation.Ready(
+                    ContactInvitePreview(
+                        mailboxId = MailboxId("mbx_snapshot_contact"),
+                        displayName = "Riley",
+                        isExistingContact = false,
+                    ),
+                ),
+            displayName = "Riley",
+        )
+
+    private fun confirmationState() =
+        AddContactUiState(
+            selectedTab = AddContactTab.Paste,
+            displayName = "Riley",
+            wasUpdated = true,
+            importedContactId = ContactId("snapshot-contact"),
+        )
+
+    private fun populatedChatList() =
+        ChatListUiState(
+            pinnedConversations =
+                listOf(
+                    conversation("Maya Chen", ContactTrustState.VERIFIED, pinned = true, unread = 2),
+                ),
+            recentConversations =
+                listOf(
+                    conversation("Riley Park", ContactTrustState.CHANGED, stale = true, preview = "Recent message"),
+                    conversation("Sam Rivera", ContactTrustState.TOFU, stale = true),
+                    conversation("Noor Ali", ContactTrustState.TOFU, muted = true, unread = 1),
+                ),
+            connectionState = ConnectionState.Backoff(10_000L),
+            isLoading = false,
+        )
+
+    private fun conversation(
+        name: String,
+        trust: ContactTrustState,
+        pinned: Boolean = false,
+        stale: Boolean = false,
+        muted: Boolean = false,
+        unread: Int = 0,
+        preview: String? = null,
+    ) = ConversationSummary(
+        conversationId = ConversationId("conversation-${name.hashCode()}"),
+        contactId = ContactId("contact-${name.hashCode()}"),
+        contactDisplayName = name,
+        contactTrustState = trust,
+        lastMessageAtMillis = 10_000L,
+        lastMessageKind = MessageKind.Text,
+        lastMessagePreview = preview ?: "Encrypted conversation preview",
+        unreadCount = unread,
+        pinned = pinned,
+        mutedUntilMillis = if (muted) 20_000L else null,
+        hasStaleDeliveryKey = stale,
+        avatarStyleKey = name.hashCode(),
+    )
+
+    private fun snapshotPath(fileName: String) = "src/test/snapshots/images/$fileName"
+}
+
+@androidx.compose.runtime.Composable
+private fun SnapshotTheme(
+    darkTheme: Boolean,
+    content: @androidx.compose.runtime.Composable () -> Unit,
+) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f)) {
+        ValenceTheme(darkTheme = darkTheme, dynamicColor = false, content = content)
+    }
+}
