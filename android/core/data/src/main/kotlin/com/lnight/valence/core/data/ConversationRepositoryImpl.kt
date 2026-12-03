@@ -2,13 +2,20 @@ package com.lnight.valence.core.data
 
 import com.lnight.valence.core.database.DatabaseOpenResult
 import com.lnight.valence.core.database.ValenceDatabaseProvider
+import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.Conversation
+import com.lnight.valence.core.model.ConversationDetail
 import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.ConversationSummary
 import com.lnight.valence.core.model.repository.ConversationRepository
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -32,6 +39,52 @@ internal class ConversationRepositoryImpl
                 when (val result = databaseProvider.open()) {
                     is DatabaseOpenResult.Opened -> {
                         emitAll(result.database.conversationStore.observeConversation(conversationId))
+                    }
+
+                    is DatabaseOpenResult.OpenFailed -> {
+                        throw result.cause
+                    }
+
+                    DatabaseOpenResult.PassphraseUnavailable -> {
+                        error("Database passphrase unavailable")
+                    }
+                }
+            }
+
+        @OptIn(ExperimentalCoroutinesApi::class)
+        override fun observeConversationDetail(contactId: ContactId): Flow<ConversationDetail?> =
+            flow {
+                when (val result = databaseProvider.open()) {
+                    is DatabaseOpenResult.Opened -> {
+                        val database = result.database
+                        val detailSource =
+                            combine(
+                                database.contactStore.observeContact(contactId),
+                                database.conversationStore.observeConversationByContactId(contactId),
+                                database.conversationStore.observeHasStaleDeliveryKey(contactId),
+                            ) { contact, conversation, hasStaleDeliveryKey ->
+                                if (contact == null) null else Triple(contact, conversation, hasStaleDeliveryKey)
+                            }
+                        emitAll(
+                            detailSource.flatMapLatest { detail ->
+                                if (detail == null) {
+                                    flowOf(null)
+                                } else {
+                                    val (contact, conversation, hasStaleDeliveryKey) = detail
+                                    val messages =
+                                        conversation?.let { database.messageStore.observeMessages(it.id) }
+                                            ?: flowOf(emptyList())
+                                    messages.map { rows ->
+                                        ConversationDetail(
+                                            contact = contact,
+                                            conversation = conversation,
+                                            messages = rows,
+                                            hasStaleDeliveryKey = hasStaleDeliveryKey,
+                                        )
+                                    }
+                                }
+                            },
+                        )
                     }
 
                     is DatabaseOpenResult.OpenFailed -> {

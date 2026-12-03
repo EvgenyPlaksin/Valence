@@ -2,7 +2,9 @@ package com.lnight.valence.core.data
 
 import com.lnight.valence.core.common.Clock
 import com.lnight.valence.core.common.DispatcherProvider
+import com.lnight.valence.core.crypto.CryptoResult
 import com.lnight.valence.core.crypto.MailboxUuidMapper
+import com.lnight.valence.core.crypto.SafetyNumberFingerprintHasher
 import com.lnight.valence.core.database.AccountStateStorage
 import com.lnight.valence.core.database.ContactDeliveryKeyUpdateResult
 import com.lnight.valence.core.database.ContactInsertResult
@@ -19,8 +21,13 @@ import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactImportResult
 import com.lnight.valence.core.model.ContactInvitePreviewResult
+import com.lnight.valence.core.model.ContactSafetyNumberResult
 import com.lnight.valence.core.model.ContactTrustState
+import com.lnight.valence.core.model.IdentityChangeConfirmation
+import com.lnight.valence.core.model.IdentityChangeConfirmationResult
+import com.lnight.valence.core.model.SessionSetupResult
 import com.lnight.valence.core.model.repository.OutboundWorkScheduler
+import com.lnight.valence.core.model.repository.SessionRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
@@ -266,6 +273,25 @@ class ContactRepositoryImplTest {
                     object : InboundQuarantineReplayer {
                         override suspend fun replayForMailbox(mailboxId: String) = Unit
                     },
+                sessionRepository =
+                    object : SessionRepository {
+                        override suspend fun ensureSession(contactId: com.lnight.valence.core.model.ContactId) =
+                            SessionSetupResult.AlreadyEstablished
+
+                        override suspend fun safetyNumber(contactId: com.lnight.valence.core.model.ContactId) =
+                            ContactSafetyNumberResult.IdentityUnavailable
+
+                        override suspend fun confirmIdentityChange(
+                            contactId: com.lnight.valence.core.model.ContactId,
+                            confirmation: IdentityChangeConfirmation,
+                        ) = IdentityChangeConfirmationResult.NoPendingIdentity
+                    },
+                fingerprintHasher =
+                    object : SafetyNumberFingerprintHasher {
+                        override fun sha256(scannableFingerprintBytes: ByteArray) =
+                            CryptoResult.Failure(com.lnight.valence.core.crypto.CryptoFailure.InvalidInput)
+                    },
+                contactOperations = ContactOperationCoordinator(),
             )
         return Harness(
             repository,

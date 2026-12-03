@@ -1,0 +1,385 @@
+package com.lnight.valence.features.conversation.impl.presentation
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.lnight.valence.core.model.ContactId
+import com.lnight.valence.core.model.ContactSafetyNumberResult
+import com.lnight.valence.core.model.ContactTrustState
+import com.lnight.valence.core.model.Message
+import com.lnight.valence.core.model.MessageId
+import com.lnight.valence.core.model.repository.MessageRetryResult
+import com.lnight.valence.features.conversation.impl.domain.AcceptChangedIdentityResult
+import com.lnight.valence.features.conversation.impl.domain.AcceptChangedIdentityUseCase
+import com.lnight.valence.features.conversation.impl.domain.LoadSafetyNumberUseCase
+import com.lnight.valence.features.conversation.impl.domain.ObserveConversationDetailUseCase
+import com.lnight.valence.features.conversation.impl.domain.RetryMessageUseCase
+import com.lnight.valence.features.conversation.impl.domain.SendMessageUseCase
+import com.lnight.valence.features.conversation.impl.domain.VerifySafetyNumberResult
+import com.lnight.valence.features.conversation.impl.domain.VerifySafetyNumberUseCase
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import java.util.Base64
+import javax.inject.Inject
+
+@HiltViewModel
+class ConversationViewModel
+    @Inject
+    constructor(
+        private val observeConversationDetailUseCase: ObserveConversationDetailUseCase,
+        private val sendMessageUseCase: SendMessageUseCase,
+        private val retryMessageUseCase: RetryMessageUseCase,
+        private val loadSafetyNumberUseCase: LoadSafetyNumberUseCase,
+        private val verifySafetyNumberUseCase: VerifySafetyNumberUseCase,
+        private val acceptChangedIdentityUseCase: AcceptChangedIdentityUseCase,
+    ) : ViewModel() {
+        private val mutableUiState = MutableStateFlow(ConversationUiState())
+        val uiState = mutableUiState.asStateFlow()
+
+        private val eventChannel = Channel<ConversationUiEvent>(Channel.BUFFERED)
+        val events = eventChannel.receiveAsFlow()
+
+        private var detailJob: kotlinx.coroutines.Job? = null
+        private var safetyNumberJob: kotlinx.coroutines.Job? = null
+
+        @Suppress("CyclomaticComplexMethod", "LongMethod")
+        fun onAction(action: ConversationUiAction) {
+            when (action) {
+                is ConversationUiAction.Load -> {
+                    load(action.contactId)
+                }
+
+                ConversationUiAction.NavigateBack -> {
+                    emitEvent(ConversationUiEvent.NavigateBack)
+                }
+
+                ConversationUiAction.OpenSafetyNumber -> {
+                    openSafetyNumber()
+                }
+
+                ConversationUiAction.CloseSafetyNumber -> {
+                    closeSafetyNumber()
+                }
+
+                ConversationUiAction.VerifySafetyNumber -> {
+                    runSafetyNumberVerification()
+                }
+
+                ConversationUiAction.AcceptChangedIdentity -> {
+                    acceptPendingIdentity()
+                }
+
+                ConversationUiAction.OpenAddContact -> {
+                    emitEvent(ConversationUiEvent.OpenAddContactInPaste)
+                }
+
+                ConversationUiAction.ToggleAttachmentSheet -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            isAttachmentSheetVisible = !mutableUiState.value.isAttachmentSheetVisible,
+                        )
+                }
+
+                ConversationUiAction.DismissAttachmentSheet -> {
+                    mutableUiState.value = mutableUiState.value.copy(isAttachmentSheetVisible = false)
+                }
+
+                ConversationUiAction.AttachmentOptionSelected -> {
+                    mutableUiState.value = mutableUiState.value.copy(isAttachmentSheetVisible = false)
+                    emitEvent(
+                        ConversationUiEvent.ShowSnackbar(
+                            ConversationSnackbar.AttachmentPickerDeferred,
+                        ),
+                    )
+                }
+
+                ConversationUiAction.ToggleOverflowMenu -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            isOverflowMenuVisible = !mutableUiState.value.isOverflowMenuVisible,
+                        )
+                }
+
+                ConversationUiAction.DismissOverflowMenu -> {
+                    mutableUiState.value = mutableUiState.value.copy(isOverflowMenuVisible = false)
+                }
+
+                is ConversationUiAction.UpdateComposerText -> {
+                    mutableUiState.value = mutableUiState.value.copy(composerText = action.value)
+                }
+
+                ConversationUiAction.SendMessage -> {
+                    sendCurrentMessage()
+                }
+
+                is ConversationUiAction.StartReply -> {
+                    startReply(action.messageId)
+                }
+
+                ConversationUiAction.ClearReply -> {
+                    mutableUiState.value = mutableUiState.value.copy(replyTo = null)
+                }
+
+                is ConversationUiAction.RetryMessage -> {
+                    retryFailedMessage(action.messageId)
+                }
+
+                ConversationUiAction.DismissError -> {
+                    mutableUiState.value = mutableUiState.value.copy(error = null)
+                }
+            }
+        }
+
+        private fun load(contactId: ContactId) {
+            if (mutableUiState.value.contactId == contactId && detailJob?.isActive == true) return
+            detailJob?.cancel()
+            mutableUiState.value = ConversationUiState(contactId = contactId, isLoading = true)
+            detailJob =
+                viewModelScope.launch {
+                    observeConversationDetailUseCase(contactId)
+                        .catch {
+                            mutableUiState.value =
+                                mutableUiState.value.copy(isLoading = false, error = ConversationError.LoadFailed)
+                        }.collect { detail ->
+                            mutableUiState.value =
+                                if (detail == null) {
+                                    mutableUiState.value.copy(
+                                        contact = null,
+                                        messages = emptyList(),
+                                        isLoading = false,
+                                        error = ConversationError.LoadFailed,
+                                    )
+                                } else {
+                                    mutableUiState.value.copy(
+                                        contact = detail.contact,
+                                        messages = detail.messages.chronological(),
+                                        hasStaleDeliveryKey = detail.hasStaleDeliveryKey,
+                                        isLoading = false,
+                                        error = null,
+                                        safetyNumber =
+                                            mutableUiState.value.safetyNumber.copy(
+                                                trustState = detail.contact.trustState,
+                                            ),
+                                    )
+                                }
+                        }
+                }
+        }
+
+        private fun sendCurrentMessage() {
+            val state = mutableUiState.value
+            val contactId = state.contactId ?: return
+            if (state.isSending || state.isMessagingPaused || state.composerText.isBlank()) return
+            mutableUiState.value = state.copy(isSending = true, error = null)
+            viewModelScope.launch {
+                when (sendMessageUseCase(contactId, state.composerText, state.replyTo?.id)) {
+                    is com.lnight.valence.core.common.AppResult.Success -> {
+                        mutableUiState.value =
+                            mutableUiState.value.copy(
+                                composerText = "",
+                                replyTo = null,
+                                isSending = false,
+                            )
+                        emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.MessageQueued))
+                    }
+
+                    is com.lnight.valence.core.common.AppResult.Failure -> {
+                        mutableUiState.value =
+                            mutableUiState.value.copy(
+                                isSending = false,
+                                error = ConversationError.SendFailed,
+                            )
+                        emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.MessageRetryFailed))
+                    }
+                }
+            }
+        }
+
+        private fun startReply(messageId: MessageId) {
+            val message = mutableUiState.value.messages.firstOrNull { it.id == messageId } ?: return
+            mutableUiState.value = mutableUiState.value.copy(replyTo = message)
+        }
+
+        private fun retryFailedMessage(messageId: MessageId) {
+            viewModelScope.launch {
+                when (retryMessageUseCase(messageId)) {
+                    is MessageRetryResult.Retried -> {
+                        emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.MessageRetryQueued))
+                    }
+
+                    MessageRetryResult.NotFound,
+                    MessageRetryResult.NotFailed,
+                    MessageRetryResult.PersistenceFailure,
+                    -> {
+                        emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.MessageRetryFailed))
+                    }
+                }
+            }
+        }
+
+        private fun openSafetyNumber() {
+            val contactId = mutableUiState.value.contactId ?: return
+            safetyNumberJob?.cancel()
+            mutableUiState.value =
+                mutableUiState.value.copy(
+                    isSafetyNumberVisible = true,
+                    safetyNumber =
+                        SafetyNumberUiState(
+                            isLoading = true,
+                            trustState = mutableUiState.value.contact?.trustState,
+                        ),
+                )
+            safetyNumberJob =
+                viewModelScope.launch {
+                    when (val result = loadSafetyNumberUseCase(contactId)) {
+                        is ContactSafetyNumberResult.Available -> {
+                            val fingerprintBytes = result.value.scannableFingerprintBytes
+                            val encoded =
+                                try {
+                                    Base64.getEncoder().withoutPadding().encodeToString(fingerprintBytes)
+                                } finally {
+                                    fingerprintBytes.fill(0)
+                                }
+                            val digits = result.value.digits.chunked(5)
+                            mutableUiState.value =
+                                mutableUiState.value.copy(
+                                    safetyNumber =
+                                        mutableUiState.value.safetyNumber.copy(
+                                            isLoading = false,
+                                            digits = digits,
+                                            qrPayloadBase64 = encoded,
+                                            error = if (digits.size == 12) null else SafetyNumberError.LoadFailed,
+                                        ),
+                                )
+                        }
+
+                        ContactSafetyNumberResult.IdentityUnavailable -> {
+                            mutableUiState.value =
+                                mutableUiState.value.copy(
+                                    safetyNumber =
+                                        mutableUiState.value.safetyNumber.copy(
+                                            isLoading = false,
+                                            error = SafetyNumberError.Unavailable,
+                                        ),
+                                )
+                        }
+
+                        ContactSafetyNumberResult.UnknownContact,
+                        ContactSafetyNumberResult.CryptographicFailure,
+                        -> {
+                            mutableUiState.value =
+                                mutableUiState.value.copy(
+                                    safetyNumber =
+                                        mutableUiState.value.safetyNumber.copy(
+                                            isLoading = false,
+                                            error = SafetyNumberError.LoadFailed,
+                                        ),
+                                )
+                        }
+                    }
+                }
+        }
+
+        private fun closeSafetyNumber() {
+            safetyNumberJob?.cancel()
+            mutableUiState.value =
+                mutableUiState.value.copy(
+                    isSafetyNumberVisible = false,
+                    safetyNumber = SafetyNumberUiState(trustState = mutableUiState.value.contact?.trustState),
+                )
+        }
+
+        @Suppress("ReturnCount")
+        private fun runSafetyNumberVerification() {
+            val state = mutableUiState.value
+            val contactId = state.contactId ?: return
+            val trustState = state.contact?.trustState ?: return
+            if (state.safetyNumber.isVerifying || trustState == ContactTrustState.PENDING_TOFU) return
+            mutableUiState.value =
+                state.copy(safetyNumber = state.safetyNumber.copy(isVerifying = true, error = null))
+            viewModelScope.launch {
+                when (verifySafetyNumberUseCase(contactId, trustState)) {
+                    VerifySafetyNumberResult.Verified -> {
+                        mutableUiState.value =
+                            mutableUiState.value.copy(
+                                safetyNumber =
+                                    mutableUiState.value.safetyNumber.copy(
+                                        isVerifying = false,
+                                        trustState = ContactTrustState.VERIFIED,
+                                    ),
+                            )
+                        emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.TrustVerified))
+                    }
+
+                    VerifySafetyNumberResult.NotReady -> {
+                        mutableUiState.value =
+                            mutableUiState.value.copy(
+                                safetyNumber =
+                                    mutableUiState.value.safetyNumber.copy(
+                                        isVerifying = false,
+                                        error = SafetyNumberError.Unavailable,
+                                    ),
+                            )
+                    }
+
+                    VerifySafetyNumberResult.Failed -> {
+                        mutableUiState.value =
+                            mutableUiState.value.copy(
+                                safetyNumber =
+                                    mutableUiState.value.safetyNumber.copy(
+                                        isVerifying = false,
+                                        error = SafetyNumberError.VerificationFailed,
+                                    ),
+                            )
+                        emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.TrustUpdateFailed))
+                    }
+                }
+            }
+        }
+
+        private fun acceptPendingIdentity() {
+            val state = mutableUiState.value
+            val contactId = state.contactId ?: return
+            if (state.contact?.trustState != ContactTrustState.CHANGED) return
+            mutableUiState.value =
+                state.copy(safetyNumber = state.safetyNumber.copy(isVerifying = true, error = null))
+            viewModelScope.launch {
+                when (acceptChangedIdentityUseCase(contactId)) {
+                    AcceptChangedIdentityResult.Accepted -> {
+                        mutableUiState.value =
+                            mutableUiState.value.copy(
+                                safetyNumber =
+                                    mutableUiState.value.safetyNumber.copy(
+                                        isVerifying = false,
+                                        trustState = ContactTrustState.TOFU,
+                                    ),
+                            )
+                        emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.TrustAccepted))
+                    }
+
+                    AcceptChangedIdentityResult.Failed -> {
+                        mutableUiState.value =
+                            mutableUiState.value.copy(
+                                safetyNumber =
+                                    mutableUiState.value.safetyNumber.copy(
+                                        isVerifying = false,
+                                        error = SafetyNumberError.VerificationFailed,
+                                    ),
+                            )
+                        emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.TrustUpdateFailed))
+                    }
+                }
+            }
+        }
+
+        private fun emitEvent(event: ConversationUiEvent) {
+            viewModelScope.launch { eventChannel.send(event) }
+        }
+
+        private fun List<Message>.chronological(): List<Message> =
+            sortedWith(compareBy<Message> { it.sentAtMillis }.thenBy { it.id.value })
+    }

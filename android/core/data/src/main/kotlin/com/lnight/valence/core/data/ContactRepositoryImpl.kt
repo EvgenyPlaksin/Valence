@@ -2,10 +2,13 @@ package com.lnight.valence.core.data
 
 import com.lnight.valence.core.common.Clock
 import com.lnight.valence.core.common.DispatcherProvider
+import com.lnight.valence.core.crypto.CryptoResult
 import com.lnight.valence.core.crypto.MailboxUuidMapper
+import com.lnight.valence.core.crypto.SafetyNumberFingerprintHasher
 import com.lnight.valence.core.database.ContactDeliveryKeyUpdateResult
 import com.lnight.valence.core.database.ContactInsertResult
 import com.lnight.valence.core.database.ContactKeyStorage
+import com.lnight.valence.core.database.ContactSafetyNumberVerificationStoreResult
 import com.lnight.valence.core.database.DatabaseOpenResult
 import com.lnight.valence.core.database.ImmutableBytes
 import com.lnight.valence.core.database.RegistrationState
@@ -16,10 +19,13 @@ import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactImportResult
 import com.lnight.valence.core.model.ContactInvitePreview
 import com.lnight.valence.core.model.ContactInvitePreviewResult
+import com.lnight.valence.core.model.ContactSafetyNumberResult
+import com.lnight.valence.core.model.ContactSafetyNumberVerificationResult
 import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.repository.ContactRepository
 import com.lnight.valence.core.model.repository.OutboundWorkScheduler
+import com.lnight.valence.core.model.repository.SessionRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -39,6 +45,9 @@ internal class ContactRepositoryImpl
         private val mailboxUuidMapper: MailboxUuidMapper,
         private val outboundWorkScheduler: OutboundWorkScheduler,
         private val quarantineReplayer: InboundQuarantineReplayer,
+        private val sessionRepository: SessionRepository,
+        private val fingerprintHasher: SafetyNumberFingerprintHasher,
+        private val contactOperations: ContactOperationCoordinator,
     ) : ContactRepository {
         override fun observeContacts(): Flow<List<Contact>> =
             flow {
@@ -114,6 +123,95 @@ internal class ContactRepositoryImpl
                 parsed.deliveryKey.fill(0)
             }
         }
+
+        @Suppress("CyclomaticComplexMethod", "LongMethod")
+        override suspend fun verifyTofuSafetyNumber(contactId: ContactId): ContactSafetyNumberVerificationResult =
+            contactOperations.withContactLock(contactId) {
+                when (val opened = databaseProvider.open()) {
+                    is DatabaseOpenResult.OpenFailed,
+                    DatabaseOpenResult.PassphraseUnavailable,
+                    -> {
+                        ContactSafetyNumberVerificationResult.PersistenceFailure
+                    }
+
+                    is DatabaseOpenResult.Opened -> {
+                        val database = opened.database
+                        val contact =
+                            withContext(dispatchers.io) {
+                                database.contactStore.getSecurityByContactId(contactId)
+                            } ?: return@withContactLock ContactSafetyNumberVerificationResult.UnknownContact
+                        if (contact.trustState != ContactTrustState.TOFU) {
+                            return@withContactLock ContactSafetyNumberVerificationResult.NotTofu
+                        }
+                        val expectedIdentityKey =
+                            contact.identityKey
+                                ?: return@withContactLock ContactSafetyNumberVerificationResult.IdentityUnavailable
+                        when (val safetyNumber = sessionRepository.safetyNumber(contactId)) {
+                            is ContactSafetyNumberResult.Available -> {
+                                val fingerprintBytes = safetyNumber.value.scannableFingerprintBytes
+                                val hashResult =
+                                    try {
+                                        withContext(dispatchers.default) {
+                                            fingerprintHasher.sha256(fingerprintBytes)
+                                        }
+                                    } finally {
+                                        fingerprintBytes.fill(0)
+                                    }
+                                when (hashResult) {
+                                    is CryptoResult.Failure -> {
+                                        ContactSafetyNumberVerificationResult.CryptographicFailure
+                                    }
+
+                                    is CryptoResult.Success -> {
+                                        val hashBytes = hashResult.value.copyBytes()
+                                        try {
+                                            when (
+                                                withContext(dispatchers.io) {
+                                                    database.contactStore.verifyTofuSafetyNumber(
+                                                        contactId = contactId,
+                                                        expectedIdentityKey = expectedIdentityKey,
+                                                        safetyNumberHash = ImmutableBytes(hashBytes),
+                                                    )
+                                                }
+                                            ) {
+                                                ContactSafetyNumberVerificationStoreResult.Verified -> {
+                                                    ContactSafetyNumberVerificationResult.Verified
+                                                }
+
+                                                ContactSafetyNumberVerificationStoreResult.NotTofu -> {
+                                                    ContactSafetyNumberVerificationResult.NotTofu
+                                                }
+
+                                                ContactSafetyNumberVerificationStoreResult.UnknownContact -> {
+                                                    ContactSafetyNumberVerificationResult.UnknownContact
+                                                }
+
+                                                ContactSafetyNumberVerificationStoreResult.IdentityChanged -> {
+                                                    ContactSafetyNumberVerificationResult.PersistenceFailure
+                                                }
+                                            }
+                                        } finally {
+                                            hashBytes.fill(0)
+                                        }
+                                    }
+                                }
+                            }
+
+                            ContactSafetyNumberResult.UnknownContact -> {
+                                ContactSafetyNumberVerificationResult.UnknownContact
+                            }
+
+                            ContactSafetyNumberResult.IdentityUnavailable -> {
+                                ContactSafetyNumberVerificationResult.IdentityUnavailable
+                            }
+
+                            ContactSafetyNumberResult.CryptographicFailure -> {
+                                ContactSafetyNumberVerificationResult.CryptographicFailure
+                            }
+                        }
+                    }
+                }
+            }
 
         private suspend fun importParsedInvite(
             parsed: ParsedContactInvite,

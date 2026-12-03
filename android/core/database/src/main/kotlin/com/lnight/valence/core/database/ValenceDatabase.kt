@@ -14,6 +14,7 @@ import com.lnight.valence.core.model.Outbox
 import com.lnight.valence.core.model.OutboxState
 import com.lnight.valence.core.model.repository.MessageEnqueueFailure
 import com.lnight.valence.core.model.repository.MessageEnqueueResult
+import com.lnight.valence.core.model.repository.MessageRetryResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.concurrent.TimeUnit
@@ -609,6 +610,9 @@ internal class ContactStoreImpl(
     override fun observeContacts(): Flow<List<Contact>> =
         dao.observeContacts().map { list -> list.map { mapper.toDomain(it) } }
 
+    override fun observeContact(contactId: ContactId): Flow<Contact?> =
+        dao.observeContact(contactId.value).map { it?.let(mapper::toDomain) }
+
     override suspend fun getContact(contactId: ContactId): Contact? =
         dao.getContact(contactId.value)?.let { mapper.toDomain(it) }
 
@@ -747,6 +751,36 @@ internal class ContactStoreImpl(
             }
         }
 
+    override suspend fun verifyTofuSafetyNumber(
+        contactId: ContactId,
+        expectedIdentityKey: ImmutableBytes,
+        safetyNumberHash: ImmutableBytes,
+    ): ContactSafetyNumberVerificationStoreResult =
+        roomDatabase.withTransaction {
+            val contact =
+                dao.getContact(contactId.value)
+                    ?: return@withTransaction ContactSafetyNumberVerificationStoreResult.UnknownContact
+            if (mapper.toContactTrustState(contact.trustState) != ContactTrustState.TOFU) {
+                return@withTransaction ContactSafetyNumberVerificationStoreResult.NotTofu
+            }
+            if (contact.identityKey?.contentEquals(expectedIdentityKey.copyBytes()) != true) {
+                return@withTransaction ContactSafetyNumberVerificationStoreResult.IdentityChanged
+            }
+            val updated =
+                dao.verifyTofuIdentity(
+                    contactId = contactId.value,
+                    expectedIdentityKey = expectedIdentityKey.copyBytes(),
+                    safetyNumberHash = safetyNumberHash.copyBytes(),
+                    tofuState = mapper.toStorageValue(ContactTrustState.TOFU),
+                    verifiedState = mapper.toStorageValue(ContactTrustState.VERIFIED),
+                )
+            if (updated == 1) {
+                ContactSafetyNumberVerificationStoreResult.Verified
+            } else {
+                ContactSafetyNumberVerificationStoreResult.IdentityChanged
+            }
+        }
+
     override suspend fun updateDeliveryKeyAndResumeOutbox(
         contactId: ContactId,
         deliveryKey: ImmutableBytes,
@@ -780,6 +814,12 @@ internal class ConversationStoreImpl(
 
     override fun observeConversation(conversationId: ConversationId): Flow<Conversation?> =
         dao.observeConversation(conversationId.value).map { it?.let { mapper.toDomain(it) } }
+
+    override fun observeConversationByContactId(contactId: ContactId): Flow<Conversation?> =
+        dao.observeConversationByContactId(contactId.value).map { it?.let(mapper::toDomain) }
+
+    override fun observeHasStaleDeliveryKey(contactId: ContactId): Flow<Boolean> =
+        dao.observeHasStaleDeliveryKey(contactId.value)
 
     override fun observeSummaries() = dao.observeSummaries().map { rows -> rows.map(summaryMapper::toDomain) }
 
@@ -867,6 +907,40 @@ internal class MessageStoreImpl(
 
     override suspend fun getMessage(messageId: MessageId): Message? =
         roomDatabase.messageDao().getMessage(messageId.value)?.let { messageMapper.toDomain(it) }
+
+    @Suppress("MagicNumber")
+    override suspend fun retryMessage(
+        messageId: MessageId,
+        nowMillis: Long,
+    ): MessageRetryResult =
+        roomDatabase.withTransaction {
+            val messageDao = roomDatabase.messageDao()
+            val message = messageDao.getMessage(messageId.value) ?: return@withTransaction MessageRetryResult.NotFound
+            if (message.status != MessageStatus.Failed.ordinal) {
+                return@withTransaction MessageRetryResult.NotFailed
+            }
+            val updated =
+                messageDao.retryFailedMessage(
+                    messageId = messageId.value,
+                    failedStatus = MessageStatus.Failed.ordinal,
+                    pendingStatus = MessageStatus.Pending.ordinal,
+                )
+            if (updated != 1) return@withTransaction MessageRetryResult.NotFailed
+            roomDatabase.outboxDao().insertOutbox(
+                OutboxEntity(
+                    messageId = message.messageId,
+                    envelopeBlob = null,
+                    attemptCount = 0,
+                    nextAttemptAtMillis = nowMillis,
+                    state = OutboxState.Ready.ordinal,
+                    expiresAtMillis = nowMillis + TimeUnit.DAYS.toMillis(30),
+                    lastErrorCode = null,
+                ),
+            )
+            MessageRetryResult.Retried(
+                messageMapper.toDomain(message.copy(status = MessageStatus.Pending.ordinal)),
+            )
+        }
 
     @Suppress("LongMethod", "CyclomaticComplexMethod", "ComplexCondition")
     override suspend fun commitInbound(commit: InboundMessageCommit): InboundCommitResult {

@@ -1,0 +1,777 @@
+@file:Suppress("MagicNumber")
+
+package com.lnight.valence.features.conversation.impl.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.Button
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lnight.valence.core.model.ContactTrustState
+import com.lnight.valence.core.model.Message
+import com.lnight.valence.core.model.MessageDirection
+import com.lnight.valence.core.model.MessageKind
+import com.lnight.valence.core.model.MessageStatus
+import com.lnight.valence.core.uitheme.components.ValenceAvatar
+import com.lnight.valence.core.uitheme.components.ValenceAvatarShape
+import com.lnight.valence.core.uitheme.components.ValencePastel
+import com.lnight.valence.core.uitheme.components.ValenceTrustPill
+import com.lnight.valence.core.uitheme.components.ValenceTrustState
+import com.lnight.valence.features.conversation.impl.R
+import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
+import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+@Suppress("LongMethod")
+fun ConversationScreen(
+    state: ConversationUiState,
+    onAction: (ConversationUiAction) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val contact = state.contact
+    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.fillMaxSize()) {
+            ConversationHeader(state, onAction)
+            if (contact?.trustState == ContactTrustState.CHANGED) {
+                IdentityChangedBanner(contact.displayName, onAction)
+            }
+            if (state.hasStaleDeliveryKey && contact?.trustState != ContactTrustState.CHANGED) {
+                StaleDeliveryKeyBanner(contact?.displayName.orEmpty(), onAction)
+            }
+            ConversationTimeline(
+                state = state,
+                onAction = onAction,
+                modifier = Modifier.weight(1f),
+            )
+            Composer(state, onAction)
+        }
+        AnimatedVisibility(
+            visible = state.isAttachmentSheetVisible,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            AttachmentSheet(onAction)
+        }
+        if (state.isSafetyNumberVisible) {
+            SafetyNumberSheet(
+                state = state,
+                onAction = onAction,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = state.isOverflowMenuVisible,
+            enter = fadeIn() + slideInVertically { -it },
+            exit = fadeOut() + slideOutVertically { -it },
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 64.dp, end = 10.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shadowElevation = 12.dp,
+            ) {
+                Column(Modifier.widthIn(min = 220.dp).padding(8.dp)) {
+                    OverflowMenuItem(
+                        label = stringResource(R.string.conversation_menu_verify),
+                        onClick = {
+                            onAction(ConversationUiAction.DismissOverflowMenu)
+                            onAction(ConversationUiAction.OpenSafetyNumber)
+                        },
+                    )
+                    OverflowMenuItem(
+                        label = stringResource(R.string.conversation_menu_mute),
+                        onClick = { onAction(ConversationUiAction.DismissOverflowMenu) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+@Suppress("LongMethod")
+private fun ConversationHeader(
+    state: ConversationUiState,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    val contact = state.contact
+    val trustState =
+        when (contact?.trustState) {
+            ContactTrustState.VERIFIED -> ValenceTrustState.Verified
+
+            ContactTrustState.CHANGED -> ValenceTrustState.Changed
+
+            ContactTrustState.PENDING_TOFU,
+            ContactTrustState.TOFU,
+            null,
+            -> ValenceTrustState.Unverified
+        }
+    Row(
+        modifier =
+            Modifier
+                .fillFillWidth()
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .height(64.dp)
+                .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HeaderIconButton(
+            text = "‹",
+            description = stringResource(R.string.conversation_back),
+            onClick = { onAction(ConversationUiAction.NavigateBack) },
+        )
+        Row(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .padding(horizontal = 6.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color.Transparent),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ValenceAvatar(
+                initials = initials(contact?.displayName),
+                shape = avatarShape(contact?.id?.value),
+                pastel = avatarPastel(contact?.id?.value),
+                size = 42.dp,
+                badge = null,
+            )
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(
+                    text = contact?.displayName.orEmpty(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Box(
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickableNoIndication {
+                                onAction(ConversationUiAction.OpenSafetyNumber)
+                            },
+                ) {
+                    ValenceTrustPill(trustState)
+                }
+            }
+        }
+        HeaderIconButton(
+            text = "⋮",
+            description = stringResource(R.string.conversation_more_options),
+            onClick = { onAction(ConversationUiAction.ToggleOverflowMenu) },
+        )
+    }
+}
+
+private fun Modifier.fillFillWidth(): Modifier = fillMaxWidth()
+
+@Composable
+@Suppress("UnusedParameter")
+private fun HeaderIconButton(
+    text: String,
+    description: String,
+    onClick: () -> Unit,
+) {
+    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
+        Text(text, fontSize = 26.sp)
+    }
+}
+
+@Composable
+private fun IdentityChangedBanner(
+    displayName: String,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = scheme.errorContainer,
+        contentColor = scheme.onErrorContainer,
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Text(
+                text = stringResource(R.string.conversation_identity_changed_title, displayName),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = stringResource(R.string.conversation_identity_changed_body),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Button(
+                onClick = { onAction(ConversationUiAction.OpenSafetyNumber) },
+                modifier = Modifier.padding(top = 10.dp),
+            ) {
+                Text(stringResource(R.string.conversation_verify_safety_number))
+            }
+        }
+    }
+}
+
+@Composable
+private fun StaleDeliveryKeyBanner(
+    displayName: String,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = scheme.secondaryContainer,
+        contentColor = scheme.onSecondaryContainer,
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Text(
+                text = stringResource(R.string.conversation_delivery_key_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = stringResource(R.string.conversation_delivery_key_body, displayName),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Button(
+                onClick = { onAction(ConversationUiAction.OpenAddContact) },
+                modifier = Modifier.padding(top = 10.dp),
+            ) {
+                Text(stringResource(R.string.conversation_update_invite))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConversationTimeline(
+    state: ConversationUiState,
+    onAction: (ConversationUiAction) -> Unit,
+    modifier: Modifier,
+) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(state.messages.size) {
+        if (state.messages.isNotEmpty()) {
+            listState.animateScrollToItem(state.messages.lastIndex)
+        }
+    }
+    LazyColumn(
+        state = listState,
+        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        item {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Text(
+                        text = stringResource(R.string.conversation_today_encrypted),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+        }
+        if (state.messages.isEmpty()) {
+            item {
+                Text(
+                    text = stringResource(R.string.conversation_no_messages),
+                    modifier = Modifier.fillMaxWidth().padding(top = 32.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        items(state.messages, key = { it.id.value }) { message ->
+            MessageBubble(message, state, onAction)
+        }
+    }
+}
+
+@Composable
+@Suppress("LongMethod")
+private fun MessageBubble(
+    message: Message,
+    state: ConversationUiState,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    var drag by remember { mutableFloatStateOf(0f) }
+    val bubbleColor =
+        if (message.direction == MessageDirection.Outbound) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        }
+    val contentColor =
+        if (message.direction == MessageDirection.Outbound) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        }
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 2.dp)
+                .pointerInput(message.id) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            if (drag >= 56f) onAction(ConversationUiAction.StartReply(message.id))
+                            drag = 0f
+                        },
+                        onHorizontalDrag = { _, delta ->
+                            drag = (drag + delta).coerceIn(0f, 72f)
+                        },
+                    )
+                },
+        horizontalArrangement =
+            if (message.direction == MessageDirection.Outbound) Arrangement.End else Arrangement.Start,
+    ) {
+        Surface(
+            modifier =
+                Modifier
+                    .widthIn(max = 300.dp)
+                    .border(
+                        width = if (message.status == MessageStatus.Failed) 1.5.dp else 0.dp,
+                        color =
+                            if (message.status == MessageStatus.Failed) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                Color.Transparent
+                            },
+                        shape = RoundedCornerShape(20.dp),
+                    ),
+            shape = RoundedCornerShape(20.dp),
+            color = bubbleColor,
+            contentColor = contentColor,
+        ) {
+            Column(Modifier.padding(start = 14.dp, top = 9.dp, end = 14.dp, bottom = 7.dp)) {
+                val reply = state.messages.firstOrNull { it.id == message.replyToId }
+                if (reply != null) {
+                    QuotedReply(reply)
+                }
+                if (message.kind == MessageKind.Attachment) {
+                    AttachmentCard(message)
+                } else {
+                    Text(
+                        text = message.body.orEmpty(),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontSize = 15.sp,
+                    )
+                }
+                Row(
+                    modifier = Modifier.align(Alignment.End).padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = formatTime(message.sentAtMillis),
+                        fontSize = 11.sp,
+                        color = contentColor.copy(alpha = 0.75f),
+                    )
+                    if (message.direction == MessageDirection.Outbound) {
+                        StatusIcon(message.status)
+                    }
+                }
+                if (message.status == MessageStatus.Failed) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .padding(top = 4.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickableNoIndication {
+                                    onAction(ConversationUiAction.RetryMessage(message.id))
+                                }.padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text("!", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                        Text(
+                            text = stringResource(R.string.conversation_retry_message),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuotedReply(reply: Message) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.18f),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+    ) {
+        Column(
+            Modifier
+                .border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+            Text(
+                text =
+                    if (reply.direction == MessageDirection.Outbound) {
+                        stringResource(R.string.conversation_you)
+                    } else {
+                        stringResource(R.string.conversation_bond_contact, "")
+                    },
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = reply.body.orEmpty(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontSize = 13.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AttachmentCard(message: Message) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Surface(
+            modifier = Modifier.size(44.dp),
+            shape = RoundedCornerShape(14.dp),
+            color = scheme.onPrimaryContainer.copy(alpha = 0.14f),
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("PDF", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Column {
+            Text(
+                text = message.body ?: "attachment",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = stringResource(R.string.conversation_file_size),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatusIcon(status: MessageStatus) {
+    val text =
+        when (status) {
+            MessageStatus.Pending -> "◷"
+
+            MessageStatus.Sent -> "✓"
+
+            MessageStatus.Delivered,
+            MessageStatus.Read,
+            -> "✓✓"
+
+            MessageStatus.Failed -> "!"
+        }
+    Text(
+        text = text,
+        fontSize = 15.sp,
+        color =
+            if (status == MessageStatus.Delivered || status == MessageStatus.Read) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
+            },
+        fontWeight = FontWeight.Bold,
+    )
+}
+
+@Composable
+@Suppress("LongMethod")
+private fun Composer(
+    state: ConversationUiState,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    val textState = rememberTextFieldState(state.composerText)
+    LaunchedEffect(state.composerText) {
+        if (textState.text.toString() != state.composerText) {
+            textState.edit { replace(0, length, state.composerText) }
+        }
+    }
+    LaunchedEffect(textState.text) {
+        val value = textState.text.toString()
+        if (value != state.composerText) onAction(ConversationUiAction.UpdateComposerText(value))
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    ) {
+        AnimatedVisibility(
+            visible = state.replyTo != null,
+            enter = slideInVertically(spring(stiffness = Spring.StiffnessLow)) { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+        ) {
+            state.replyTo?.let { reply ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Row(
+                        Modifier.padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text =
+                                    stringResource(
+                                        R.string.conversation_reply_to_contact,
+                                        if (reply.direction == MessageDirection.Outbound) {
+                                            stringResource(R.string.conversation_you)
+                                        } else {
+                                            state.contact?.displayName.orEmpty()
+                                        },
+                                    ),
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                            )
+                            Text(
+                                text = reply.body.orEmpty(),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontSize = 13.sp,
+                            )
+                        }
+                        HeaderIconButton(
+                            text = "×",
+                            description = stringResource(R.string.conversation_cancel_reply),
+                            onClick = { onAction(ConversationUiAction.ClearReply) },
+                        )
+                    }
+                }
+            }
+        }
+        Surface(
+            modifier = Modifier.fillMaxWidth().height(60.dp),
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Row(
+                Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                HeaderIconButton(
+                    text = "+",
+                    description = stringResource(R.string.conversation_add_attachment),
+                    onClick = { onAction(ConversationUiAction.ToggleAttachmentSheet) },
+                )
+                BasicTextField(
+                    state = textState,
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                    enabled = !state.isMessagingPaused,
+                    textStyle =
+                        androidx.compose.ui.text.TextStyle(
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 16.sp,
+                        ),
+                )
+                HeaderIconButton(
+                    text = "→",
+                    description = stringResource(R.string.conversation_send),
+                    onClick = { onAction(ConversationUiAction.SendMessage) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverflowMenuItem(
+    label: String,
+    onClick: () -> Unit,
+) {
+    androidx.compose.foundation.layout.Box(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickableNoIndication(onClick)
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+    ) {
+        Text(label)
+    }
+}
+
+@Composable
+private fun AttachmentSheet(onAction: (ConversationUiAction) -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .size(width = 36.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(MaterialTheme.colorScheme.outlineVariant),
+            )
+            Text(
+                text = stringResource(R.string.conversation_attachment_sheet_title),
+                modifier = Modifier.padding(top = 18.dp, bottom = 16.dp),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                AttachmentTile("▧", R.string.conversation_gallery, onAction)
+                AttachmentTile("◉", R.string.conversation_camera, onAction)
+                AttachmentTile("▤", R.string.conversation_file, onAction)
+            }
+            Text(
+                text = stringResource(R.string.conversation_attachment_note),
+                modifier = Modifier.padding(top = 16.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RowScope.AttachmentTile(
+    icon: String,
+    labelResource: Int,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    Column(
+        modifier =
+            Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(24.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .clickableNoIndication {
+                    onAction(ConversationUiAction.AttachmentOptionSelected)
+                }.padding(vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(icon, fontSize = 24.sp)
+        Text(
+            text = stringResource(labelResource),
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+internal fun initials(displayName: String?): String =
+    displayName
+        ?.trim()
+        ?.split("\\s+".toRegex())
+        ?.take(2)
+        ?.joinToString("") {
+            it
+                .firstOrNull()
+                ?.uppercaseChar()
+                ?.toString()
+                .orEmpty()
+        }.orEmpty()
+
+internal fun avatarShape(key: String?): ValenceAvatarShape =
+    when (key?.hashCode()?.mod(5)) {
+        0 -> ValenceAvatarShape.Clover
+        1 -> ValenceAvatarShape.Squircle
+        2 -> ValenceAvatarShape.Diamond
+        3 -> ValenceAvatarShape.Pill
+        else -> ValenceAvatarShape.Cookie
+    }
+
+internal fun avatarPastel(key: String?): ValencePastel =
+    when (key?.hashCode()?.mod(5)) {
+        0 -> ValencePastel.Periwinkle
+        1 -> ValencePastel.Mint
+        2 -> ValencePastel.Coral
+        3 -> ValencePastel.Amber
+        else -> ValencePastel.Lavender
+    }
+
+private fun formatTime(sentAtMillis: Long): String =
+    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(sentAtMillis))
+
+private fun Modifier.clickableNoIndication(onClick: () -> Unit): Modifier =
+    clickable(
+        interactionSource = MutableInteractionSource(),
+        indication = null,
+        onClick = onClick,
+    )

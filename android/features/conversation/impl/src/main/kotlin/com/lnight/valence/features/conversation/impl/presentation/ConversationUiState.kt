@@ -1,0 +1,112 @@
+package com.lnight.valence.features.conversation.impl.presentation
+
+import com.lnight.valence.core.model.Contact
+import com.lnight.valence.core.model.ContactId
+import com.lnight.valence.core.model.ContactTrustState
+import com.lnight.valence.core.model.Message
+import com.lnight.valence.core.model.MessageId
+
+data class ConversationUiState(
+    val contactId: ContactId? = null,
+    val contact: Contact? = null,
+    val messages: List<Message> = emptyList(),
+    val hasStaleDeliveryKey: Boolean = false,
+    val composerText: String = "",
+    val replyTo: Message? = null,
+    val isLoading: Boolean = false,
+    val isSending: Boolean = false,
+    val isAttachmentSheetVisible: Boolean = false,
+    val isOverflowMenuVisible: Boolean = false,
+    val isSafetyNumberVisible: Boolean = false,
+    val safetyNumber: SafetyNumberUiState = SafetyNumberUiState(),
+    val error: ConversationError? = null,
+) {
+    val isMessagingPaused: Boolean
+        get() = hasStaleDeliveryKey || contact?.trustState == ContactTrustState.CHANGED
+}
+
+data class SafetyNumberUiState(
+    val isLoading: Boolean = false,
+    val digits: List<String> = emptyList(),
+    val qrPayloadBase64: String? = null,
+    val trustState: ContactTrustState? = null,
+    val isVerifying: Boolean = false,
+    val error: SafetyNumberError? = null,
+)
+
+enum class ConversationError {
+    LoadFailed,
+    SendFailed,
+}
+
+enum class SafetyNumberError {
+    Unavailable,
+    LoadFailed,
+    VerificationFailed,
+}
+
+sealed interface ConversationUiAction {
+    data class Load(
+        val contactId: ContactId,
+    ) : ConversationUiAction
+
+    data object NavigateBack : ConversationUiAction
+
+    data object OpenSafetyNumber : ConversationUiAction
+
+    data object CloseSafetyNumber : ConversationUiAction
+
+    data object VerifySafetyNumber : ConversationUiAction
+
+    data object AcceptChangedIdentity : ConversationUiAction
+
+    data object OpenAddContact : ConversationUiAction
+
+    data object ToggleAttachmentSheet : ConversationUiAction
+
+    data object DismissAttachmentSheet : ConversationUiAction
+
+    data object AttachmentOptionSelected : ConversationUiAction
+
+    data object ToggleOverflowMenu : ConversationUiAction
+
+    data object DismissOverflowMenu : ConversationUiAction
+
+    data class UpdateComposerText(
+        val value: String,
+    ) : ConversationUiAction
+
+    data object SendMessage : ConversationUiAction
+
+    data class StartReply(
+        val messageId: MessageId,
+    ) : ConversationUiAction
+
+    data object ClearReply : ConversationUiAction
+
+    data class RetryMessage(
+        val messageId: MessageId,
+    ) : ConversationUiAction
+
+    data object DismissError : ConversationUiAction
+}
+
+sealed interface ConversationUiEvent {
+    data object NavigateBack : ConversationUiEvent
+
+    data object OpenAddContactInPaste : ConversationUiEvent
+
+    data class ShowSnackbar(
+        val message: ConversationSnackbar,
+    ) : ConversationUiEvent
+}
+
+enum class ConversationSnackbar {
+    MessageQueued,
+    MessageRetryQueued,
+    MessageRetryFailed,
+    AttachmentPickerDeferred,
+    TrustVerified,
+    TrustAccepted,
+    TrustUpdateFailed,
+}

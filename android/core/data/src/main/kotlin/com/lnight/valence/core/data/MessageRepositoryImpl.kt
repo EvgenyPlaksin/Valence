@@ -1,5 +1,6 @@
 package com.lnight.valence.core.data
 
+import com.lnight.valence.core.common.Clock
 import com.lnight.valence.core.common.DispatcherProvider
 import com.lnight.valence.core.database.DatabaseOpenResult
 import com.lnight.valence.core.database.ValenceDatabaseProvider
@@ -9,6 +10,7 @@ import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.repository.MessageEnqueueResult
 import com.lnight.valence.core.model.repository.MessageRepository
+import com.lnight.valence.core.model.repository.MessageRetryResult
 import com.lnight.valence.core.model.repository.OutboundWorkScheduler
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
@@ -24,6 +26,7 @@ internal class MessageRepositoryImpl
         private val databaseProvider: ValenceDatabaseProvider,
         private val scheduler: OutboundWorkScheduler,
         private val dispatchers: DispatcherProvider,
+        private val clock: Clock,
     ) : MessageRepository {
         override suspend fun enqueue(
             contactId: ContactId,
@@ -45,6 +48,13 @@ internal class MessageRepositoryImpl
         override suspend fun findMessage(messageId: MessageId): Message? =
             withContext(dispatchers.io) {
                 openDatabase().messageStore.getMessage(messageId)
+            }
+
+        override suspend fun retryMessage(messageId: MessageId): MessageRetryResult =
+            withContext(dispatchers.io) {
+                openDatabase().messageStore.retryMessage(messageId, clock.nowMillis()).also { result ->
+                    if (result is MessageRetryResult.Retried) scheduler.scheduleNow()
+                }
             }
 
         private suspend fun openDatabase() =

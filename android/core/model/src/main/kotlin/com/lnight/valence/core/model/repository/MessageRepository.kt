@@ -15,6 +15,20 @@ interface MessageRepository {
     fun observeMessages(conversationId: ConversationId): Flow<List<Message>>
 
     suspend fun findMessage(messageId: MessageId): Message?
+
+    suspend fun retryMessage(messageId: MessageId): MessageRetryResult = MessageRetryResult.NotFound
+}
+
+sealed interface MessageRetryResult {
+    data class Retried(
+        val message: Message,
+    ) : MessageRetryResult
+
+    data object NotFound : MessageRetryResult
+
+    data object NotFailed : MessageRetryResult
+
+    data object PersistenceFailure : MessageRetryResult
 }
 
 sealed interface MessageEnqueueResult {

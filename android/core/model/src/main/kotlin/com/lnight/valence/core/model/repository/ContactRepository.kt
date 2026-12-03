@@ -4,6 +4,7 @@ import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactImportResult
 import com.lnight.valence.core.model.ContactInvitePreviewResult
+import com.lnight.valence.core.model.ContactSafetyNumberVerificationResult
 import kotlinx.coroutines.flow.Flow
 
 interface ContactRepository {
@@ -17,4 +18,7 @@ interface ContactRepository {
         invite: String,
         displayNameOverride: String? = null,
     ): ContactImportResult
+
+    suspend fun verifyTofuSafetyNumber(contactId: ContactId): ContactSafetyNumberVerificationResult =
+        ContactSafetyNumberVerificationResult.PersistenceFailure
 }

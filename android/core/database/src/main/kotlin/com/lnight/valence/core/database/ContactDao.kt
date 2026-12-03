@@ -7,12 +7,16 @@ import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
 @Dao
+@Suppress("TooManyFunctions")
 internal interface ContactDao {
     @Query("SELECT * FROM contact ORDER BY display_name ASC")
     fun observeContacts(): Flow<List<ContactEntity>>
 
     @Query("SELECT * FROM contact WHERE contact_id = :contactId")
     suspend fun getContact(contactId: String): ContactEntity?
+
+    @Query("SELECT * FROM contact WHERE contact_id = :contactId")
+    fun observeContact(contactId: String): Flow<ContactEntity?>
 
     @Query("SELECT * FROM contact WHERE mailbox_id = :mailboxId")
     suspend fun getContactByMailboxId(mailboxId: String): ContactEntity?
@@ -71,6 +75,22 @@ internal interface ContactDao {
         trustState: Int,
         safetyNumberHash: ByteArray?,
         changedState: Int,
+    ): Int
+
+    @Query(
+        """
+        UPDATE contact
+        SET trust_state = :verifiedState, safety_number_hash = :safetyNumberHash
+        WHERE contact_id = :contactId AND trust_state = :tofuState
+            AND identity_key = :expectedIdentityKey
+        """,
+    )
+    suspend fun verifyTofuIdentity(
+        contactId: String,
+        expectedIdentityKey: ByteArray,
+        safetyNumberHash: ByteArray,
+        tofuState: Int,
+        verifiedState: Int,
     ): Int
 
     @Query(
