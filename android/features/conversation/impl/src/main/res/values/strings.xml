@@ -43,6 +43,8 @@
     <string name="conversation_safety_tofu">Not Yet Verified · TOFU</string>
     <string name="conversation_safety_changed">Identity Key Changed — Verify Carefully</string>
     <string name="conversation_safety_verified">Verified</string>
+    <string name="conversation_header_trust_unverified">Unverified · Tap to verify</string>
+    <string name="conversation_header_trust_changed">Identity changed · Tap to verify</string>
     <string name="conversation_mark_verified">Mark as Verified</string>
     <string name="conversation_accept_without_verifying">Accept Without Verifying</string>
     <string name="conversation_safety_unavailable">Safety number is unavailable until a verified identity is established.</string>

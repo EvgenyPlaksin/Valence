@@ -69,8 +69,6 @@ import com.lnight.valence.core.model.MessageStatus
 import com.lnight.valence.core.uitheme.components.ValenceAvatar
 import com.lnight.valence.core.uitheme.components.ValenceAvatarShape
 import com.lnight.valence.core.uitheme.components.ValencePastel
-import com.lnight.valence.core.uitheme.components.ValenceTrustPill
-import com.lnight.valence.core.uitheme.components.ValenceTrustState
 import com.lnight.valence.features.conversation.impl.R
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
@@ -195,17 +193,7 @@ private fun ConversationHeader(
     onAction: (ConversationUiAction) -> Unit,
 ) {
     val contact = state.contact
-    val trustState =
-        when (contact?.trustState) {
-            ContactTrustState.VERIFIED -> ValenceTrustState.Verified
-
-            ContactTrustState.CHANGED -> ValenceTrustState.Changed
-
-            ContactTrustState.PENDING_TOFU,
-            ContactTrustState.TOFU,
-            null,
-            -> ValenceTrustState.Unverified
-        }
+    val trustState = contact?.trustState
     Row(
         modifier =
             Modifier
@@ -243,6 +231,7 @@ private fun ConversationHeader(
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Box(
                     modifier =
@@ -252,7 +241,7 @@ private fun ConversationHeader(
                                 onAction(ConversationUiAction.OpenSafetyNumber)
                             },
                 ) {
-                    ValenceTrustPill(trustState)
+                    ConversationTrustPill(trustState, ConversationTrustPillStyle.Header)
                 }
             }
         }

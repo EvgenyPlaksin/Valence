@@ -21,12 +21,17 @@ internal enum class ConversationIcon {
     Done,
     DoneAll,
     Error,
+    Extension,
     File,
     Gallery,
+    GppBad,
+    GppMaybe,
     More,
     Refresh,
     Send,
     Schedule,
+    Shield,
+    TrustVerified,
     VerifiedCheck,
 }
 
@@ -35,6 +40,7 @@ internal fun ConversationIcon(
     icon: ConversationIcon,
     tint: Color,
     modifier: Modifier = Modifier,
+    background: Color? = null,
 ) {
     Canvas(modifier) {
         val scaleX = size.width / 24f
@@ -44,10 +50,15 @@ internal fun ConversationIcon(
                 ConversationIcon.Add,
                 ConversationIcon.ArrowBack,
                 ConversationIcon.Close,
+                ConversationIcon.Extension,
+                ConversationIcon.GppBad,
+                ConversationIcon.GppMaybe,
                 ConversationIcon.More,
                 ConversationIcon.Send,
+                ConversationIcon.Shield,
+                ConversationIcon.TrustVerified,
                 ConversationIcon.VerifiedCheck,
-                -> drawActionIcon(icon, tint)
+                -> drawActionIcon(icon, tint, background)
 
                 ConversationIcon.Camera,
                 ConversationIcon.File,
@@ -68,6 +79,7 @@ internal fun ConversationIcon(
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawActionIcon(
     icon: ConversationIcon,
     tint: Color,
+    background: Color?,
 ) {
     when (icon) {
         ConversationIcon.Add -> {
@@ -101,9 +113,27 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawActionIcon(
             drawLine(tint, Offset(9.5f, 17.5f), Offset(19.5f, 6.5f), strokeWidth = 2.4f)
         }
 
-        else -> {
-            Unit
+        ConversationIcon.Extension -> {
+            drawExtension(tint)
         }
+
+        ConversationIcon.GppBad -> {
+            drawShieldMark(tint, background, false)
+        }
+
+        ConversationIcon.GppMaybe -> {
+            drawShieldMark(tint, background, true)
+        }
+
+        ConversationIcon.Shield -> {
+            drawShield(tint)
+        }
+
+        ConversationIcon.TrustVerified -> {
+            drawShieldCheck(tint, background)
+        }
+
+        else -> {}
     }
 }
 
@@ -112,10 +142,19 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawAttachmentIcon(
     tint: Color,
 ) {
     when (icon) {
-        ConversationIcon.Camera -> drawCamera(tint)
-        ConversationIcon.File -> drawFile(tint)
-        ConversationIcon.Gallery -> drawGallery(tint)
-        else -> Unit
+        ConversationIcon.Camera -> {
+            drawCamera(tint)
+        }
+
+        ConversationIcon.File -> {
+            drawFile(tint)
+        }
+
+        ConversationIcon.Gallery -> {
+            drawGallery(tint)
+        }
+
+        else -> {}
     }
 }
 
@@ -124,12 +163,27 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMessageIcon(
     tint: Color,
 ) {
     when (icon) {
-        ConversationIcon.Done -> drawDone(tint)
-        ConversationIcon.DoneAll -> drawDoneAll(tint)
-        ConversationIcon.Error -> drawError(tint)
-        ConversationIcon.Refresh -> drawRefresh(tint)
-        ConversationIcon.Schedule -> drawSchedule(tint)
-        else -> Unit
+        ConversationIcon.Done -> {
+            drawDone(tint)
+        }
+
+        ConversationIcon.DoneAll -> {
+            drawDoneAll(tint)
+        }
+
+        ConversationIcon.Error -> {
+            drawError(tint)
+        }
+
+        ConversationIcon.Refresh -> {
+            drawRefresh(tint)
+        }
+
+        ConversationIcon.Schedule -> {
+            drawSchedule(tint)
+        }
+
+        else -> {}
     }
 }
 
@@ -178,23 +232,110 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawError(tint: Col
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRefresh(tint: Color) {
-    drawArc(
-        color = tint,
-        startAngle = 45f,
-        sweepAngle = 285f,
-        useCenter = false,
-        topLeft = Offset(3f, 3f),
-        size = Size(18f, 18f),
-        style = Stroke(width = 2f),
-    )
-    val arrow =
+    val path =
         Path().apply {
-            moveTo(18.5f, 2.5f)
-            lineTo(21.5f, 3.5f)
-            lineTo(19.5f, 6.5f)
+            moveTo(17.65f, 6.35f)
+            cubicTo(16.2f, 4.9f, 14.21f, 4f, 12f, 4f)
+            cubicTo(7.58f, 4f, 4f, 7.58f, 4f, 12f)
+            cubicTo(4f, 16.42f, 7.58f, 20f, 12f, 20f)
+            cubicTo(16.08f, 20f, 19.45f, 16.94f, 19.93f, 13f)
+            lineTo(17.9f, 13f)
+            cubicTo(17.43f, 15.83f, 14.99f, 18f, 12f, 18f)
+            cubicTo(8.69f, 18f, 6f, 15.31f, 6f, 12f)
+            cubicTo(6f, 8.69f, 8.69f, 6f, 12f, 6f)
+            cubicTo(13.66f, 6f, 15.14f, 6.69f, 16.22f, 7.78f)
+            lineTo(13f, 11f)
+            lineTo(20f, 11f)
+            lineTo(20f, 4f)
             close()
         }
-    drawPath(arrow, tint)
+    drawPath(path, tint)
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawExtension(tint: Color) {
+    val path =
+        Path().apply {
+            moveTo(20.5f, 11f)
+            lineTo(19f, 11f)
+            lineTo(19f, 7f)
+            cubicTo(19f, 5.9f, 18.1f, 5f, 17f, 5f)
+            lineTo(13f, 5f)
+            lineTo(13f, 3.5f)
+            cubicTo(13f, 2.12f, 11.88f, 1f, 10.5f, 1f)
+            cubicTo(9.12f, 1f, 8f, 2.12f, 8f, 3.5f)
+            lineTo(8f, 5f)
+            lineTo(4f, 5f)
+            cubicTo(2.9f, 5f, 2f, 5.9f, 2f, 7f)
+            lineTo(2f, 10.8f)
+            lineTo(3.5f, 10.8f)
+            cubicTo(4.88f, 10.8f, 6f, 11.92f, 6f, 13.3f)
+            cubicTo(6f, 14.68f, 4.88f, 15.8f, 3.5f, 15.8f)
+            lineTo(2f, 15.8f)
+            lineTo(2f, 19f)
+            cubicTo(2f, 20.1f, 2.9f, 21f, 4f, 21f)
+            lineTo(7f, 21f)
+            lineTo(7f, 19.5f)
+            cubicTo(7f, 18.12f, 8.12f, 17f, 9.5f, 17f)
+            cubicTo(10.88f, 17f, 12f, 18.12f, 12f, 19.5f)
+            lineTo(12f, 21f)
+            lineTo(17f, 21f)
+            cubicTo(18.1f, 21f, 19f, 20.1f, 19f, 19f)
+            lineTo(19f, 16f)
+            lineTo(20.5f, 16f)
+            cubicTo(21.88f, 16f, 23f, 14.88f, 23f, 13.5f)
+            cubicTo(23f, 12.12f, 21.88f, 11f, 20.5f, 11f)
+            close()
+        }
+    drawPath(path, tint)
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawShield(tint: Color) {
+    val shield =
+        Path().apply {
+            moveTo(12f, 1f)
+            lineTo(3f, 5f)
+            lineTo(3f, 11f)
+            cubicTo(3f, 16.55f, 6.84f, 21.74f, 12f, 23f)
+            cubicTo(17.16f, 21.74f, 21f, 16.55f, 21f, 11f)
+            lineTo(21f, 5f)
+            close()
+        }
+    drawPath(shield, tint)
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawShieldCheck(
+    tint: Color,
+    background: Color?,
+) {
+    drawShield(tint)
+    val checkColor = background ?: Color.Transparent
+    val check =
+        Path().apply {
+            moveTo(10f, 16f)
+            lineTo(6f, 12f)
+            lineTo(7.4f, 10.6f)
+            lineTo(10f, 13.2f)
+            lineTo(16.6f, 6.6f)
+            lineTo(18f, 8f)
+            close()
+        }
+    drawPath(check, checkColor)
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawShieldMark(
+    tint: Color,
+    background: Color?,
+    isWarning: Boolean,
+) {
+    drawShield(tint)
+    val markColor = background ?: Color.Transparent
+    if (isWarning) {
+        drawLine(markColor, Offset(12f, 7f), Offset(12f, 13f), strokeWidth = 2.4f)
+        drawCircle(markColor, radius = 1.2f, center = Offset(12f, 17f))
+    } else {
+        drawLine(markColor, Offset(8f, 9f), Offset(16f, 17f), strokeWidth = 2.2f)
+        drawLine(markColor, Offset(16f, 9f), Offset(8f, 17f), strokeWidth = 2.2f)
+    }
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSchedule(tint: Color) {

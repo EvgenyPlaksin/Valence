@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,28 +40,34 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.uitheme.LocalValenceThemeColors
+import com.lnight.valence.core.uitheme.ValenceScallop6Shape
 import com.lnight.valence.core.uitheme.components.ValenceAvatar
 import com.lnight.valence.core.uitheme.components.ValenceAvatarShape
 import com.lnight.valence.core.uitheme.components.ValenceDigitTile
 import com.lnight.valence.core.uitheme.components.ValencePastel
-import com.lnight.valence.core.uitheme.components.ValenceTrustPill
-import com.lnight.valence.core.uitheme.components.ValenceTrustState
 import com.lnight.valence.features.conversation.impl.R
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
+
+private val qrDotColor = Color(0xFF17151A)
+private val qrEyeColor = Color(0xFF2915D9)
 
 @Composable
 @Suppress("LongMethod")
@@ -174,29 +181,7 @@ private fun AvatarBond(
             pastel = ValencePastel.Periwinkle,
             size = 60.dp,
         )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Box(Modifier.size(6.dp).clip(CircleShape).background(scheme.primary.copy(alpha = 0.45f)))
-            Surface(
-                modifier = Modifier.size(40.dp),
-                shape = CircleShape,
-                color =
-                    if (trustState == ContactTrustState.VERIFIED) {
-                        themeColors.success
-                    } else {
-                        scheme.surfaceContainerHighest
-                    },
-                contentColor =
-                    if (trustState == ContactTrustState.VERIFIED) {
-                        themeColors.onSuccess
-                    } else {
-                        scheme.primary
-                    },
-            ) {}
-            Box(Modifier.size(6.dp).clip(CircleShape).background(scheme.primary.copy(alpha = 0.45f)))
-        }
+        BondLink(trustState)
         ValenceAvatar(
             initials = initials(state.contact?.displayName),
             shape = avatarShape(state.contact?.id?.value),
@@ -207,15 +192,37 @@ private fun AvatarBond(
 }
 
 @Composable
-private fun SafetyTrustPill(trustState: ContactTrustState?) {
-    val mapped =
-        when (trustState) {
-            ContactTrustState.VERIFIED -> ValenceTrustState.Verified
-            ContactTrustState.CHANGED -> ValenceTrustState.Changed
-            else -> ValenceTrustState.Unverified
+private fun BondLink(trustState: ContactTrustState?) {
+    val scheme = MaterialTheme.colorScheme
+    val themeColors = LocalValenceThemeColors.current
+    val verified = trustState == ContactTrustState.VERIFIED
+    val iconColor = if (verified) themeColors.onSuccess else scheme.primary
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(Modifier.size(6.dp).clip(CircleShape).background(scheme.primary.copy(alpha = 0.45f)))
+        Surface(
+            modifier = Modifier.size(40.dp),
+            shape = ValenceScallop6Shape,
+            color = if (verified) themeColors.success else scheme.surfaceContainerHighest,
+            contentColor = iconColor,
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                ConversationIcon(
+                    icon = ConversationIcon.Extension,
+                    tint = iconColor,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
         }
-    ValenceTrustPill(mapped)
+        Box(Modifier.size(6.dp).clip(CircleShape).background(scheme.primary.copy(alpha = 0.45f)))
+    }
 }
+
+@Composable
+private fun SafetyTrustPill(trustState: ContactTrustState?) =
+    ConversationTrustPill(trustState, ConversationTrustPillStyle.SafetyNumber)
 
 @Composable
 private fun SafetyQrCard(state: ConversationUiState) {
@@ -231,7 +238,14 @@ private fun SafetyQrCard(state: ConversationUiState) {
             contentAlignment = Alignment.Center,
         ) {
             Surface(
-                modifier = Modifier.size(212.dp),
+                modifier =
+                    Modifier
+                        .size(224.dp)
+                        .border(
+                            width = 6.dp,
+                            color = qrEyeColor.copy(alpha = 0.24f),
+                            shape = RoundedCornerShape(36.dp),
+                        ).padding(6.dp),
                 shape = RoundedCornerShape(30.dp),
                 color = Color(0xFFF7F2F6),
             ) {
@@ -254,11 +268,17 @@ private fun SafetyQr(payloadBase64: String) {
         stringResource(R.string.conversation_safety_qr_description, "")
     val matrix =
         remember(payloadBase64) {
+            val hints =
+                mapOf(
+                    EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
+                    EncodeHintType.MARGIN to 0,
+                )
             QRCodeWriter().encode(
                 "VALENCE-SN:v1:$payloadBase64",
                 BarcodeFormat.QR_CODE,
-                512,
-                512,
+                1,
+                1,
+                hints,
             )
         }
     Canvas(
@@ -275,32 +295,66 @@ private fun SafetyQr(payloadBase64: String) {
                 width = size.width / matrix.width,
                 height = size.height / matrix.height,
             )
-        drawSafetyMatrix(matrix, moduleSize)
+        drawSafetyMatrix(matrix, moduleSize, qrDotColor, qrEyeColor)
     }
 }
 
 private fun DrawScope.drawSafetyMatrix(
     matrix: com.google.zxing.common.BitMatrix,
     moduleSize: Size,
+    dotColor: Color,
+    eyeColor: Color,
 ) {
-    val ink = Color(0xFF17151A)
+    val matrixSize = matrix.width
     for (row in 0 until matrix.height) {
         for (column in 0 until matrix.width) {
-            if (matrix.get(column, row)) {
-                val left = column * moduleSize.width
-                val top = row * moduleSize.height
-                drawRect(
-                    color = ink,
-                    topLeft = Offset(left, top),
-                    size =
-                        Size(
-                            width = moduleSize.width * 1.02f,
-                            height = moduleSize.height * 1.02f,
+            if (matrix.get(column, row) && !isFinderModule(row, column, matrixSize)) {
+                drawCircle(
+                    color = dotColor,
+                    radius = moduleSize.minDimension * 0.42f,
+                    center =
+                        Offset(
+                            (column + 0.5f) * moduleSize.width,
+                            (row + 0.5f) * moduleSize.height,
                         ),
                 )
             }
         }
     }
+    drawFinderEye(0, 0, moduleSize, eyeColor)
+    drawFinderEye(0, matrixSize - 7, moduleSize, eyeColor)
+    drawFinderEye(matrixSize - 7, 0, moduleSize, eyeColor)
+}
+
+private fun isFinderModule(
+    row: Int,
+    column: Int,
+    matrixSize: Int,
+): Boolean =
+    (row < 7 && column < 7) ||
+        (row < 7 && column >= matrixSize - 7) ||
+        (row >= matrixSize - 7 && column < 7)
+
+private fun DrawScope.drawFinderEye(
+    row: Int,
+    column: Int,
+    moduleSize: Size,
+    color: Color,
+) {
+    val module = moduleSize.minDimension
+    drawRoundRect(
+        color = color,
+        topLeft = Offset((column + 0.5f) * moduleSize.width, (row + 0.5f) * moduleSize.height),
+        size = Size(moduleSize.width * 6f, moduleSize.height * 6f),
+        cornerRadius = CornerRadius(module * 2.4f),
+        style = Stroke(width = module),
+    )
+    drawRoundRect(
+        color = color,
+        topLeft = Offset((column + 2f) * moduleSize.width, (row + 2f) * moduleSize.height),
+        size = Size(moduleSize.width * 3f, moduleSize.height * 3f),
+        cornerRadius = CornerRadius(module * 1.2f),
+    )
 }
 
 @Composable
