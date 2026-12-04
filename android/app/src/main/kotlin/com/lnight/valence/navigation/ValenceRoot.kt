@@ -1,16 +1,26 @@
 package com.lnight.valence.navigation
 
-import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lnight.valence.BuildConfig
 import com.lnight.valence.R
@@ -22,15 +32,35 @@ import com.lnight.valence.core.uitheme.ValenceAccent
 import com.lnight.valence.core.uitheme.ValenceTheme
 import com.lnight.valence.features.auth.api.AuthSessionObserver
 import com.lnight.valence.features.auth.api.AuthState
+import com.lnight.valence.features.settings.api.AppLockCapability
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 
 @Composable
 fun ValenceRoot(
     authSessionObserver: AuthSessionObserver,
     preferencesRepository: PreferencesRepository,
-    activity: ComponentActivity,
+    appLockCapability: AppLockCapability,
+    appLockController: AppLockController,
+    activity: FragmentActivity,
 ) {
     val authState by authSessionObserver.state.collectAsStateWithLifecycle()
-    val preferences by preferencesRepository.observe().collectAsStateWithLifecycle(AppPreferences())
+    var preferencesLoadState by remember { mutableStateOf<PreferencesLoadState>(PreferencesLoadState.Loading) }
+    var retryCount by remember { mutableIntStateOf(0) }
+    LaunchedEffect(preferencesRepository, retryCount) {
+        preferencesLoadState = PreferencesLoadState.Loading
+        flow { emitAll(preferencesRepository.observe()) }
+            .catch { preferencesLoadState = PreferencesLoadState.Failed }
+            .collect { preferencesLoadState = PreferencesLoadState.Loaded(it) }
+    }
+    val preferences = (preferencesLoadState as? PreferencesLoadState.Loaded)?.value ?: AppPreferences()
+    LaunchedEffect(preferencesLoadState) {
+        (preferencesLoadState as? PreferencesLoadState.Loaded)?.let {
+            appLockController.onPreferencesChanged(it.value)
+        }
+    }
+    SyncAppLockWindowSecurity(activity, preferencesLoadState)
     val darkTheme =
         when (preferences.themeMode) {
             ThemeMode.System -> androidx.compose.foundation.isSystemInDarkTheme()
@@ -48,18 +78,21 @@ fun ValenceRoot(
         dynamicColor = preferences.dynamicColor,
         accent = accent,
     ) {
-        when (authState) {
-            AuthState.Loading -> {
+        when {
+            preferencesLoadState is PreferencesLoadState.Failed -> {
+                PreferencesLoadError(onRetry = { retryCount += 1 })
+            }
+
+            preferencesLoadState !is PreferencesLoadState.Loaded || authState == AuthState.Loading -> {
                 LoadingSurface()
             }
 
-            AuthState.SignedOut,
-            AuthState.RegistrationPending,
-            is AuthState.SignedIn,
-            -> {
+            else -> {
                 AppLockGate(
                     activity = activity,
                     preferences = preferences,
+                    capability = appLockCapability,
+                    controller = appLockController,
                 ) {
                     AppNavHost(
                         authState = authState,
@@ -74,6 +107,28 @@ fun ValenceRoot(
 }
 
 @Composable
+private fun SyncAppLockWindowSecurity(
+    activity: FragmentActivity,
+    preferencesLoadState: PreferencesLoadState,
+) {
+    SideEffect {
+        (preferencesLoadState as? PreferencesLoadState.Loaded)?.value?.let {
+            applyAppLockWindowSecurity(activity.window, it.appLockEnabled)
+        }
+    }
+}
+
+private sealed interface PreferencesLoadState {
+    data object Loading : PreferencesLoadState
+
+    data class Loaded(
+        val value: AppPreferences,
+    ) : PreferencesLoadState
+
+    data object Failed : PreferencesLoadState
+}
+
+@Composable
 private fun LoadingSurface() {
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -85,6 +140,28 @@ private fun LoadingSurface() {
                 stringResource(R.string.app_loading),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+@Composable
+private fun PreferencesLoadError(onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+    ) {
+        Text(
+            stringResource(R.string.app_preferences_error_title),
+            style = MaterialTheme.typography.headlineSmall,
+        )
+        Text(
+            stringResource(R.string.app_preferences_error_description),
+            modifier = Modifier.padding(top = 8.dp, bottom = 22.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Button(onClick = onRetry) {
+            Text(stringResource(R.string.app_preferences_retry))
         }
     }
 }

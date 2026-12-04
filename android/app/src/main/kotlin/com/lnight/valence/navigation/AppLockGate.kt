@@ -1,219 +1,264 @@
 package com.lnight.valence.navigation
 
-import android.app.Activity
-import android.app.KeyguardManager
+import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
-import android.os.CancellationSignal
-import android.os.SystemClock
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lnight.valence.R
 import com.lnight.valence.core.model.AppPreferences
+import com.lnight.valence.core.uitheme.ValenceLogo
+import com.lnight.valence.core.uitheme.ValenceScallop9Shape
+import com.lnight.valence.features.settings.api.AppLockCapability
 
 @Composable
 fun AppLockGate(
-    activity: ComponentActivity,
+    activity: FragmentActivity,
     preferences: AppPreferences,
+    capability: AppLockCapability,
+    controller: AppLockController,
     content: @Composable () -> Unit,
 ) {
-    var locked by rememberSaveable { mutableStateOf(preferences.appLockEnabled) }
-    var backgroundAtMillis by rememberSaveable { mutableLongStateOf(-1L) }
-    val title = stringResource(R.string.settings_unlock_title)
-    val description = stringResource(R.string.settings_unlock_description)
-    val credentialDescription = stringResource(R.string.settings_unlock_device_credentials)
-    val cancelLabel = stringResource(R.string.settings_rotate_cancel)
-    val credentialLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            if (result.resultCode == Activity.RESULT_OK) {
-                locked = false
-                backgroundAtMillis = -1L
-            }
-        }
-    val launchCredentials: (Intent) -> Unit = { intent -> credentialLauncher.launch(intent) }
-
-    LaunchedEffect(preferences.appLockEnabled) {
-        if (!preferences.appLockEnabled) {
-            locked = false
-            backgroundAtMillis = -1L
-        } else {
-            locked = true
-        }
-    }
-    ObserveAppLockLifecycle(
-        activity = activity,
-        preferences = preferences,
-        backgroundAtMillis = backgroundAtMillis,
-        setBackgroundAtMillis = { backgroundAtMillis = it },
-        lock = { locked = true },
-    )
-
-    if (!locked || !preferences.appLockEnabled) {
-        content()
-    } else {
-        AppLockPrompt(
-            title = title,
-            description = description,
-            onUnlock = {
-                requestBiometricUnlock(
-                    activity,
-                    title,
-                    description,
-                    credentialDescription,
-                    cancelLabel,
-                    launchCredentials,
-                ) {
-                    locked = false
-                    backgroundAtMillis = -1L
-                }
-            },
-        )
-    }
-}
-
-@Composable
-private fun ObserveAppLockLifecycle(
-    activity: ComponentActivity,
-    preferences: AppPreferences,
-    backgroundAtMillis: Long,
-    setBackgroundAtMillis: (Long) -> Unit,
-    lock: () -> Unit,
-) {
-    DisposableEffect(
-        activity.lifecycle,
-        preferences.appLockEnabled,
-        preferences.appLockTimeoutMinutes,
-        backgroundAtMillis,
-    ) {
+    val lockState by controller.state.collectAsStateWithLifecycle()
+    val isLocked = preferences.appLockEnabled && (!lockState.isInitialized || lockState.isLocked)
+    val processLifecycle = remember { ProcessLifecycleOwner.get().lifecycle }
+    DisposableEffect(processLifecycle, preferences.appLockEnabled) {
         val observer =
             LifecycleEventObserver { _, event ->
-                if (!preferences.appLockEnabled) return@LifecycleEventObserver
                 when (event) {
-                    Lifecycle.Event.ON_STOP -> {
-                        setBackgroundAtMillis(SystemClock.elapsedRealtime())
-                    }
-
-                    Lifecycle.Event.ON_START -> {
-                        val timeout = preferences.appLockTimeoutMinutes * MINUTE_MILLIS
-                        if (
-                            backgroundAtMillis < 0 ||
-                            SystemClock.elapsedRealtime() - backgroundAtMillis >= timeout
-                        ) {
-                            lock()
-                        }
-                    }
-
-                    else -> {
-                        Unit
-                    }
+                    Lifecycle.Event.ON_STOP -> controller.onProcessStopped()
+                    Lifecycle.Event.ON_START -> controller.onProcessStarted(capability.canAuthenticate())
+                    else -> Unit
                 }
             }
-        activity.lifecycle.addObserver(observer)
-        onDispose { activity.lifecycle.removeObserver(observer) }
+        processLifecycle.addObserver(observer)
+        onDispose { processLifecycle.removeObserver(observer) }
     }
-}
-
-@Composable
-private fun AppLockPrompt(
-    title: String,
-    description: String,
-    onUnlock: () -> Unit,
-) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(title, style = MaterialTheme.typography.headlineSmall)
-        Text(
-            description,
-            modifier = Modifier.padding(top = 8.dp, bottom = 22.dp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Button(onClick = onUnlock) {
-            Text(stringResource(R.string.settings_unlock_button))
+    BackHandler(enabled = isLocked) {}
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .then(if (isLocked) Modifier.clearAndSetSemantics {} else Modifier),
+        ) {
+            content()
+        }
+        if (isLocked) {
+            LockOverlay(
+                activity = activity,
+                controller = controller,
+                capability = capability,
+                error = lockState.error,
+            )
         }
     }
 }
 
-private fun requestBiometricUnlock(
-    activity: ComponentActivity,
-    title: String,
-    description: String,
-    credentialDescription: String,
-    cancelLabel: String,
-    launchCredentials: (Intent) -> Unit,
-    onAuthenticated: () -> Unit,
+@Composable
+private fun LockOverlay(
+    activity: FragmentActivity,
+    controller: AppLockController,
+    capability: AppLockCapability,
+    error: AppLockError?,
 ) {
-    val keyguard = activity.getSystemService(KeyguardManager::class.java)
-    val deviceCredential: () -> Unit = {
-        val intent: Intent? =
-            keyguard?.createConfirmDeviceCredentialIntent(title, credentialDescription)
-        if (intent != null) launchCredentials(intent)
-    }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        val prompt =
-            BiometricPrompt
-                .Builder(activity)
-                .setTitle(title)
-                .setSubtitle(description)
-                .setNegativeButton(cancelLabel, ContextCompat.getMainExecutor(activity)) { _, _ ->
-                    deviceCredential()
-                }.build()
-        prompt.authenticate(
-            CancellationSignal(),
-            ContextCompat.getMainExecutor(activity),
-            authenticationCallback(deviceCredential, onAuthenticated),
+    val context = LocalContext.current
+    val title = stringResource(R.string.app_lock_title)
+    val subtitle = stringResource(R.string.app_lock_description)
+    val prompt =
+        remember(activity, controller, title, subtitle) {
+            BiometricPrompt(
+                activity,
+                ContextCompat.getMainExecutor(activity),
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        controller.onAuthenticationSucceeded()
+                    }
+
+                    override fun onAuthenticationFailed() {
+                        controller.onAuthenticationAttemptFailed()
+                    }
+
+                    override fun onAuthenticationError(
+                        errorCode: Int,
+                        errString: CharSequence,
+                    ) {
+                        val error =
+                            when (errorCode) {
+                                BiometricPrompt.ERROR_NO_BIOMETRICS,
+                                BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL,
+                                BiometricPrompt.ERROR_HW_NOT_PRESENT,
+                                -> AppLockError.AuthenticationUnavailable
+
+                                BiometricPrompt.ERROR_USER_CANCELED,
+                                BiometricPrompt.ERROR_NEGATIVE_BUTTON,
+                                BiometricPrompt.ERROR_CANCELED,
+                                -> AppLockError.AuthenticationCancelled
+
+                                else -> AppLockError.AuthenticationFailed
+                            }
+                        controller.onAuthenticationFailed(error)
+                    }
+                },
+            )
+        }
+    val openSecuritySettings =
+        error == AppLockError.AuthenticationUnavailable || error == AppLockError.SecuritySettingsUnavailable
+    AppLockScreen(
+        error = error,
+        openSecuritySettings = openSecuritySettings,
+        onUnlock = {
+            if (!capability.canAuthenticate()) {
+                controller.onAuthenticationFailed(AppLockError.AuthenticationUnavailable)
+            } else {
+                controller.onAuthenticationStarted()
+                prompt.authenticate(createAppLockPromptInfo(title, subtitle, Build.VERSION.SDK_INT))
+            }
+        },
+        onOpenSecuritySettings = {
+            try {
+                context.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+            } catch (_: ActivityNotFoundException) {
+                controller.onSecuritySettingsUnavailable()
+            }
+        },
+    )
+}
+
+@Suppress("DEPRECATION")
+private fun createAppLockPromptInfo(
+    title: String,
+    subtitle: String,
+    apiLevel: Int,
+): BiometricPrompt.PromptInfo {
+    val builder =
+        BiometricPrompt.PromptInfo
+            .Builder()
+            .setTitle(title)
+            .setSubtitle(subtitle)
+    if (
+        appLockAuthenticatorPolicy(apiLevel) ==
+        AppLockAuthenticatorPolicy.StrongBiometricWithDeviceCredential
+    ) {
+        builder.setAllowedAuthenticators(
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL,
         )
     } else {
-        deviceCredential()
+        builder.setDeviceCredentialAllowed(true)
     }
+    return builder.build()
 }
 
-private fun authenticationCallback(
-    deviceCredential: () -> Unit,
-    onAuthenticated: () -> Unit,
-) = object : BiometricPrompt.AuthenticationCallback() {
-    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
-        onAuthenticated()
-    }
-
-    override fun onAuthenticationError(
-        errorCode: Int,
-        errString: CharSequence?,
+@Composable
+internal fun AppLockScreen(
+    error: AppLockError?,
+    openSecuritySettings: Boolean,
+    onUnlock: () -> Unit,
+    onOpenSecuritySettings: () -> Unit,
+) {
+    val buttonLabel =
+        stringResource(
+            if (openSecuritySettings) R.string.app_lock_open_security_settings else R.string.settings_unlock_button,
+        )
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent().changes.forEach { it.consume() }
+                        }
+                    }
+                },
+        contentAlignment = Alignment.Center,
     ) {
-        if (isCredentialFallbackError(errorCode)) deviceCredential()
+        Column(
+            modifier = Modifier.padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .size(104.dp)
+                        .background(MaterialTheme.colorScheme.primaryContainer, ValenceScallop9Shape),
+                contentAlignment = Alignment.Center,
+            ) {
+                ValenceLogo(Modifier.size(62.dp))
+            }
+            Spacer(Modifier.height(28.dp))
+            LockScreenMessages(error)
+            Spacer(Modifier.height(24.dp))
+            Button(
+                onClick = if (openSecuritySettings) onOpenSecuritySettings else onUnlock,
+            ) {
+                Text(buttonLabel)
+            }
+        }
     }
 }
 
-private fun isCredentialFallbackError(errorCode: Int): Boolean =
-    errorCode == BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS ||
-        errorCode == BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT ||
-        errorCode == BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE
-
-private const val MINUTE_MILLIS = 60_000
+@Composable
+private fun LockScreenMessages(error: AppLockError?) {
+    val errorText =
+        when (error) {
+            AppLockError.AuthenticationCancelled -> stringResource(R.string.app_lock_error_cancelled)
+            AppLockError.AuthenticationFailed -> stringResource(R.string.app_lock_error_failed)
+            AppLockError.AuthenticationUnavailable -> stringResource(R.string.app_lock_error_unavailable)
+            AppLockError.SecuritySettingsUnavailable -> stringResource(R.string.app_lock_error_settings_unavailable)
+            null -> null
+        }
+    Text(
+        stringResource(R.string.app_lock_title),
+        color = MaterialTheme.colorScheme.onSurface,
+        style = MaterialTheme.typography.headlineSmall,
+    )
+    Text(
+        stringResource(R.string.app_lock_description),
+        modifier = Modifier.padding(top = 8.dp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyLarge,
+    )
+    if (errorText != null) {
+        Text(
+            errorText,
+            modifier = Modifier.padding(top = 16.dp),
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+}

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1.22 |
+| **Status** | Draft v1.23 |
 | **Scope** | System contracts, module boundaries, data design, concurrency model |
 | **Out of scope** | Application code, UI design, push-notification vendor integration |
 | **Audience** | Maintainers, security reviewers, contributors |
@@ -1305,3 +1305,11 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 - `ValenceTheme` observes preferences so theme mode, dynamic color, and manual accent changes apply across the app. Settings also supports a device-credential/biometric app lock, invite QR/link sharing, and an about/license sheet.
 - Delivery-key rotation is available in Settings through the existing authenticated repository path. The current implementation has no encrypted contact rotation notice, so confirmed rotation immediately invalidates old invites and each contact must re-import the new invite until v1.1 adds those notices.
 - Added adaptive launcher icons with a monochrome themed-icon layer. Settings appearance states and navigation motion are covered by visual snapshots and opt-in Roborazzi video recordings.
+
+## Appendix CC: Android App Lock and Device Authentication
+
+- App Lock is an operating-system UI access gate only. It overlays the retained navigation host and does not require user authentication for Keystore-backed cryptographic operations; Keystore keys remain usable by background work.
+- Initial UI rendering waits for both persisted user preferences and authentication state. Preference-load failures remain on a neutral retry screen rather than defaulting to an unlocked state. An enabled lock starts locked after process initialization.
+- The process lifecycle records foreground departure with an elapsed-realtime clock. On return, zero minutes locks immediately, while nonzero timeouts lock at or beyond their configured elapsed boundary. A system authentication prompt's own lifecycle transition is excluded until its terminal callback.
+- Enabling App Lock preserves the current foreground session while protecting subsequent background returns. Disabling App Lock immediately clears the gate. `FLAG_SECURE` is applied while enabled to prevent Recents/task-switcher previews from exposing app content.
+- API 30 and newer use the combined strong-biometric/device-credential prompt; API 26–29 use the compatible device-credential prompt path. If device authentication is removed or unavailable, the gate stays locked and offers Android security settings as recovery; it never silently disables App Lock or bypasses authentication.

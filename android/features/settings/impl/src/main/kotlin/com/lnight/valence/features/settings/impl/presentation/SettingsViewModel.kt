@@ -8,6 +8,7 @@ import com.lnight.valence.core.model.OwnInviteResult
 import com.lnight.valence.core.model.PreferencesUpdateResult
 import com.lnight.valence.core.model.ThemeMode
 import com.lnight.valence.core.model.auth.AuthOperationResult
+import com.lnight.valence.features.settings.impl.domain.CanEnableAppLockUseCase
 import com.lnight.valence.features.settings.impl.domain.GetOwnInviteUseCase
 import com.lnight.valence.features.settings.impl.domain.ObservePreferencesUseCase
 import com.lnight.valence.features.settings.impl.domain.RotateDeliveryKeyUseCase
@@ -31,6 +32,7 @@ class SettingsViewModel
         private val updatePreferences: UpdatePreferencesUseCase,
         private val getOwnInvite: GetOwnInviteUseCase,
         private val rotateDeliveryKey: RotateDeliveryKeyUseCase,
+        private val canEnableAppLock: CanEnableAppLockUseCase,
     ) : ViewModel() {
         private val mutableUiState = MutableStateFlow(SettingsUiState())
         val uiState = mutableUiState.asStateFlow()
@@ -90,7 +92,7 @@ class SettingsViewModel
                 }
 
                 is SettingsUiAction.SetAppLock -> {
-                    persistPreferences { it.copy(appLockEnabled = action.enabled) }
+                    setAppLock(action.enabled)
                 }
 
                 is SettingsUiAction.SetAppLockTimeout -> {
@@ -128,6 +130,14 @@ class SettingsViewModel
                 -> {
                     Unit
                 }
+            }
+        }
+
+        private fun setAppLock(enabled: Boolean) {
+            if (!enabled || canEnableAppLock()) {
+                persistPreferences { it.copy(appLockEnabled = enabled) }
+            } else {
+                eventChannel.trySend(SettingsUiEvent.AppLockRequiresDeviceLock)
             }
         }
 

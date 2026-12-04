@@ -6,4 +6,14 @@
     <string name="settings_unlock_description">Authenticate to access your messages.</string>
     <string name="settings_unlock_device_credentials">Use your device screen lock</string>
     <string name="settings_rotate_cancel">Cancel</string>
+    <string name="app_lock_title">Valence is locked</string>
+    <string name="app_lock_description">Your conversations are protected. Unlock to continue.</string>
+    <string name="app_lock_error_cancelled">Authentication was canceled. Try again to unlock Valence.</string>
+    <string name="app_lock_error_failed">Authentication failed. Try again to unlock Valence.</string>
+    <string name="app_lock_error_unavailable">A device screen lock is required to unlock Valence.</string>
+    <string name="app_lock_error_settings_unavailable">Device security settings could not be opened.</string>
+    <string name="app_lock_open_security_settings">Open device security settings</string>
+    <string name="app_preferences_error_title">Unable to load preferences</string>
+    <string name="app_preferences_error_description">Valence cannot safely determine whether the app is locked. Try loading your preferences again.</string>
+    <string name="app_preferences_retry">Retry</string>
 </resources>
