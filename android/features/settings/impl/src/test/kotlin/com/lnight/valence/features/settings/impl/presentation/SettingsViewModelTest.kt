@@ -10,6 +10,8 @@ import com.lnight.valence.core.model.auth.AuthOperationResult
 import com.lnight.valence.core.model.repository.AuthRepository
 import com.lnight.valence.core.model.repository.OwnInviteRepository
 import com.lnight.valence.core.model.repository.PreferencesRepository
+import com.lnight.valence.features.settings.api.AppLockCapability
+import com.lnight.valence.features.settings.impl.domain.CanEnableAppLockUseCase
 import com.lnight.valence.features.settings.impl.domain.GetOwnInviteUseCase
 import com.lnight.valence.features.settings.impl.domain.ObservePreferencesUseCase
 import com.lnight.valence.features.settings.impl.domain.RotateDeliveryKeyUseCase
@@ -120,15 +122,55 @@ class SettingsViewModelTest {
             assertEquals(SettingsError.RotationFailed, viewModel.uiState.value.error)
         }
 
+    @Test
+    fun `app lock stays disabled when device authentication is unavailable`() =
+        runTest(dispatcher) {
+            val preferencesRepository = FakePreferencesRepository()
+            val viewModel =
+                viewModel(
+                    preferencesRepository = preferencesRepository,
+                    appLockCapability = AppLockCapability { false },
+                )
+            viewModelStore.put("settings", viewModel)
+            runCurrent()
+            val event = async { viewModel.events.first() }
+
+            viewModel.onAction(SettingsUiAction.SetAppLock(true))
+            advanceUntilIdle()
+
+            assertFalse(preferencesRepository.preferences.value.appLockEnabled)
+            assertEquals(SettingsUiEvent.AppLockRequiresDeviceLock, event.await())
+        }
+
+    @Test
+    fun `app lock persists when device authentication is available`() =
+        runTest(dispatcher) {
+            val preferencesRepository = FakePreferencesRepository()
+            val viewModel =
+                viewModel(
+                    preferencesRepository = preferencesRepository,
+                    appLockCapability = AppLockCapability { true },
+                )
+            viewModelStore.put("settings", viewModel)
+            runCurrent()
+
+            viewModel.onAction(SettingsUiAction.SetAppLock(true))
+            advanceUntilIdle()
+
+            assertTrue(preferencesRepository.preferences.value.appLockEnabled)
+        }
+
     private fun viewModel(
         preferencesRepository: FakePreferencesRepository = FakePreferencesRepository(),
         ownInviteRepository: FakeOwnInviteRepository = FakeOwnInviteRepository(),
         authRepository: FakeAuthRepository = FakeAuthRepository(),
+        appLockCapability: AppLockCapability = AppLockCapability { true },
     ) = SettingsViewModel(
         observePreferences = ObservePreferencesUseCase(preferencesRepository),
         updatePreferences = UpdatePreferencesUseCase(preferencesRepository),
         getOwnInvite = GetOwnInviteUseCase(ownInviteRepository),
         rotateDeliveryKey = RotateDeliveryKeyUseCase(authRepository),
+        canEnableAppLock = CanEnableAppLockUseCase(appLockCapability),
     )
 
     private class FakePreferencesRepository(

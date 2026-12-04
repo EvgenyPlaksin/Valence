@@ -1,6 +1,5 @@
 package com.lnight.valence.features.settings.impl.ui
 
-import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -35,8 +34,6 @@ fun SettingsRoute(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val keyguardManager = context.getSystemService(KeyguardManager::class.java)
-    val appLockRequirement = stringResource(R.string.settings_app_lock_requires_screen_lock)
     val mailboxCopiedMessage = stringResource(R.string.settings_mailbox_copied)
     val inviteCopiedMessage = stringResource(R.string.settings_invite_copied)
     SettingsFeedback(mailboxId, state, viewModel, snackbarHostState)
@@ -45,17 +42,7 @@ fun SettingsRoute(
         state = state,
         versionName = versionName,
         versionCode = versionCode,
-        onAction = { action ->
-            if (
-                action is SettingsUiAction.SetAppLock &&
-                action.enabled &&
-                keyguardManager?.isDeviceSecure != true
-            ) {
-                scope.launch { snackbarHostState.showSnackbar(appLockRequirement) }
-            } else {
-                viewModel.onAction(action)
-            }
-        },
+        onAction = viewModel::onAction,
         onBack = onBack,
         onCopyMailboxId = { value ->
             context.copyToClipboard(context.getString(R.string.settings_clipboard_mailbox_label), value)
@@ -88,6 +75,7 @@ private fun SettingsFeedback(
     snackbarHostState: SnackbarHostState,
 ) {
     val rotatedMessage = stringResource(R.string.settings_rotate_success)
+    val appLockRequirement = stringResource(R.string.settings_app_lock_requires_screen_lock)
     val errorMessages =
         mapOf(
             SettingsError.LoadFailed to stringResource(R.string.settings_error_load),
@@ -101,6 +89,7 @@ private fun SettingsFeedback(
         viewModel.events.collect { event ->
             when (event) {
                 SettingsUiEvent.DeliveryKeyRotated -> snackbarHostState.showSnackbar(rotatedMessage)
+                SettingsUiEvent.AppLockRequiresDeviceLock -> snackbarHostState.showSnackbar(appLockRequirement)
             }
         }
     }
