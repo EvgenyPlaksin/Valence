@@ -4,6 +4,7 @@ import com.lnight.valence.protocol.Base64Url
 import com.lnight.valence.protocol.ProtocolHeaders
 import com.lnight.valence.protocol.ProtocolRoutes
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -82,7 +83,7 @@ internal class AnonymousAuthApiImpl
 
                 is RawHttpResult.Response -> {
                     result.response.use { response ->
-                        response.body?.string()?.let(decode)?.let {
+                        response.body.string().let(decode)?.let {
                             NetworkResult.Success(it, response.code)
                         } ?: if (response.isSuccessful) {
                             NetworkResult.InvalidResponse
@@ -134,7 +135,7 @@ internal class SenderCertificateApiImpl
 
                 is RawHttpResult.Response -> {
                     result.response.use { response ->
-                        response.body?.string()?.let(decode)?.let {
+                        response.body.string().let(decode)?.let {
                             NetworkResult.Success(it, response.code)
                         }
                             ?: if (response.isSuccessful) {
@@ -238,7 +239,7 @@ internal class KeyManagementApiImpl
 
                 is RawHttpResult.Response -> {
                     result.response.use { response ->
-                        response.body?.string()?.let(decode)?.let {
+                        response.body.string().let(decode)?.let {
                             NetworkResult.Success(it, response.code)
                         }
                             ?: if (response.isSuccessful) {
@@ -364,8 +365,8 @@ internal class AnonymousDeliveryApiImpl
         private fun decodeSendResponse(response: okhttp3.Response): AnonymousSendResult =
             try {
                 response.body
-                    ?.string()
-                    ?.let(mapper::decodeSend)
+                    .string()
+                    .let(mapper::decodeSend)
                     ?.let(AnonymousSendResult::Accepted)
                     ?: AnonymousSendResult.InvalidResponse
             } catch (failure: IOException) {
@@ -435,7 +436,7 @@ internal class PreKeyApiImpl
                             }
 
                             else -> {
-                                val bundle = response.body?.string()?.let(mapper::decodeBundle)
+                                val bundle = response.body.string().let(mapper::decodeBundle)
                                 if (bundle == null) PreKeyApiResult.InvalidResponse else PreKeyApiResult.Success(bundle)
                             }
                         }
@@ -472,6 +473,3 @@ private const val HTTP_SERVER_ERROR_MAX = 599
 private const val HTTP_CLIENT_ERROR = 400
 private const val HTTP_CLIENT_ERROR_MAX = 499
 private const val SEND_TTL_SECONDS = 2_592_000L
-
-private fun ByteArray.toRequestBody(mediaType: okhttp3.MediaType?): okhttp3.RequestBody =
-    okhttp3.RequestBody.create(mediaType, this)
