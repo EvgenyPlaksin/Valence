@@ -127,9 +127,7 @@ class SettingsViewModel
 
                 is SettingsUiAction.Load,
                 is SettingsUiAction.UpdateNickname,
-                -> {
-                    Unit
-                }
+                -> {}
             }
         }
 
@@ -161,7 +159,6 @@ class SettingsViewModel
             viewModelScope.launch {
                 when (updatePreferences(transform)) {
                     PreferencesUpdateResult.Saved -> {
-                        Unit
                     }
 
                     PreferencesUpdateResult.PersistenceFailure -> {

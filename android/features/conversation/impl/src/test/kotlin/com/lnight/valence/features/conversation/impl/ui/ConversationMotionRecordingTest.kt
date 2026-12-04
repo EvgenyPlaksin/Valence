@@ -293,7 +293,6 @@ class ConversationMotionRecordingTest {
                             }
 
                             else -> {
-                                Unit
                             }
                         }
                     },
