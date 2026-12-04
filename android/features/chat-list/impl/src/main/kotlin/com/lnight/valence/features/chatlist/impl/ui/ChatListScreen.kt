@@ -2,6 +2,7 @@
 
 package com.lnight.valence.features.chatlist.impl.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -13,7 +14,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,12 +34,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,23 +53,22 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -99,6 +102,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.round
 import kotlin.math.sin
+import com.lnight.valence.core.uitheme.R as ThemeR
 import com.lnight.valence.core.uitheme.components.ValenceConnectionState as ThemeConnectionState
 
 @Composable
@@ -134,18 +138,7 @@ private fun ChatListBody(
 ) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize()) {
-        ChatListTopBar(state, onAction)
-        AnimatedVisibility(
-            visible = state.searchExpanded,
-            enter = fadeIn() + slideInVertically(initialOffsetY = { -it / 2 }),
-            exit = fadeOut() + slideOutVertically(targetOffsetY = { -it / 2 }),
-        ) {
-            ChatSearchField(
-                query = state.searchQuery,
-                onQueryChanged = { onAction(ChatListUiAction.UpdateSearchQuery(it)) },
-                onClose = { onAction(ChatListUiAction.CloseSearch) },
-            )
-        }
+        ChatListHeader(state, onAction)
         if (state.error == ChatListError.LoadFailed) {
             Text(
                 text = stringResource(R.string.chat_list_load_failed),
@@ -158,12 +151,87 @@ private fun ChatListBody(
 }
 
 @Composable
+private fun ChatListHeader(
+    state: ChatListUiState,
+    onAction: (ChatListUiAction) -> Unit,
+) {
+    AnimatedContent(
+        targetState = state.searchExpanded,
+        transitionSpec = {
+            if (targetState) {
+                (
+                    fadeIn(tween(260)) +
+                        scaleIn(
+                            initialScale = 0.78f,
+                            transformOrigin = TransformOrigin(0.5f, 0.5f),
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
+                        )
+                ) togetherWith
+                    (
+                        fadeOut(tween(90)) +
+                            scaleOut(
+                                targetScale = 0.94f,
+                                transformOrigin = TransformOrigin(0.5f, 0.5f),
+                            )
+                    )
+            } else {
+                (
+                    fadeIn(tween(220)) +
+                        scaleIn(
+                            initialScale = 0.94f,
+                            transformOrigin = TransformOrigin(0.5f, 0.5f),
+                        )
+                ) togetherWith
+                    (
+                        fadeOut(tween(80)) +
+                            scaleOut(
+                                targetScale = 0.78f,
+                                transformOrigin = TransformOrigin(0.5f, 0.5f),
+                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
+                            )
+                    )
+            }
+        },
+        label = "chat-list-header-search",
+    ) { searchExpanded ->
+        if (searchExpanded) {
+            ChatSearchField(
+                query = state.searchQuery,
+                onQueryChanged = { onAction(ChatListUiAction.UpdateSearchQuery(it)) },
+                onClose = { onAction(ChatListUiAction.CloseSearch) },
+            )
+        } else {
+            ChatListTopBar(state, onAction)
+        }
+    }
+}
+
+@Composable
 private fun ConversationList(
     state: ChatListUiState,
     onAction: (ChatListUiAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val hasConversations = state.pinnedConversations.isNotEmpty() || state.recentConversations.isNotEmpty()
+    if (!hasConversations) {
+        when {
+            state.isLoading || state.error != null -> {
+                Box(modifier.fillMaxSize())
+            }
+
+            state.searchExpanded && state.searchQuery.isNotBlank() -> {
+                EmptyFilteredChats(modifier.fillMaxSize())
+            }
+
+            else -> {
+                EmptyChatListState(
+                    onAddContact = { onAction(ChatListUiAction.AddContact(AddContactTab.Scan)) },
+                    modifier = modifier.fillMaxSize(),
+                )
+            }
+        }
+        return
+    }
     LazyColumn(
         modifier = modifier,
         contentPadding =
@@ -175,18 +243,14 @@ private fun ConversationList(
             ),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        chatListItems(state, onAction, hasConversations)
+        chatListItems(state, onAction)
     }
 }
 
 private fun LazyListScope.chatListItems(
     state: ChatListUiState,
     onAction: (ChatListUiAction) -> Unit,
-    hasConversations: Boolean,
 ) {
-    if (!hasConversations && !state.isLoading) {
-        item { EmptyChatListMessage(state.searchQuery.isNotBlank()) }
-    }
     if (state.pinnedConversations.isNotEmpty() || state.searchQuery.isBlank()) {
         pinnedConversationSection(state, onAction)
     }
@@ -232,14 +296,89 @@ private fun LazyListScope.recentConversationSection(
 }
 
 @Composable
-private fun EmptyChatListMessage(searchActive: Boolean) {
+private fun EmptyChatListState(
+    onAddContact: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = MaterialTheme.colorScheme
-    Text(
-        text = stringResource(if (searchActive) R.string.chat_list_no_results else R.string.chat_list_empty),
-        color = colors.onSurfaceVariant,
-        style = MaterialTheme.typography.bodyLarge,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 56.dp, horizontal = 20.dp),
-    )
+    Column(
+        modifier = modifier.padding(horizontal = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Surface(
+            modifier = Modifier.size(88.dp),
+            shape = ValenceCookieShape,
+            color = colors.primaryContainer,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                FeatureIconImage(
+                    FeatureIcon.PersonAdd,
+                    colors.onPrimaryContainer,
+                    Modifier.size(36.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+        Text(
+            text = stringResource(R.string.chat_list_empty_title),
+            color = colors.onSurface,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.chat_list_empty_subtitle),
+            color = colors.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        Spacer(Modifier.height(24.dp))
+        FilledTonalButton(
+            onClick = onAddContact,
+            shape = CircleShape,
+        ) {
+            FeatureIconImage(FeatureIcon.PersonAdd, colors.onSecondaryContainer, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.add_contact_title))
+        }
+    }
+}
+
+@Composable
+private fun EmptyFilteredChats(modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier.padding(horizontal = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Surface(
+            modifier = Modifier.size(72.dp),
+            shape = CircleShape,
+            color = colors.surfaceContainerHigh,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                FeatureIconImage(FeatureIcon.Search, colors.onSurfaceVariant, Modifier.size(30.dp))
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+        Text(
+            text = stringResource(R.string.chat_list_no_results),
+            color = colors.onSurface,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.chat_list_no_results_subtitle),
+            color = colors.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+    }
 }
 
 @Composable
@@ -368,7 +507,7 @@ private fun AddContactFab(
         contentAlignment = Alignment.Center,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            FeatureIconCanvas(
+            FeatureIconImage(
                 icon = FeatureIcon.Add,
                 color = iconColor,
                 modifier = Modifier.size(34.dp).rotate(iconRotation),
@@ -508,49 +647,85 @@ private fun ChatSearchField(
     onQueryChanged: (String) -> Unit,
     onClose: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val searchDescription = stringResource(R.string.chat_list_search_chats)
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(focusRequester) {
+        focusRequester.requestFocus()
+    }
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp)
-                .height(56.dp)
-                .clip(RoundedCornerShape(50))
-                .background(colors.surfaceContainerHigh)
-                .padding(horizontal = 8.dp),
+                .height(64.dp)
+                .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FeatureIconCanvas(FeatureIcon.Search, colors.onSurfaceVariant, Modifier.size(24.dp).padding(4.dp))
-        Spacer(Modifier.width(8.dp))
-        TextField(
-            value = query,
-            onValueChange = onQueryChanged,
-            singleLine = true,
-            placeholder = {
-                Text(
-                    text = stringResource(R.string.chat_list_search_chats),
-                    color = colors.onSurfaceVariant,
-                )
-            },
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .semantics { contentDescription = searchDescription },
-            colors =
-                TextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                ),
-        )
         FeatureIconButton(
-            icon = FeatureIcon.Close,
+            icon = FeatureIcon.Back,
             description = stringResource(R.string.chat_list_close_search),
             onClick = onClose,
         )
+        Spacer(Modifier.width(4.dp))
+        SearchInputPill(query, onQueryChanged, focusRequester, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun SearchInputPill(
+    query: String,
+    onQueryChanged: (String) -> Unit,
+    focusRequester: FocusRequester,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val searchDescription = stringResource(R.string.chat_list_search_chats)
+    Surface(
+        modifier = modifier.height(56.dp),
+        shape = CircleShape,
+        color = colors.surfaceContainerHigh,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(start = 16.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FeatureIconImage(
+                FeatureIcon.Search,
+                colors.onSurfaceVariant,
+                Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            TextField(
+                value = query,
+                onValueChange = onQueryChanged,
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        text = stringResource(R.string.chat_list_search_chats),
+                        color = colors.onSurfaceVariant,
+                    )
+                },
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .semantics { contentDescription = searchDescription },
+                colors =
+                    TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
+            )
+            if (query.isNotEmpty()) {
+                FeatureIconButton(
+                    icon = FeatureIcon.Close,
+                    description = stringResource(R.string.chat_list_clear_search),
+                    onClick = { onQueryChanged("") },
+                )
+            }
+        }
     }
 }
 
@@ -565,7 +740,7 @@ private fun SectionTitle(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (pin) {
-            FeatureIconCanvas(
+            FeatureIconImage(
                 FeatureIcon.Pin,
                 MaterialTheme.colorScheme.primary,
                 Modifier.size(16.dp),
@@ -806,7 +981,7 @@ private fun ConversationRowTrailing(conversation: ConversationSummary) {
         }
 
         conversation.mutedUntilMillis != null -> {
-            FeatureIconCanvas(
+            FeatureIconImage(
                 FeatureIcon.Muted,
                 MaterialTheme.colorScheme.outline,
                 Modifier.padding(start = 8.dp).size(18.dp).alpha(0.9f),
@@ -854,7 +1029,7 @@ private fun SpeedDialItem(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FeatureIconCanvas(icon, MaterialTheme.colorScheme.onPrimaryContainer, Modifier.size(20.dp))
+            FeatureIconImage(icon, MaterialTheme.colorScheme.onPrimaryContainer, Modifier.size(20.dp))
             Text(
                 text = label,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -880,7 +1055,7 @@ private fun FeatureIconButton(
         color = Color.Transparent,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            FeatureIconCanvas(icon, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(22.dp))
+            FeatureIconImage(icon, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(22.dp))
         }
     }
 }
@@ -904,342 +1079,36 @@ private fun connectionLabelResource(state: ConnectionState): Int =
         ConnectionState.Disconnected -> R.string.chat_list_connection_disconnected
     }
 
-internal enum class FeatureIcon {
-    Add,
-    Back,
-    Close,
-    Link,
-    Muted,
-    Paste,
-    Pin,
-    Qr,
-    Search,
-    Settings,
-    Torch,
-    PersonAdd,
-    Check,
-    Key,
+internal enum class FeatureIcon(
+    val resource: Int,
+) {
+    Add(ThemeR.drawable.ic_symbol_add),
+    Back(ThemeR.drawable.ic_symbol_arrow_back),
+    Check(ThemeR.drawable.ic_symbol_check_circle),
+    Close(ThemeR.drawable.ic_symbol_close),
+    Key(ThemeR.drawable.ic_symbol_key),
+    Link(ThemeR.drawable.ic_symbol_link),
+    Muted(ThemeR.drawable.ic_symbol_notifications_off),
+    Paste(ThemeR.drawable.ic_symbol_content_paste),
+    PersonAdd(ThemeR.drawable.ic_symbol_person_add),
+    Pin(ThemeR.drawable.ic_symbol_push_pin),
+    Qr(ThemeR.drawable.ic_symbol_qr_code_scanner),
+    Search(ThemeR.drawable.ic_symbol_search),
+    Settings(ThemeR.drawable.ic_symbol_settings),
+    TorchOn(ThemeR.drawable.ic_symbol_flashlight_on),
+    TorchOff(ThemeR.drawable.ic_symbol_flashlight_off),
 }
 
 @Composable
-internal fun FeatureIconCanvas(
+internal fun FeatureIconImage(
     icon: FeatureIcon,
     color: Color,
     modifier: Modifier = Modifier,
 ) {
-    Canvas(modifier) {
-        val stroke = size.minDimension * 0.09f
-        drawFeatureIcon(icon, color, stroke)
-    }
-}
-
-private fun DrawScope.drawFeatureIcon(
-    icon: FeatureIcon,
-    color: Color,
-    stroke: Float,
-) {
-    when (icon) {
-        FeatureIcon.Add -> drawAddIcon(color, stroke)
-        FeatureIcon.Back -> drawBackIcon(color, stroke)
-        FeatureIcon.Check -> drawCheckIcon(color, stroke)
-        FeatureIcon.Close -> drawCloseIcon(color, stroke)
-        else -> drawExtendedFeatureIcon(icon, color, stroke)
-    }
-}
-
-private fun DrawScope.drawExtendedFeatureIcon(
-    icon: FeatureIcon,
-    color: Color,
-    stroke: Float,
-) {
-    when (icon) {
-        FeatureIcon.Key -> drawKeyIcon(color, stroke)
-        FeatureIcon.Link -> drawLinkIcon(color, stroke)
-        FeatureIcon.Muted -> drawMutedIcon(color, stroke)
-        FeatureIcon.Paste -> drawPasteIcon(color, stroke)
-        FeatureIcon.PersonAdd -> drawPersonAddIcon(color, stroke)
-        FeatureIcon.Pin -> drawPinIcon(color, stroke)
-        FeatureIcon.Qr -> drawQrIcon(color, stroke)
-        FeatureIcon.Search -> drawSearchIcon(color, stroke)
-        FeatureIcon.Settings -> drawSettingsIcon(color, stroke)
-        FeatureIcon.Torch -> drawTorchIcon(color, stroke)
-        else -> Unit
-    }
-}
-
-private fun DrawScope.drawAddIcon(
-    color: Color,
-    stroke: Float,
-) {
-    drawLine(color, Offset(size.width / 2f, size.height * 0.2f), Offset(size.width / 2f, size.height * 0.8f), stroke)
-    drawLine(color, Offset(size.width * 0.2f, size.height / 2f), Offset(size.width * 0.8f, size.height / 2f), stroke)
-}
-
-private fun DrawScope.drawBackIcon(
-    color: Color,
-    stroke: Float,
-) {
-    val centerY = size.height / 2f
-    val path =
-        Path().apply {
-            moveTo(size.width * 0.72f, size.height * 0.2f)
-            lineTo(size.width * 0.38f, centerY)
-            lineTo(size.width * 0.72f, size.height * 0.8f)
-            moveTo(size.width * 0.4f, centerY)
-            lineTo(size.width * 0.86f, centerY)
-        }
-    drawPath(path, color, style = Stroke(stroke))
-}
-
-private fun DrawScope.drawCheckIcon(
-    color: Color,
-    stroke: Float,
-) {
-    val path =
-        Path().apply {
-            moveTo(size.width * 0.18f, size.height / 2f)
-            lineTo(size.width * 0.42f, size.height * 0.72f)
-            lineTo(size.width * 0.84f, size.height * 0.28f)
-        }
-    drawPath(path, color, style = Stroke(stroke))
-}
-
-private fun DrawScope.drawCloseIcon(
-    color: Color,
-    stroke: Float,
-) {
-    drawLine(
-        color,
-        Offset(size.width * 0.24f, size.height * 0.24f),
-        Offset(size.width * 0.76f, size.height * 0.76f),
-        stroke,
-    )
-    drawLine(
-        color,
-        Offset(size.width * 0.76f, size.height * 0.24f),
-        Offset(size.width * 0.24f, size.height * 0.76f),
-        stroke,
-    )
-}
-
-private fun DrawScope.drawLinkIcon(
-    color: Color,
-    stroke: Float,
-) {
-    val centerY = size.height / 2f
-    drawCircle(color, size.minDimension * 0.2f, Offset(size.width * 0.36f, centerY), style = Stroke(stroke))
-    drawCircle(color, size.minDimension * 0.2f, Offset(size.width * 0.64f, centerY), style = Stroke(stroke))
-    drawLine(color, Offset(size.width * 0.42f, centerY), Offset(size.width * 0.58f, centerY), stroke)
-}
-
-private fun DrawScope.drawMutedIcon(
-    color: Color,
-    stroke: Float,
-) {
-    val path =
-        Path().apply {
-            moveTo(size.width * 0.18f, size.height * 0.4f)
-            lineTo(size.width * 0.36f, size.height * 0.4f)
-            lineTo(size.width * 0.6f, size.height * 0.2f)
-            lineTo(size.width * 0.6f, size.height * 0.8f)
-            lineTo(size.width * 0.36f, size.height * 0.6f)
-            lineTo(size.width * 0.18f, size.height * 0.6f)
-            close()
-            moveTo(size.width * 0.68f, size.height * 0.34f)
-            lineTo(size.width * 0.88f, size.height * 0.66f)
-            moveTo(size.width * 0.88f, size.height * 0.34f)
-            lineTo(size.width * 0.68f, size.height * 0.66f)
-        }
-    drawPath(path, color, style = Stroke(stroke))
-}
-
-private fun DrawScope.drawPasteIcon(
-    color: Color,
-    stroke: Float,
-) {
-    drawRoundRect(
-        color,
-        topLeft = Offset(size.width * 0.22f, size.height * 0.16f),
-        size = Size(size.width * 0.56f, size.height * 0.68f),
-        cornerRadius = CornerRadius(stroke * 2f),
-        style = Stroke(stroke),
-    )
-    drawLine(
-        color,
-        Offset(size.width * 0.34f, size.height * 0.4f),
-        Offset(size.width * 0.66f, size.height * 0.4f),
-        stroke,
-    )
-    drawLine(
-        color,
-        Offset(size.width * 0.34f, size.height * 0.56f),
-        Offset(size.width * 0.62f, size.height * 0.56f),
-        stroke,
-    )
-}
-
-private fun DrawScope.drawPersonAddIcon(
-    color: Color,
-    stroke: Float,
-) {
-    drawCircle(
-        color,
-        size.minDimension * 0.14f,
-        Offset(size.width * 0.34f, size.height * 0.3f),
-        style = Stroke(stroke, cap = StrokeCap.Round),
-    )
-    val shoulders =
-        Path().apply {
-            moveTo(size.width * 0.1f, size.height * 0.82f)
-            cubicTo(
-                size.width * 0.1f,
-                size.height * 0.63f,
-                size.width * 0.2f,
-                size.height * 0.52f,
-                size.width * 0.35f,
-                size.height * 0.52f,
-            )
-            cubicTo(
-                size.width * 0.49f,
-                size.height * 0.52f,
-                size.width * 0.57f,
-                size.height * 0.6f,
-                size.width * 0.61f,
-                size.height * 0.72f,
-            )
-        }
-    drawPath(shoulders, color, style = Stroke(stroke, cap = StrokeCap.Round))
-    drawLine(
-        color,
-        Offset(size.width * 0.79f, size.height * 0.39f),
-        Offset(size.width * 0.79f, size.height * 0.69f),
-        stroke,
-        cap = StrokeCap.Round,
-    )
-    drawLine(
-        color,
-        Offset(size.width * 0.64f, size.height * 0.54f),
-        Offset(size.width * 0.94f, size.height * 0.54f),
-        stroke,
-        cap = StrokeCap.Round,
-    )
-}
-
-private fun DrawScope.drawKeyIcon(
-    color: Color,
-    stroke: Float,
-) {
-    val centerY = size.height / 2f
-    drawCircle(color, size.minDimension * 0.18f, Offset(size.width * 0.3f, centerY), style = Stroke(stroke))
-    drawLine(color, Offset(size.width * 0.48f, centerY), Offset(size.width * 0.88f, centerY), stroke)
-    drawLine(color, Offset(size.width * 0.7f, centerY), Offset(size.width * 0.7f, size.height * 0.68f), stroke)
-    drawLine(color, Offset(size.width * 0.82f, centerY), Offset(size.width * 0.82f, size.height * 0.62f), stroke)
-}
-
-private fun DrawScope.drawPinIcon(
-    color: Color,
-    stroke: Float,
-) {
-    val centerX = size.width / 2f
-    val path =
-        Path().apply {
-            moveTo(size.width * 0.34f, size.height * 0.18f)
-            lineTo(size.width * 0.66f, size.height * 0.18f)
-            lineTo(size.width * 0.6f, size.height * 0.45f)
-            lineTo(size.width * 0.72f, size.height * 0.58f)
-            lineTo(size.width * 0.28f, size.height * 0.58f)
-            lineTo(size.width * 0.4f, size.height * 0.45f)
-            close()
-            moveTo(centerX, size.height * 0.58f)
-            lineTo(centerX, size.height * 0.88f)
-        }
-    drawPath(path, color, style = Stroke(stroke))
-}
-
-private fun DrawScope.drawQrIcon(
-    color: Color,
-    stroke: Float,
-) {
-    val blockSize = size.minDimension * 0.31f
-    listOf(
-        Offset(size.width * 0.1f, size.height * 0.1f),
-        Offset(size.width * 0.59f, size.height * 0.1f),
-        Offset(size.width * 0.1f, size.height * 0.59f),
-    ).forEach { topLeft ->
-        drawRect(color, topLeft, Size(blockSize, blockSize), style = Stroke(stroke))
-        drawRect(
-            color,
-            Offset(topLeft.x + blockSize * 0.28f, topLeft.y + blockSize * 0.28f),
-            Size(blockSize * 0.44f, blockSize * 0.44f),
-        )
-    }
-    drawRect(color, Offset(size.width * 0.61f, size.height * 0.61f), Size(size.width * 0.12f, size.height * 0.12f))
-    drawRect(color, Offset(size.width * 0.8f, size.height * 0.8f), Size(size.width * 0.1f, size.height * 0.1f))
-}
-
-private fun DrawScope.drawSearchIcon(
-    color: Color,
-    stroke: Float,
-) {
-    drawCircle(
-        color,
-        size.minDimension * 0.29f,
-        Offset(size.width * 0.42f, size.height * 0.42f),
-        style = Stroke(stroke),
-    )
-    drawLine(
-        color,
-        Offset(size.width * 0.62f, size.height * 0.62f),
-        Offset(size.width * 0.86f, size.height * 0.86f),
-        stroke,
-    )
-}
-
-private fun DrawScope.drawSettingsIcon(
-    color: Color,
-    stroke: Float,
-) {
-    val centerX = size.width / 2f
-    val centerY = size.height / 2f
-    drawCircle(color, size.minDimension * 0.18f, Offset(centerX, centerY), style = Stroke(stroke))
-    repeat(8) { index ->
-        val angle = index * (Math.PI / 4.0)
-        drawLine(
-            color,
-            Offset(
-                centerX + (cos(angle) * size.width * 0.25).toFloat(),
-                centerY + (sin(angle) * size.height * 0.25).toFloat(),
-            ),
-            Offset(
-                centerX + (cos(angle) * size.width * 0.39).toFloat(),
-                centerY + (sin(angle) * size.height * 0.39).toFloat(),
-            ),
-            stroke,
-        )
-    }
-}
-
-private fun DrawScope.drawTorchIcon(
-    color: Color,
-    stroke: Float,
-) {
-    val centerX = size.width / 2f
-    drawCircle(
-        color,
-        size.minDimension * 0.25f,
-        Offset(centerX, size.height * 0.38f),
-        style = Stroke(stroke),
-    )
-    drawLine(
-        color,
-        Offset(size.width * 0.4f, size.height * 0.68f),
-        Offset(size.width * 0.6f, size.height * 0.68f),
-        stroke,
-    )
-    drawLine(
-        color,
-        Offset(size.width * 0.43f, size.height * 0.8f),
-        Offset(size.width * 0.57f, size.height * 0.8f),
-        stroke,
+    Icon(
+        painter = painterResource(icon.resource),
+        contentDescription = null,
+        modifier = modifier,
+        tint = color,
     )
 }

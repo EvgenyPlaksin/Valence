@@ -2,7 +2,6 @@
 
 package com.lnight.valence.core.uitheme.components
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -11,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -19,12 +19,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lnight.valence.core.uitheme.LocalValenceThemeColors
+import com.lnight.valence.core.uitheme.R
 import com.lnight.valence.core.uitheme.ValenceCloverShape
 import com.lnight.valence.core.uitheme.ValenceCookieShape
 import com.lnight.valence.core.uitheme.ValenceSquircleShape
@@ -134,19 +134,12 @@ private fun BoxScope.VerifiedBadge() {
                 .then(Modifier.padding(2.5.dp)),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val check =
-                Path().apply {
-                    moveTo(size.width * 0.22f, size.height * 0.52f)
-                    lineTo(size.width * 0.43f, size.height * 0.72f)
-                    lineTo(size.width * 0.8f, size.height * 0.3f)
-                }
-            drawPath(
-                path = check,
-                color = themeColors.onSuccess,
-                style = Stroke(width = size.minDimension * 0.15f),
-            )
-        }
+        Icon(
+            painter = painterResource(R.drawable.ic_symbol_verified_user),
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            tint = themeColors.onSuccess,
+        )
     }
 }
 
@@ -158,12 +151,16 @@ private fun BoxScope.ChangedBadge() {
             Modifier
                 .align(Alignment.BottomEnd)
                 .padding(1.dp)
-                .size(14.dp)
+                .size(18.dp)
                 .clip(CircleShape)
-                .background(themeColors.warning)
-                .then(Modifier.background(MaterialTheme.colorScheme.surface, CircleShape))
-                .padding(2.dp)
-                .clip(CircleShape)
-                .background(themeColors.warning),
-    )
+                .background(MaterialTheme.colorScheme.surface),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_symbol_gpp_bad),
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize().padding(1.dp),
+            tint = themeColors.warning,
+        )
+    }
 }

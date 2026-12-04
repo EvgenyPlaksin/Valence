@@ -14,7 +14,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -42,14 +41,6 @@ internal fun ConversationTrustPill(
             null,
             -> scheme.surfaceContainerHighest to scheme.onSurfaceVariant
         }
-    val symbolBackground =
-        background.compositeOver(
-            if (style == ConversationTrustPillStyle.Header) {
-                scheme.surfaceContainer
-            } else {
-                scheme.surfaceContainerLow
-            },
-        )
     val icon = trustIcon(trustState, style)
     val label = trustLabel(trustState, style)
     val height = if (style == ConversationTrustPillStyle.Header) 22.dp else 32.dp
@@ -72,7 +63,6 @@ internal fun ConversationTrustPill(
             icon = icon,
             tint = foreground,
             modifier = Modifier.size(iconSize),
-            background = symbolBackground,
         )
         Text(
             text = label,
@@ -91,7 +81,7 @@ private fun trustIcon(
         trustState == ContactTrustState.VERIFIED -> ConversationIcon.TrustVerified
         trustState == ContactTrustState.CHANGED -> ConversationIcon.GppBad
         style == ConversationTrustPillStyle.SafetyNumber -> ConversationIcon.GppMaybe
-        else -> ConversationIcon.Shield
+        else -> ConversationIcon.GppMaybe
     }
 
 @Composable

@@ -62,6 +62,7 @@ class OnboardingAnimationSnapshotTest {
             }
         }
         rule.waitForIdle()
+        rule.onRoot().captureRoboImage(snapshotPath("onboarding/initial_$themeName.png"))
         state.value = state.value.copy(phase = OnboardingPhase.Registering)
         rule.waitForIdle()
         rule.mainClock.advanceTimeByFrame()

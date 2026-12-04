@@ -1,5 +1,6 @@
 package com.lnight.valence.features.chatlist.impl.ui
 
+import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,9 +12,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.RoborazziRule
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.lnight.valence.core.model.ConnectionState
@@ -32,6 +36,7 @@ import com.lnight.valence.features.chatlist.impl.presentation.ChatListUiAction
 import com.lnight.valence.features.chatlist.impl.presentation.ChatListUiState
 import com.lnight.valence.features.chatlist.impl.presentation.InviteValidation
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -92,6 +97,43 @@ class ChatListVisualSnapshotTest {
     @Test
     fun chatListSearchRendersInDarkTheme() {
         captureChatList(searchState(), true, "chat-list/search_dark.png")
+    }
+
+    @Test
+    fun chatListSearchHintRendersInLightTheme() {
+        captureChatList(searchHintState(), false, "chat-list/search-hint_light.png")
+    }
+
+    @Test
+    fun chatListSearchHintRendersInDarkTheme() {
+        captureChatList(searchHintState(), true, "chat-list/search-hint_dark.png")
+    }
+
+    @Test
+    fun chatListSearchNoResultsRendersInLightTheme() {
+        captureChatList(noResultsState(), false, "chat-list/search-no-results_light.png")
+    }
+
+    @Test
+    fun chatListSearchNoResultsRendersInDarkTheme() {
+        captureChatList(noResultsState(), true, "chat-list/search-no-results_dark.png")
+    }
+
+    @Test
+    fun emptyChatListAddContactOpensScanTab() {
+        val actions = mutableListOf<ChatListUiAction>()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ChatListScreen(ChatListUiState(isLoading = false), actions::add, Modifier.fillMaxSize())
+            }
+        }
+
+        composeRule
+            .onNodeWithText(context.getString(com.lnight.valence.features.chatlist.impl.R.string.add_contact_title))
+            .performClick()
+
+        assertEquals(listOf(ChatListUiAction.AddContact(AddContactTab.Scan)), actions)
     }
 
     @Test
@@ -295,6 +337,20 @@ class ChatListVisualSnapshotTest {
             recentConversations = emptyList(),
             searchExpanded = true,
             searchQuery = "Maya",
+        )
+
+    private fun searchHintState() =
+        populatedChatList().copy(
+            searchExpanded = true,
+            searchQuery = "",
+        )
+
+    private fun noResultsState() =
+        ChatListUiState(
+            connectionState = ConnectionState.Connected,
+            isLoading = false,
+            searchExpanded = true,
+            searchQuery = "Nobody",
         )
 
     private fun scanPermissionState() =

@@ -69,6 +69,22 @@ class ConversationVisualSnapshotTest {
         captureConversation(restingState(), true, "conversation/resting_dark.png")
 
     @Test
+    fun emptyConversationIntroRendersInLightTheme() =
+        captureConversation(
+            restingState().copy(messages = emptyList()),
+            false,
+            "conversation/empty_light.png",
+        )
+
+    @Test
+    fun emptyConversationIntroRendersInDarkTheme() =
+        captureConversation(
+            restingState().copy(messages = emptyList()),
+            true,
+            "conversation/empty_dark.png",
+        )
+
+    @Test
     fun failedMessageRetryNoteDispatchesRetryAction() {
         val actions = mutableListOf<ConversationUiAction>()
         composeRule.setContent {

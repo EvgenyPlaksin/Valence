@@ -37,6 +37,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -65,65 +66,69 @@ import com.lnight.valence.features.auth.impl.presentation.OnboardingUiAction
 import com.lnight.valence.features.auth.impl.presentation.OnboardingUiState
 
 @Composable
+@Suppress("LongMethod")
 fun OnboardingScreen(
     state: OnboardingUiState,
     onAction: (OnboardingUiAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    BoxWithConstraints(
+    Surface(
         modifier =
             modifier
                 .fillMaxSize()
-                .background(scheme.background)
                 .safeDrawingPadding()
                 .imePadding(),
+        color = scheme.background,
+        contentColor = scheme.onSurface,
     ) {
-        val scrollModifier =
-            if (maxHeight < 720.dp) {
-                Modifier.verticalScroll(rememberScrollState())
-            } else {
-                Modifier
-            }
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .then(scrollModifier)
-                    .heightIn(min = maxHeight)
-                    .padding(horizontal = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Spacer(Modifier.height(20.dp))
-            OnboardingEmblem(
-                isRegistering = state.isRegistering,
-                modifier = Modifier.align(Alignment.Start),
-            )
-            Spacer(Modifier.height(26.dp))
-            OnboardingCopy()
-            Spacer(Modifier.height(28.dp))
-            OnboardingNicknameField(state, onAction)
-            if (state.failure != null) {
-                OnboardingError(
-                    failure = state.failure,
-                    onDismiss = { onAction(OnboardingUiAction.DismissError) },
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val scrollModifier =
+                if (maxHeight < 720.dp) {
+                    Modifier.verticalScroll(rememberScrollState())
+                } else {
+                    Modifier
+                }
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .then(scrollModifier)
+                        .heightIn(min = maxHeight)
+                        .padding(horizontal = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Spacer(Modifier.height(20.dp))
+                OnboardingEmblem(
+                    isRegistering = state.isRegistering,
+                    modifier = Modifier.align(Alignment.Start),
                 )
+                Spacer(Modifier.height(26.dp))
+                OnboardingCopy()
+                Spacer(Modifier.height(28.dp))
+                OnboardingNicknameField(state, onAction)
+                if (state.failure != null) {
+                    OnboardingError(
+                        failure = state.failure,
+                        onDismiss = { onAction(OnboardingUiAction.DismissError) },
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.height(24.dp))
+                OnboardingCreateButton(
+                    isRegistering = state.isRegistering,
+                    onClick = { onAction(OnboardingUiAction.CreateMailboxClicked) },
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = stringResource(R.string.onboarding_footer),
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    letterSpacing = 0.24.sp,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                )
+                Spacer(Modifier.height(20.dp))
             }
-            Spacer(Modifier.weight(1f))
-            Spacer(Modifier.height(24.dp))
-            OnboardingCreateButton(
-                isRegistering = state.isRegistering,
-                onClick = { onAction(OnboardingUiAction.CreateMailboxClicked) },
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = stringResource(R.string.onboarding_footer),
-                color = scheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                letterSpacing = 0.24.sp,
-                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-            )
-            Spacer(Modifier.height(20.dp))
         }
     }
 }
@@ -134,6 +139,7 @@ private fun OnboardingCopy() {
     Column {
         Text(
             text = stringResource(R.string.onboarding_title),
+            color = scheme.onSurface,
             modifier = Modifier.fillMaxWidth().widthIn(max = 310.dp),
             style =
                 MaterialTheme.typography.displaySmall.copy(

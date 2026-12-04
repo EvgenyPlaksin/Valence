@@ -478,7 +478,11 @@ private fun TorchButton(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FeatureIconCanvas(FeatureIcon.Torch, foreground, Modifier.size(20.dp))
+            FeatureIconImage(
+                if (torchEnabled) FeatureIcon.TorchOn else FeatureIcon.TorchOff,
+                foreground,
+                Modifier.size(20.dp),
+            )
             Text(
                 text =
                     stringResource(
@@ -661,7 +665,7 @@ private fun PasteInviteButton(
         contentPadding = PaddingValues(horizontal = 18.dp),
         modifier = Modifier.height(40.dp),
     ) {
-        FeatureIconCanvas(FeatureIcon.Paste, colors.onSecondaryContainer, Modifier.size(18.dp))
+        FeatureIconImage(FeatureIcon.Paste, colors.onSecondaryContainer, Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text(stringResource(R.string.add_contact_paste))
     }
@@ -768,7 +772,7 @@ private fun InvitePreviewHeader(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FeatureIconCanvas(FeatureIcon.Check, LocalValenceThemeColors.current.success, Modifier.size(14.dp))
+                FeatureIconImage(FeatureIcon.Check, LocalValenceThemeColors.current.success, Modifier.size(14.dp))
                 Text(
                     text = stringResource(R.string.add_contact_invite_parsed),
                     color = LocalValenceThemeColors.current.success,
@@ -842,7 +846,7 @@ private fun DeliveryKeyBadge() {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FeatureIconCanvas(FeatureIcon.Key, colors.onSecondaryContainer, Modifier.size(18.dp))
+            FeatureIconImage(FeatureIcon.Key, colors.onSecondaryContainer, Modifier.size(18.dp))
             Text(
                 text = stringResource(R.string.add_contact_delivery_key_badge),
                 color = colors.onSecondaryContainer,
@@ -865,7 +869,7 @@ private fun AddContactButton(
         shape = CircleShape,
         contentPadding = PaddingValues(horizontal = 24.dp),
     ) {
-        FeatureIconCanvas(FeatureIcon.PersonAdd, MaterialTheme.colorScheme.onPrimary, Modifier.size(20.dp))
+        FeatureIconImage(FeatureIcon.PersonAdd, MaterialTheme.colorScheme.onPrimary, Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp))
         Text(stringResource(addContactButtonResource(state, preview)))
     }
@@ -944,7 +948,7 @@ private fun AccessibleIconButton(
         color = Color.Transparent,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            FeatureIconCanvas(icon, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(22.dp))
+            FeatureIconImage(icon, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(22.dp))
         }
     }
 }
