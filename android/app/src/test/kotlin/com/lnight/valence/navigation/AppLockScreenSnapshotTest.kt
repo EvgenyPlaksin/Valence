@@ -37,14 +37,30 @@ class AppLockScreenSnapshotTest {
         captureLockScreen(darkTheme = true)
     }
 
-    private fun captureLockScreen(darkTheme: Boolean) {
+    @Test
+    fun lockedScreenShowsRecoveryAction() {
+        captureLockScreen(
+            darkTheme = false,
+            error = AppLockError.AuthenticationUnavailable,
+            openSecuritySettings = true,
+            snapshotName = "recovery_light",
+        )
+    }
+
+    private fun captureLockScreen(
+        darkTheme: Boolean,
+        error: AppLockError? = null,
+        openSecuritySettings: Boolean = false,
+        snapshotName: String = themeName(darkTheme),
+    ) {
+        composeRule.mainClock.autoAdvance = false
         val inheritedDensity = composeRule.density
         composeRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(inheritedDensity.density, fontScale = 1f)) {
                 ValenceTheme(darkTheme = darkTheme, dynamicColor = false) {
                     AppLockScreen(
-                        error = null,
-                        openSecuritySettings = false,
+                        error = error,
+                        openSecuritySettings = openSecuritySettings,
                         onUnlock = {},
                         onOpenSecuritySettings = {},
                     )
@@ -53,7 +69,11 @@ class AppLockScreenSnapshotTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Valence is locked").assertExists()
-        composeRule.onRoot().captureRoboImage("src/test/snapshots/images/app-lock/${themeName(darkTheme)}.png")
+        composeRule.onNodeWithText("End-to-end encrypted · Locked").assertExists()
+        if (openSecuritySettings) {
+            composeRule.onNodeWithText("Open device security settings").assertExists()
+        }
+        composeRule.onRoot().captureRoboImage("src/test/snapshots/images/app-lock/$snapshotName.png")
     }
 
     private fun themeName(darkTheme: Boolean) = if (darkTheme) "dark" else "light"

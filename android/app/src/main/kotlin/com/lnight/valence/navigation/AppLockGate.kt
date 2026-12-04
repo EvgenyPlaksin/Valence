@@ -1,3 +1,5 @@
+@file:Suppress("MagicNumber")
+
 package com.lnight.valence.navigation
 
 import android.content.ActivityNotFoundException
@@ -7,17 +9,32 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -25,11 +42,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
@@ -41,6 +66,7 @@ import com.lnight.valence.core.model.AppPreferences
 import com.lnight.valence.core.uitheme.ValenceLogo
 import com.lnight.valence.core.uitheme.ValenceScallop9Shape
 import com.lnight.valence.features.settings.api.AppLockCapability
+import com.lnight.valence.core.uitheme.R as ThemeR
 
 @Composable
 fun AppLockGate(
@@ -188,10 +214,6 @@ internal fun AppLockScreen(
     onUnlock: () -> Unit,
     onOpenSecuritySettings: () -> Unit,
 ) {
-    val buttonLabel =
-        stringResource(
-            if (openSecuritySettings) R.string.app_lock_open_security_settings else R.string.settings_unlock_button,
-        )
     Box(
         modifier =
             Modifier
@@ -204,36 +226,196 @@ internal fun AppLockScreen(
                         }
                     }
                 },
-        contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier.padding(28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxSize(),
         ) {
-            Box(
+            AppLockHero(
                 modifier =
                     Modifier
-                        .size(104.dp)
-                        .background(MaterialTheme.colorScheme.primaryContainer, ValenceScallop9Shape),
-                contentAlignment = Alignment.Center,
-            ) {
-                ValenceLogo(Modifier.size(62.dp))
-            }
-            Spacer(Modifier.height(28.dp))
-            LockScreenMessages(error)
-            Spacer(Modifier.height(24.dp))
-            Button(
-                onClick = if (openSecuritySettings) onOpenSecuritySettings else onUnlock,
-            ) {
-                Text(buttonLabel)
-            }
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 28.dp, vertical = 24.dp),
+            )
+            AppLockActionArea(
+                error = error,
+                openSecuritySettings = openSecuritySettings,
+                onUnlock = onUnlock,
+                onOpenSecuritySettings = onOpenSecuritySettings,
+            )
         }
     }
 }
 
 @Composable
-private fun LockScreenMessages(error: AppLockError?) {
+private fun AppLockHero(modifier: Modifier) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        AppLockEmblem()
+        Spacer(Modifier.height(28.dp))
+        Text(
+            stringResource(R.string.app_lock_title),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            color = MaterialTheme.colorScheme.onSurface,
+            style =
+                MaterialTheme.typography.displaySmall.copy(
+                    fontSize = 36.sp,
+                    lineHeight = 40.sp,
+                    letterSpacing = (-0.8).sp,
+                    fontWeight = FontWeight.ExtraBold,
+                ),
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            stringResource(R.string.app_lock_description),
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp, start = 16.dp, end = 16.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(20.dp))
+        AppLockStatusPill()
+    }
+}
+
+@Composable
+private fun AppLockActionArea(
+    error: AppLockError?,
+    openSecuritySettings: Boolean,
+    onUnlock: () -> Unit,
+    onOpenSecuritySettings: () -> Unit,
+) {
+    val buttonLabel =
+        stringResource(
+            if (openSecuritySettings) R.string.app_lock_open_security_settings else R.string.settings_unlock_button,
+        )
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 28.dp, end = 28.dp, bottom = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        LockScreenError(error)
+        if (error != null) {
+            Spacer(Modifier.height(16.dp))
+        }
+        Button(
+            onClick = if (openSecuritySettings) onOpenSecuritySettings else onUnlock,
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+            shape = CircleShape,
+        ) {
+            Icon(
+                painter = painterResource(ThemeR.drawable.ic_symbol_lock),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(buttonLabel)
+        }
+    }
+}
+
+@Composable
+@Suppress("LongMethod")
+private fun AppLockEmblem() {
+    val spinTransition = rememberInfiniteTransition(label = "app-lock-emblem-spin")
+    val spin by
+        spinTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec =
+                infiniteRepeatable(
+                    animation = tween(durationMillis = 40_000, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+            label = "app-lock-emblem-rotation",
+        )
+    val breathTransition = rememberInfiniteTransition(label = "app-lock-logo-breath")
+    val floatY by
+        breathTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = -2.5f,
+            animationSpec =
+                infiniteRepeatable(
+                    animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+            label = "app-lock-logo-float-y",
+        )
+    val breathScale by
+        breathTransition.animateFloat(
+            initialValue = 1f,
+            targetValue = 1.025f,
+            animationSpec =
+                infiniteRepeatable(
+                    animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+            label = "app-lock-logo-breath-scale",
+        )
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier.size(156.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { rotationZ = spin }
+                    .clip(ValenceScallop9Shape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(scheme.surfaceContainerHighest, scheme.surfaceContainerHigh),
+                        ),
+                    ),
+        )
+        ValenceLogo(
+            Modifier
+                .size(112.dp)
+                .graphicsLayer {
+                    translationY = floatY.dp.toPx()
+                    scaleX = breathScale
+                    scaleY = breathScale
+                    transformOrigin = TransformOrigin(0.5f, 0.9f)
+                },
+        )
+    }
+}
+
+@Composable
+private fun AppLockStatusPill() {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painter = painterResource(ThemeR.drawable.ic_symbol_lock),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                stringResource(R.string.app_lock_status_locked),
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LockScreenError(error: AppLockError?) {
     val errorText =
         when (error) {
             AppLockError.AuthenticationCancelled -> stringResource(R.string.app_lock_error_cancelled)
@@ -242,23 +424,13 @@ private fun LockScreenMessages(error: AppLockError?) {
             AppLockError.SecuritySettingsUnavailable -> stringResource(R.string.app_lock_error_settings_unavailable)
             null -> null
         }
-    Text(
-        stringResource(R.string.app_lock_title),
-        color = MaterialTheme.colorScheme.onSurface,
-        style = MaterialTheme.typography.headlineSmall,
-    )
-    Text(
-        stringResource(R.string.app_lock_description),
-        modifier = Modifier.padding(top = 8.dp),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.bodyLarge,
-    )
     if (errorText != null) {
         Text(
             errorText,
-            modifier = Modifier.padding(top = 16.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
             color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
         )
     }
 }

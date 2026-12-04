@@ -8,6 +8,7 @@
     <string name="settings_rotate_cancel">Cancel</string>
     <string name="app_lock_title">Valence is locked</string>
     <string name="app_lock_description">Your conversations are protected. Unlock to continue.</string>
+    <string name="app_lock_status_locked">End-to-end encrypted · Locked</string>
     <string name="app_lock_error_cancelled">Authentication was canceled. Try again to unlock Valence.</string>
     <string name="app_lock_error_failed">Authentication failed. Try again to unlock Valence.</string>
     <string name="app_lock_error_unavailable">A device screen lock is required to unlock Valence.</string>
