@@ -1,13 +1,22 @@
 package com.lnight.valence.navigation
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -29,9 +38,12 @@ import com.lnight.valence.core.uitheme.ValenceTheme
 import com.lnight.valence.features.chatlist.impl.presentation.ChatListUiAction
 import com.lnight.valence.features.chatlist.impl.presentation.ChatListUiState
 import com.lnight.valence.features.chatlist.impl.ui.ChatListScreen
+import com.lnight.valence.features.conversation.api.ConversationDestination
+import com.lnight.valence.features.conversation.api.ConversationTransitionOrigin
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
 import com.lnight.valence.features.conversation.impl.ui.ConversationScreen
 import kotlinx.coroutines.delay
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -42,6 +54,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.nio.file.Files
 import java.nio.file.Paths
+import java.util.concurrent.atomic.AtomicReference
 
 @OptIn(ExperimentalRoborazziApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -55,56 +68,113 @@ class AppNavigationMotionRecordingTest {
     val roborazziRule = RoborazziRule()
 
     @Test
-    fun recordsChatListToConversationContainerTransformWhenOptedIn() {
-        assumeTrue(java.lang.Boolean.getBoolean("valence.animation.record"))
-        val gif = Paths.get("build/outputs/roborazzi/chat_list_to_conversation_transition.gif")
-        Files.createDirectories(gif.parent)
+    fun openingChatCapturesTheVisibleRowBounds() {
+        val action = AtomicReference<ChatListUiAction?>()
         composeRule.setContent {
-            val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f)) {
-                ValenceTheme(darkTheme = false, dynamicColor = false) {
-                    val navController = rememberNavController()
-                    NavHost(
-                        navController = navController,
-                        startDestination = AppRoutes.CHAT_LIST,
-                        modifier = Modifier,
-                        enterTransition = { valenceEnterTransition() },
-                        exitTransition = { valenceExitTransition() },
-                        popEnterTransition = { valencePopEnterTransition() },
-                        popExitTransition = { valencePopExitTransition() },
-                    ) {
-                        composable(AppRoutes.CHAT_LIST) {
-                            ChatListScreen(
-                                state = chatListState(),
-                                onAction = { action ->
-                                    if (action is ChatListUiAction.OpenConversation) {
-                                        navController.navigate(AppRoutes.conversation(action.contactId))
-                                    }
-                                },
-                            )
-                        }
-                        composable(
-                            route = AppRoutes.CONVERSATION_PATTERN,
-                            arguments = listOf(navArgument(AppRoutes.CONTACT_ID_ARG) { type = NavType.StringType }),
-                        ) {
-                            ConversationScreen(state = conversationState(), onAction = {})
-                        }
-                    }
-                }
+            ValenceTheme(darkTheme = false, dynamicColor = false) {
+                ChatListScreen(state = chatListState(), onAction = action::set)
             }
         }
         composeRule.waitForIdle()
 
+        composeRule
+            .onNodeWithContentDescription("Maya Chen. Encrypted conversation preview")
+            .performClick()
+        composeRule.waitForIdle()
+
+        val openConversation = action.get() as? ChatListUiAction.OpenConversation
+        assertNotNull("Conversation row did not produce an open action", openConversation)
+        assertNotNull("Conversation row did not provide its bounds", openConversation?.transitionOrigin)
+    }
+
+    @Test
+    fun recordsChatListToConversationContainerTransformWhenOptedIn() {
+        assumeTrue(java.lang.Boolean.getBoolean("valence.animation.record"))
+        val gif = Paths.get("build/outputs/roborazzi/chat_list_to_conversation_transition.gif")
+        Files.createDirectories(gif.parent)
+        Files.deleteIfExists(gif)
+        val pendingConversation = mutableStateOf<ConversationDestination?>(null)
+        composeRule.setContent { NavigationMotionContent(pendingConversation) }
+        composeRule.waitForIdle()
+
         composeRule.onRoot().recordRoboVideo(
             composeRule = composeRule,
-            filePath = gif.toString(),
+            filePath = gif.toAbsolutePath().toString(),
             videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
         ) {
-            composeRule.onNodeWithText("Maya Chen").performClick()
+            val bounds =
+                composeRule
+                    .onNodeWithContentDescription("Maya Chen. Encrypted conversation preview")
+                    .assertHasClickAction()
+                    .fetchSemanticsNode()
+                    .boundsInRoot
+            composeRule.runOnIdle {
+                pendingConversation.value =
+                    ConversationDestination(
+                        contactId = ContactId("maya"),
+                        transitionOrigin =
+                            ConversationTransitionOrigin(
+                                left = bounds.left,
+                                top = bounds.top,
+                                right = bounds.right,
+                                bottom = bounds.bottom,
+                            ),
+                    )
+            }
             delay(900L)
+            composeRule.onNodeWithText("Start an end-to-end encrypted conversation.").assertExists()
         }
 
         assertTrue("Navigation GIF was not recorded at ${gif.toAbsolutePath()}", gif.toFile().isFile)
+    }
+}
+
+@Composable
+private fun NavigationMotionContent(pendingConversation: MutableState<ConversationDestination?>) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f)) {
+        ValenceTheme(darkTheme = false, dynamicColor = false) {
+            val navController = rememberNavController()
+            val slideOffsetPx = with(LocalDensity.current) { 40.dp.roundToPx() }
+            LaunchedEffect(pendingConversation.value) {
+                val destination = pendingConversation.value ?: return@LaunchedEffect
+                delay(220L)
+                if (pendingConversation.value == destination) {
+                    navController.navigate(AppRoutes.conversation(destination.contactId))
+                }
+            }
+            Box(Modifier.fillMaxSize()) {
+                NavHost(
+                    navController = navController,
+                    startDestination = AppRoutes.CHAT_LIST,
+                    modifier = Modifier.fillMaxSize(),
+                    enterTransition = {
+                        valenceEnterTransition(pendingConversation.value != null, slideOffsetPx)
+                    },
+                    exitTransition = {
+                        valenceExitTransition(pendingConversation.value != null, slideOffsetPx)
+                    },
+                    popEnterTransition = { valencePopEnterTransition(slideOffsetPx) },
+                    popExitTransition = { valencePopExitTransition(slideOffsetPx) },
+                ) {
+                    composable(AppRoutes.CHAT_LIST) {
+                        ChatListScreen(state = chatListState(), onAction = {})
+                    }
+                    composable(
+                        route = AppRoutes.CONVERSATION_PATTERN,
+                        arguments = listOf(navArgument(AppRoutes.CONTACT_ID_ARG) { type = NavType.StringType }),
+                    ) {
+                        ConversationScreen(state = conversationState(), onAction = {})
+                    }
+                }
+                ConversationMorphOverlay(
+                    origin = pendingConversation.value?.transitionOrigin,
+                    onFinished = { origin ->
+                        if (pendingConversation.value?.transitionOrigin == origin) pendingConversation.value = null
+                    },
+                )
+            }
+        }
     }
 }
 

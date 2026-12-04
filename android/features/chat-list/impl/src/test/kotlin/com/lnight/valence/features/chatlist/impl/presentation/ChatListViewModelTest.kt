@@ -13,6 +13,7 @@ import com.lnight.valence.features.chatlist.api.AddContactTab
 import com.lnight.valence.features.chatlist.impl.domain.FilterChatListUseCase
 import com.lnight.valence.features.chatlist.impl.domain.ObserveChatListUseCase
 import com.lnight.valence.features.chatlist.impl.domain.ObserveConnectionStateUseCase
+import com.lnight.valence.features.conversation.api.ConversationTransitionOrigin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -104,9 +105,10 @@ class ChatListViewModelTest {
             assertEquals(ChatListUiEvent.OpenAddContact(AddContactTab.Paste), event.await())
 
             val conversationEvent = async { viewModel.events.first() }
-            viewModel.onAction(ChatListUiAction.OpenConversation(contactId))
+            val transitionOrigin = ConversationTransitionOrigin(12f, 200f, 400f, 276f, 24f)
+            viewModel.onAction(ChatListUiAction.OpenConversation(contactId, transitionOrigin))
             advanceUntilIdle()
-            assertEquals(ChatListUiEvent.OpenConversation(contactId), conversationEvent.await())
+            assertEquals(ChatListUiEvent.OpenConversation(contactId, transitionOrigin), conversationEvent.await())
         }
 
     @Test

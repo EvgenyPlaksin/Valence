@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,16 +48,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -769,6 +770,10 @@ private fun LicensesSheet() {
         LicenseEntry(R.string.settings_license_sqlcipher_title, R.string.settings_license_sqlcipher_body)
         LicenseEntry(R.string.settings_license_camerax_title, R.string.settings_license_camerax_body)
         LicenseEntry(R.string.settings_license_libyuv_title, R.string.settings_license_libyuv_body)
+        LicenseEntry(
+            R.string.settings_license_material_symbols_title,
+            R.string.settings_license_material_symbols_body,
+        )
         LicenseEntry(R.string.settings_license_third_party_title, R.string.settings_license_third_party_body)
     }
 }
@@ -843,326 +848,42 @@ private fun SettingsGlyph(
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
 ) {
-    androidx.compose.foundation.Canvas(modifier) {
-        drawSettingsGlyph(kind, color)
+    BoxWithConstraints(
+        modifier = modifier.clearAndSetSemantics {},
+        contentAlignment = Alignment.Center,
+    ) {
+        val iconSize = with(LocalDensity.current) { maxWidth.toSp() }
+        Text(
+            text = kind.ligature,
+            color = color,
+            fontFamily = MaterialSymbolsRounded,
+            fontSize = iconSize,
+            lineHeight = iconSize,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+        )
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSettingsGlyph(
-    kind: SettingsGlyphKind,
-    color: Color,
+private val MaterialSymbolsRounded = FontFamily(Font(R.font.material_symbols_rounded))
+
+private enum class SettingsGlyphKind(
+    val ligature: String,
 ) {
-    val strokeWidth = size.minDimension * 0.095f
-    when (kind) {
-        SettingsGlyphKind.Back -> drawArrow(color, strokeWidth, forward = false)
-
-        SettingsGlyphKind.Forward -> drawArrow(color, strokeWidth, forward = true)
-
-        SettingsGlyphKind.Copy -> drawCopyGlyph(color, strokeWidth)
-
-        SettingsGlyphKind.Share -> drawShareGlyph(color, strokeWidth)
-
-        SettingsGlyphKind.Identity -> drawIdentityGlyph(color, strokeWidth)
-
-        SettingsGlyphKind.Palette -> drawPaletteGlyph(color, strokeWidth)
-
-        SettingsGlyphKind.Security,
-        SettingsGlyphKind.Encryption,
-        -> drawLockGlyph(color, strokeWidth)
-
-        SettingsGlyphKind.Fingerprint -> drawFingerprintGlyph(color, strokeWidth)
-
-        SettingsGlyphKind.Key -> drawKeyGlyph(color, strokeWidth)
-
-        SettingsGlyphKind.Info -> drawInfoGlyph(color, strokeWidth)
-
-        SettingsGlyphKind.Refresh -> drawRefreshGlyph(color, strokeWidth)
-
-        SettingsGlyphKind.License -> drawLicenseGlyph(color, strokeWidth)
-
-        SettingsGlyphKind.Check -> drawCheckGlyph(color, strokeWidth)
-    }
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawArrow(
-    color: Color,
-    strokeWidth: Float,
-    forward: Boolean,
-) {
-    val middle = Offset(size.width / 2, size.height / 2)
-    val edgeX = if (forward) size.width * 0.8f else size.width * 0.2f
-    val headX = if (forward) size.width * 0.52f else size.width * 0.48f
-    val tailX = if (forward) size.width * 0.2f else size.width * 0.8f
-    drawLine(color, Offset(tailX, middle.y), Offset(edgeX, middle.y), strokeWidth, cap = StrokeCap.Round)
-    drawLine(color, Offset(edgeX, middle.y), Offset(headX, size.height * 0.2f), strokeWidth, cap = StrokeCap.Round)
-    drawLine(color, Offset(edgeX, middle.y), Offset(headX, size.height * 0.8f), strokeWidth, cap = StrokeCap.Round)
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCopyGlyph(
-    color: Color,
-    strokeWidth: Float,
-) {
-    val glyphSize =
-        androidx.compose.ui.geometry
-            .Size(size.width * 0.47f, size.height * 0.53f)
-    val corner =
-        androidx.compose.ui.geometry
-            .CornerRadius(strokeWidth * 2)
-    drawRoundRect(color, Offset(size.width * 0.33f, size.height * 0.2f), glyphSize, corner, style = Stroke(strokeWidth))
-    drawRoundRect(color, Offset(size.width * 0.2f, size.height * 0.33f), glyphSize, corner, style = Stroke(strokeWidth))
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawShareGlyph(
-    color: Color,
-    strokeWidth: Float,
-) {
-    val center = Offset(size.width * 0.32f, size.height * 0.5f)
-    val radius = strokeWidth * 2.2f
-    drawLine(color, center, Offset(size.width * 0.68f, size.height * 0.2f), strokeWidth)
-    drawLine(color, center, Offset(size.width * 0.68f, size.height * 0.8f), strokeWidth)
-    drawCircle(color, radius, Offset(size.width * 0.25f, size.height * 0.5f))
-    drawCircle(color, radius, Offset(size.width * 0.74f, size.height * 0.2f))
-    drawCircle(color, radius, Offset(size.width * 0.74f, size.height * 0.8f))
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawIdentityGlyph(
-    color: Color,
-    strokeWidth: Float,
-) {
-    val left = size.width * 0.2f
-    val top = size.height * 0.2f
-    drawRoundRect(
-        color,
-        Offset(left, top),
-        androidx.compose.ui.geometry
-            .Size(size.width * 0.6f, size.height * 0.6f),
-        androidx.compose.ui.geometry
-            .CornerRadius(strokeWidth * 2),
-        style = Stroke(strokeWidth),
-    )
-    drawCircle(color, size.minDimension * 0.12f, Offset(size.width / 2, size.height * 0.42f))
-    drawArc(
-        color,
-        205f,
-        130f,
-        false,
-        Offset(size.width * 0.32f, size.height * 0.48f),
-        androidx.compose.ui.geometry
-            .Size(size.width * 0.36f, size.height * 0.28f),
-        style = Stroke(strokeWidth),
-    )
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPaletteGlyph(
-    color: Color,
-    strokeWidth: Float,
-) {
-    drawCircle(
-        color,
-        size.minDimension * 0.34f,
-        Offset(size.width * 0.48f, size.height * 0.52f),
-        style = Stroke(strokeWidth),
-    )
-    drawCircle(color, strokeWidth * 1.6f, Offset(size.width * 0.33f, size.height * 0.43f))
-    drawCircle(color, strokeWidth * 1.6f, Offset(size.width * 0.48f, size.height * 0.32f))
-    drawCircle(color, strokeWidth * 1.6f, Offset(size.width * 0.65f, size.height * 0.43f))
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLockGlyph(
-    color: Color,
-    strokeWidth: Float,
-) {
-    drawRoundRect(
-        color,
-        Offset(size.width * 0.25f, size.height * 0.4f),
-        androidx.compose.ui.geometry
-            .Size(size.width * 0.5f, size.height * 0.42f),
-        androidx.compose.ui.geometry
-            .CornerRadius(strokeWidth * 2),
-        style = Stroke(strokeWidth),
-    )
-    drawArc(
-        color,
-        180f,
-        180f,
-        false,
-        Offset(size.width * 0.34f, size.height * 0.2f),
-        androidx.compose.ui.geometry
-            .Size(size.width * 0.32f, size.height * 0.5f),
-        style = Stroke(strokeWidth),
-    )
-    drawCircle(color, strokeWidth, Offset(size.width * 0.5f, size.height * 0.58f))
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFingerprintGlyph(
-    color: Color,
-    strokeWidth: Float,
-) {
-    drawArc(
-        color,
-        180f,
-        180f,
-        false,
-        Offset(size.width * 0.2f, size.height * 0.2f),
-        androidx.compose.ui.geometry
-            .Size(size.width * 0.6f, size.height * 0.6f),
-        style = Stroke(strokeWidth),
-    )
-    drawArc(
-        color,
-        190f,
-        160f,
-        false,
-        Offset(size.width * 0.3f, size.height * 0.33f),
-        androidx.compose.ui.geometry
-            .Size(size.width * 0.4f, size.height * 0.5f),
-        style = Stroke(strokeWidth),
-    )
-    drawArc(
-        color,
-        200f,
-        140f,
-        false,
-        Offset(size.width * 0.4f, size.height * 0.4f),
-        androidx.compose.ui.geometry
-            .Size(size.width * 0.2f, size.height * 0.4f),
-        style = Stroke(strokeWidth),
-    )
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawKeyGlyph(
-    color: Color,
-    strokeWidth: Float,
-) {
-    drawCircle(
-        color,
-        size.minDimension * 0.18f,
-        Offset(size.width * 0.3f, size.height * 0.5f),
-        style = Stroke(strokeWidth),
-    )
-    drawLine(
-        color,
-        Offset(size.width * 0.48f, size.height * 0.5f),
-        Offset(size.width * 0.8f, size.height * 0.5f),
-        strokeWidth,
-        cap = StrokeCap.Round,
-    )
-    drawLine(
-        color,
-        Offset(size.width * 0.67f, size.height * 0.5f),
-        Offset(size.width * 0.67f, size.height * 0.65f),
-        strokeWidth,
-        cap = StrokeCap.Round,
-    )
-    drawLine(
-        color,
-        Offset(size.width * 0.77f, size.height * 0.5f),
-        Offset(size.width * 0.77f, size.height * 0.62f),
-        strokeWidth,
-        cap = StrokeCap.Round,
-    )
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawInfoGlyph(
-    color: Color,
-    strokeWidth: Float,
-) {
-    drawCircle(color, size.minDimension * 0.38f, Offset(size.width / 2, size.height / 2), style = Stroke(strokeWidth))
-    drawCircle(color, strokeWidth, Offset(size.width / 2, size.height * 0.35f))
-    drawLine(
-        color,
-        Offset(size.width / 2, size.height * 0.47f),
-        Offset(size.width / 2, size.height * 0.69f),
-        strokeWidth,
-        cap = StrokeCap.Round,
-    )
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRefreshGlyph(
-    color: Color,
-    strokeWidth: Float,
-) {
-    drawArc(
-        color,
-        35f,
-        285f,
-        false,
-        Offset(size.width * 0.2f, size.height * 0.2f),
-        androidx.compose.ui.geometry
-            .Size(size.width * 0.6f, size.height * 0.6f),
-        style = Stroke(strokeWidth, cap = StrokeCap.Round),
-    )
-    drawLine(
-        color,
-        Offset(size.width * 0.72f, size.height * 0.2f),
-        Offset(size.width * 0.8f, size.height * 0.35f),
-        strokeWidth,
-        cap = StrokeCap.Round,
-    )
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLicenseGlyph(
-    color: Color,
-    strokeWidth: Float,
-) {
-    drawLine(
-        color,
-        Offset(size.width * 0.25f, size.height * 0.75f),
-        Offset(size.width * 0.75f, size.height * 0.25f),
-        strokeWidth * 1.4f,
-        cap = StrokeCap.Round,
-    )
-    drawLine(
-        color,
-        Offset(size.width * 0.23f, size.height * 0.78f),
-        Offset(size.width * 0.42f, size.height * 0.78f),
-        strokeWidth,
-        cap = StrokeCap.Round,
-    )
-    drawLine(
-        color,
-        Offset(size.width * 0.58f, size.height * 0.22f),
-        Offset(size.width * 0.78f, size.height * 0.42f),
-        strokeWidth,
-        cap = StrokeCap.Round,
-    )
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCheckGlyph(
-    color: Color,
-    strokeWidth: Float,
-) {
-    drawLine(
-        color,
-        Offset(size.width * 0.22f, size.height * 0.53f),
-        Offset(size.width * 0.43f, size.height * 0.73f),
-        strokeWidth * 1.4f,
-        cap = StrokeCap.Round,
-    )
-    drawLine(
-        color,
-        Offset(size.width * 0.43f, size.height * 0.73f),
-        Offset(size.width * 0.8f, size.height * 0.28f),
-        strokeWidth * 1.4f,
-        cap = StrokeCap.Round,
-    )
-}
-
-private enum class SettingsGlyphKind {
-    Back,
-    Forward,
-    Copy,
-    Share,
-    Identity,
-    Palette,
-    Security,
-    Encryption,
-    Fingerprint,
-    Key,
-    Info,
-    Refresh,
-    License,
-    Check,
+    Back("arrow_back"),
+    Forward("chevron_right"),
+    Copy("content_copy"),
+    Share("share"),
+    Identity("badge"),
+    Palette("palette"),
+    Security("shield_lock"),
+    Encryption("enhanced_encryption"),
+    Fingerprint("fingerprint"),
+    Key("key"),
+    Info("info"),
+    Refresh("autorenew"),
+    License("gavel"),
+    Check("check"),
 }
 
 private fun String.abbreviatedMailboxId(): String = if (length > 13) "${take(8)}…${takeLast(4)}" else this

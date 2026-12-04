@@ -156,9 +156,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFinder(
     )
 }
 
-private const val QR_SIZE = 176
-private const val QR_MARGIN_MODULES = 1
-private const val QR_DOT_SIZE_RATIO = 0.78f
+private const val QR_SIZE = 1
+private const val QR_MARGIN_MODULES = 0
+private const val QR_DOT_SIZE_RATIO = 0.84f
 private const val QR_LOGO_OFFSET_RATIO = 0.39f
 private const val QR_LOGO_SIZE_RATIO = 0.22f
 private const val QR_LOGO_CORNER_RADIUS_RATIO = 0.04f

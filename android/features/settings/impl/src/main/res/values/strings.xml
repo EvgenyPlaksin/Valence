@@ -71,6 +71,8 @@
     <string name="settings_license_libyuv_title">libyuv</string>
     <string name="settings_license_libyuv_body">libyuv is distributed under BSD-3-Clause. Copyright 2011 The libyuv project authors.</string>
     <string name="settings_license_third_party_title">Third-party notices</string>
+    <string name="settings_license_material_symbols_title">Material Symbols Rounded</string>
+    <string name="settings_license_material_symbols_body">Material Symbols Rounded is distributed under the Apache License, version 2.0.</string>
     <string name="settings_license_third_party_body">AndroidX, Jetpack Compose, Kotlin, Dagger Hilt, Room, OkHttp, and ZXing are distributed under the Apache License, version 2.0.</string>
     <string name="settings_version_footer">Valence v%1$s (Build %2$d) · Zero-Knowledge Relay</string>
     <string name="settings_error_load">Settings could not be loaded.</string>

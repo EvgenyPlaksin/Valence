@@ -71,6 +71,26 @@ class SettingsVisualSnapshotTest {
     }
 
     @Test
+    fun settingsBottomRendersInLightTheme() {
+        captureSettings(
+            darkTheme = false,
+            preferences = AppPreferences(),
+            fileName = "settings/bottom_light.png",
+            scrollToText = "Valence v0.1.0 (Build 1) · Zero-Knowledge Relay",
+        )
+    }
+
+    @Test
+    fun settingsBottomRendersInDarkTheme() {
+        captureSettings(
+            darkTheme = true,
+            preferences = AppPreferences(dynamicColor = false, accentKey = AccentKey.RoyalBlue),
+            fileName = "settings/bottom_dark.png",
+            scrollToText = "Valence v0.1.0 (Build 1) · Zero-Knowledge Relay",
+        )
+    }
+
+    @Test
     fun aboutLicensesSheetRendersInLightTheme() {
         captureSettings(
             darkTheme = false,
