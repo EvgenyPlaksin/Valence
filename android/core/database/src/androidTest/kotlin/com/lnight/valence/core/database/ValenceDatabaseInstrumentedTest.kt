@@ -401,6 +401,24 @@ class ValenceDatabaseInstrumentedTest {
                 .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'quarantined_inbound'")
                 .use { cursor -> assertTrue(cursor.moveToFirst()) }
             versionSix.close()
+            val versionSeven = helper.runMigrationsAndValidate(name, 7, true, MIGRATION_6_7)
+            versionSeven
+                .query(
+                    """
+                    SELECT nickname, dynamic_color, accent_key, theme_mode,
+                        app_lock_enabled, app_lock_timeout_minutes
+                    FROM user_preferences WHERE id = 1
+                    """.trimIndent(),
+                ).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertNull(cursor.getString(0))
+                    assertEquals(1, cursor.getInt(1))
+                    assertEquals("electric", cursor.getString(2))
+                    assertEquals("system", cursor.getString(3))
+                    assertEquals(0, cursor.getInt(4))
+                    assertEquals(0, cursor.getInt(5))
+                }
+            versionSeven.close()
             context.deleteDatabase(name)
         }
 

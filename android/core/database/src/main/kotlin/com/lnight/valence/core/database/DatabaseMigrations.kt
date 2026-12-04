@@ -194,3 +194,31 @@ internal val MIGRATION_5_6 =
             )
         }
     }
+
+internal val MIGRATION_6_7 =
+    object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS user_preferences (
+                    id INTEGER NOT NULL CHECK (id = 1),
+                    nickname TEXT DEFAULT NULL,
+                    dynamic_color INTEGER NOT NULL DEFAULT 1,
+                    accent_key TEXT NOT NULL DEFAULT 'electric',
+                    theme_mode TEXT NOT NULL DEFAULT 'system',
+                    app_lock_enabled INTEGER NOT NULL DEFAULT 0,
+                    app_lock_timeout_minutes INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(id)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                INSERT OR IGNORE INTO user_preferences (
+                    id, nickname, dynamic_color, accent_key, theme_mode,
+                    app_lock_enabled, app_lock_timeout_minutes
+                ) VALUES (1, NULL, 1, 'electric', 'system', 0, 0)
+                """.trimIndent(),
+            )
+        }
+    }

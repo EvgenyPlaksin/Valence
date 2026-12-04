@@ -63,6 +63,9 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -89,6 +92,7 @@ import com.lnight.valence.features.chatlist.impl.R
 import com.lnight.valence.features.chatlist.impl.presentation.ChatListError
 import com.lnight.valence.features.chatlist.impl.presentation.ChatListUiAction
 import com.lnight.valence.features.chatlist.impl.presentation.ChatListUiState
+import com.lnight.valence.features.conversation.api.ConversationTransitionOrigin
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.PI
@@ -202,7 +206,9 @@ private fun LazyListScope.pinnedConversationSection(
         item {
             ConversationGroup(
                 conversations = state.pinnedConversations,
-                onOpen = { onAction(ChatListUiAction.OpenConversation(it.contactId)) },
+                onOpen = { conversation, origin ->
+                    onAction(ChatListUiAction.OpenConversation(conversation.contactId, origin))
+                },
             )
         }
     }
@@ -217,7 +223,9 @@ private fun LazyListScope.recentConversationSection(
         item {
             ConversationGroup(
                 conversations = state.recentConversations,
-                onOpen = { onAction(ChatListUiAction.OpenConversation(it.contactId)) },
+                onOpen = { conversation, origin ->
+                    onAction(ChatListUiAction.OpenConversation(conversation.contactId, origin))
+                },
             )
         }
     }
@@ -575,7 +583,7 @@ private fun SectionTitle(
 @Composable
 private fun ConversationGroup(
     conversations: List<ConversationSummary>,
-    onOpen: (ConversationSummary) -> Unit,
+    onOpen: (ConversationSummary, ConversationTransitionOrigin?) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         conversations.forEachIndexed { index, conversation ->
@@ -594,12 +602,17 @@ private fun ConversationRow(
     conversation: ConversationSummary,
     isFirst: Boolean,
     isLast: Boolean,
-    onOpen: (ConversationSummary) -> Unit,
+    onOpen: (ConversationSummary, ConversationTransitionOrigin?) -> Unit,
 ) {
     val warning = conversationWarning(conversation)
     val messagePreview = conversationPreview(conversation, warning)
     val description = conversationDescription(conversation, messagePreview)
     val colors = MaterialTheme.colorScheme
+    val originCornerRadius =
+        with(LocalDensity.current) {
+            (if (isFirst || isLast) 24.dp else 8.dp).toPx()
+        }
+    var transitionOrigin by remember(conversation.contactId) { mutableStateOf<ConversationTransitionOrigin?>(null) }
     Surface(
         shape =
             RoundedCornerShape(
@@ -616,7 +629,8 @@ private fun ConversationRow(
             warning = warning,
             badge = conversationAvatarBadge(conversation.contactTrustState),
             description = description,
-            onOpen = onOpen,
+            onOriginCaptured = { transitionOrigin = it.copy(cornerRadius = originCornerRadius) },
+            onOpen = { onOpen(it, transitionOrigin) },
         )
     }
 }
@@ -682,6 +696,7 @@ private fun ConversationRowContent(
     warning: String?,
     badge: ValenceAvatarBadge?,
     description: String,
+    onOriginCaptured: (ConversationTransitionOrigin) -> Unit,
     onOpen: (ConversationSummary) -> Unit,
 ) {
     val shapes = ValenceAvatarShape.entries
@@ -690,7 +705,17 @@ private fun ConversationRowContent(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable { onOpen(conversation) }
+                .onGloballyPositioned { coordinates ->
+                    val bounds = coordinates.boundsInRoot()
+                    onOriginCaptured(
+                        ConversationTransitionOrigin(
+                            left = bounds.left,
+                            top = bounds.top,
+                            right = bounds.right,
+                            bottom = bounds.bottom,
+                        ),
+                    )
+                }.clickable { onOpen(conversation) }
                 .semantics(mergeDescendants = true) { contentDescription = description }
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,

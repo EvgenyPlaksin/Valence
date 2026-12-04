@@ -1,6 +1,8 @@
 package com.lnight.valence.core.database
 
 import androidx.room.withTransaction
+import com.lnight.valence.core.model.AccentKey
+import com.lnight.valence.core.model.AppPreferences
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactTrustState
@@ -12,6 +14,7 @@ import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageStatus
 import com.lnight.valence.core.model.Outbox
 import com.lnight.valence.core.model.OutboxState
+import com.lnight.valence.core.model.ThemeMode
 import com.lnight.valence.core.model.repository.MessageEnqueueFailure
 import com.lnight.valence.core.model.repository.MessageEnqueueResult
 import com.lnight.valence.core.model.repository.MessageRetryResult
@@ -22,6 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 interface ValenceDatabase {
     val keyStore: LocalKeyStore
+    val preferencesStore: LocalPreferencesStore
     val sessionStore: LocalSessionStore
     val contactStore: LocalContactStore
     val conversationStore: LocalConversationStore
@@ -48,6 +52,10 @@ internal class ValenceDatabaseImpl(
             roomDatabase.keyDao(),
             roomDatabase.registrationIdDao(),
             roomDatabase.accountStateDao(),
+        )
+    override val preferencesStore: LocalPreferencesStore =
+        PreferencesStoreImpl(
+            roomDatabase.userPreferencesDao(),
         )
     override val sessionStore: LocalSessionStore = SessionStoreImpl(roomDatabase.sessionDao())
     override val contactStore: LocalContactStore =
@@ -87,6 +95,38 @@ internal class ValenceDatabaseImpl(
             }
         }
     }
+}
+
+internal class PreferencesStoreImpl(
+    private val dao: UserPreferencesDao,
+) : LocalPreferencesStore {
+    override fun observe(): Flow<AppPreferences?> = dao.observe().map { it?.toModel() }
+
+    override suspend fun get(): AppPreferences? = dao.get()?.toModel()
+
+    override suspend fun put(preferences: AppPreferences) {
+        dao.put(preferences.toEntity())
+    }
+
+    private fun UserPreferencesEntity.toModel(): AppPreferences =
+        AppPreferences(
+            nickname = nickname,
+            dynamicColor = dynamicColor,
+            accentKey = AccentKey.entries.firstOrNull { it.storageKey == accentKey } ?: error("Unknown accent key"),
+            themeMode = ThemeMode.entries.firstOrNull { it.storageKey == themeMode } ?: error("Unknown theme mode"),
+            appLockEnabled = appLockEnabled,
+            appLockTimeoutMinutes = appLockTimeoutMinutes,
+        )
+
+    private fun AppPreferences.toEntity(): UserPreferencesEntity =
+        UserPreferencesEntity(
+            nickname = nickname,
+            dynamicColor = dynamicColor,
+            accentKey = accentKey.storageKey,
+            themeMode = themeMode.storageKey,
+            appLockEnabled = appLockEnabled,
+            appLockTimeoutMinutes = appLockTimeoutMinutes,
+        )
 }
 
 internal class KeyStoreImpl(

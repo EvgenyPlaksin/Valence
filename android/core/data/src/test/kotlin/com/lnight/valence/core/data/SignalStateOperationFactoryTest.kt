@@ -27,6 +27,7 @@ import com.lnight.valence.core.database.LocalConversationStore
 import com.lnight.valence.core.database.LocalKeyStore
 import com.lnight.valence.core.database.LocalMessageStore
 import com.lnight.valence.core.database.LocalOutboxStore
+import com.lnight.valence.core.database.LocalPreferencesStore
 import com.lnight.valence.core.database.LocalSessionStore
 import com.lnight.valence.core.database.MessageMutationResult
 import com.lnight.valence.core.database.OneTimePreKeyStorage
@@ -37,6 +38,7 @@ import com.lnight.valence.core.database.SignedPreKeyStorage
 import com.lnight.valence.core.database.StoredOutboxItem
 import com.lnight.valence.core.database.ValenceDatabase
 import com.lnight.valence.core.database.ValenceDatabaseProvider
+import com.lnight.valence.core.model.AppPreferences
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactTrustState
@@ -307,6 +309,14 @@ class SignalStateOperationFactoryTest {
                 ): Boolean = false
 
                 override suspend fun failExpired(nowMillis: Long): Int = 0
+            }
+        override val preferencesStore: LocalPreferencesStore =
+            object : LocalPreferencesStore {
+                override fun observe(): Flow<AppPreferences?> = emptyFlow()
+
+                override suspend fun get(): AppPreferences? = null
+
+                override suspend fun put(preferences: AppPreferences) = Unit
             }
 
         override fun close() = Unit

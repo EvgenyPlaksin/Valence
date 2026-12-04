@@ -23,7 +23,9 @@ fun ChatListRoute(
         viewModel.events.collect { event ->
             when (event) {
                 is ChatListUiEvent.OpenConversation -> {
-                    conversationNavigator.navigateTo(ConversationDestination(event.contactId))
+                    conversationNavigator.navigateTo(
+                        ConversationDestination(event.contactId, event.transitionOrigin),
+                    )
                 }
 
                 is ChatListUiEvent.OpenAddContact -> {

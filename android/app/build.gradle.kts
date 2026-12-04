@@ -4,6 +4,7 @@ import java.util.Base64
 plugins {
     id("valence.android.application")
     id("valence.android.hilt")
+    alias(libs.plugins.roborazzi)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
 }
@@ -78,6 +79,10 @@ android {
         )
     }
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     buildFeatures {
         buildConfig = true
     }
@@ -110,10 +115,21 @@ dependencies {
     implementation(project(":core:data"))
     implementation(project(":core:network"))
     implementation(project(":core:model"))
+    implementation(project(":core:ui-theme"))
+    implementation(project(":features:auth:api"))
     implementation(project(":features:auth:impl"))
+    implementation(project(":features:chat-list:api"))
+    implementation(project(":features:chat-list:impl"))
+    implementation(project(":features:conversation:api"))
+    implementation(project(":features:conversation:impl"))
+    implementation(project(":features:settings:api"))
+    implementation(project(":features:settings:impl"))
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.hilt.work)
 
@@ -133,4 +149,17 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     testImplementation(libs.androidx.work.testing)
+    testImplementation(libs.junit)
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    testImplementation(libs.roborazzi.junit.rule)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
+}
+
+val recordAnimationGifs = providers.gradleProperty("valence.animation.record").orElse("false")
+
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    systemProperty("valence.animation.record", recordAnimationGifs.get())
 }

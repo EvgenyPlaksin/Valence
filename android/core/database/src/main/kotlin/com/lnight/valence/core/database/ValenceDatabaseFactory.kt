@@ -99,6 +99,7 @@ object ValenceDatabaseFactory {
                                 MIGRATION_3_4,
                                 MIGRATION_4_5,
                                 MIGRATION_5_6,
+                                MIGRATION_6_7,
                             ).addCallback(singletonConstraintCallback())
                             .build()
                     roomDatabase.openHelper.writableDatabase
@@ -123,62 +124,90 @@ object ValenceDatabaseFactory {
     private fun singletonConstraintCallback(): RoomDatabase.Callback =
         object : RoomDatabase.Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
-                db.execSQL("DROP TABLE registration_id")
-                db.execSQL(
-                    """
-                    CREATE TABLE registration_id (
-                        id INTEGER NOT NULL CHECK (id = 1),
-                        registration_id INTEGER NOT NULL,
-                        PRIMARY KEY(id)
-                    )
-                    """.trimIndent(),
-                )
-                db.execSQL("DROP TABLE account_state")
-                db.execSQL(
-                    """
-                    CREATE TABLE account_state (
-                        id INTEGER NOT NULL CHECK (id = 1),
-                        mailbox_id TEXT,
-                        registration_state TEXT NOT NULL,
-                        next_signed_prekey_id INTEGER NOT NULL,
-                        next_one_time_prekey_id INTEGER NOT NULL,
-                        next_kyber_prekey_id INTEGER NOT NULL,
-                        pending_delivery_key BLOB,
-                        pending_delivery_key_hash BLOB,
-                        pending_delivery_key_created_at INTEGER,
-                        PRIMARY KEY(id)
-                    )
-                    """.trimIndent(),
-                )
-                db.execSQL(
-                    """
-                    INSERT INTO account_state (
-                        id, mailbox_id, registration_state,
-                        next_signed_prekey_id, next_one_time_prekey_id, next_kyber_prekey_id,
-                        pending_delivery_key, pending_delivery_key_hash, pending_delivery_key_created_at
-                    ) VALUES (1, NULL, 'Unregistered', 1, 1, 1, NULL, NULL, NULL)
-                    """.trimIndent(),
-                )
-                db.execSQL(
-                    """
-                    CREATE TRIGGER outbox_state_insert_guard
-                    BEFORE INSERT ON outbox
-                    WHEN NEW.state NOT IN (0, 1, 2)
-                    BEGIN
-                        SELECT RAISE(ABORT, 'invalid outbox state');
-                    END
-                    """.trimIndent(),
-                )
-                db.execSQL(
-                    """
-                    CREATE TRIGGER outbox_state_update_guard
-                    BEFORE UPDATE OF state ON outbox
-                    WHEN NEW.state NOT IN (0, 1, 2)
-                    BEGIN
-                        SELECT RAISE(ABORT, 'invalid outbox state');
-                    END
-                    """.trimIndent(),
-                )
+                createRegistrationIdTable(db)
+                createAccountStateTable(db)
+                initializeAccountState(db)
+                initializeUserPreferences(db)
+                createOutboxStateTriggers(db)
             }
         }
+
+    private fun createRegistrationIdTable(db: SupportSQLiteDatabase) {
+        db.execSQL("DROP TABLE registration_id")
+        db.execSQL(
+            """
+            CREATE TABLE registration_id (
+                id INTEGER NOT NULL CHECK (id = 1),
+                registration_id INTEGER NOT NULL,
+                PRIMARY KEY(id)
+            )
+            """.trimIndent(),
+        )
+    }
+
+    private fun createAccountStateTable(db: SupportSQLiteDatabase) {
+        db.execSQL("DROP TABLE account_state")
+        db.execSQL(
+            """
+            CREATE TABLE account_state (
+                id INTEGER NOT NULL CHECK (id = 1),
+                mailbox_id TEXT,
+                registration_state TEXT NOT NULL,
+                next_signed_prekey_id INTEGER NOT NULL,
+                next_one_time_prekey_id INTEGER NOT NULL,
+                next_kyber_prekey_id INTEGER NOT NULL,
+                pending_delivery_key BLOB,
+                pending_delivery_key_hash BLOB,
+                pending_delivery_key_created_at INTEGER,
+                PRIMARY KEY(id)
+            )
+            """.trimIndent(),
+        )
+    }
+
+    private fun initializeAccountState(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            INSERT INTO account_state (
+                id, mailbox_id, registration_state,
+                next_signed_prekey_id, next_one_time_prekey_id, next_kyber_prekey_id,
+                pending_delivery_key, pending_delivery_key_hash, pending_delivery_key_created_at
+            ) VALUES (1, NULL, 'Unregistered', 1, 1, 1, NULL, NULL, NULL)
+            """.trimIndent(),
+        )
+    }
+
+    private fun initializeUserPreferences(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            INSERT INTO user_preferences (
+                id, nickname, dynamic_color, accent_key, theme_mode,
+                app_lock_enabled, app_lock_timeout_minutes
+            ) VALUES (1, NULL, 1, 'electric', 'system', 0, 0)
+            """.trimIndent(),
+        )
+    }
+
+    private fun createOutboxStateTriggers(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TRIGGER outbox_state_insert_guard
+            BEFORE INSERT ON outbox
+            WHEN NEW.state NOT IN (0, 1, 2)
+            BEGIN
+                SELECT RAISE(ABORT, 'invalid outbox state');
+            END
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TRIGGER outbox_state_update_guard
+            BEFORE UPDATE OF state ON outbox
+            WHEN NEW.state NOT IN (0, 1, 2)
+            BEGIN
+                SELECT RAISE(ABORT, 'invalid outbox state');
+            END
+            """.trimIndent(),
+        )
+    }
 }

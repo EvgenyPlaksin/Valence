@@ -2,6 +2,7 @@ package com.lnight.valence.features.chatlist.impl.presentation
 
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.features.chatlist.api.AddContactTab
+import com.lnight.valence.features.conversation.api.ConversationTransitionOrigin
 
 sealed interface ChatListUiAction {
     data object ToggleSearch : ChatListUiAction
@@ -22,6 +23,7 @@ sealed interface ChatListUiAction {
 
     data class OpenConversation(
         val contactId: ContactId,
+        val transitionOrigin: ConversationTransitionOrigin? = null,
     ) : ChatListUiAction
 
     data object DismissError : ChatListUiAction

@@ -7,6 +7,17 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.lnight.valence.core.model.ContactTrustState
 
+@Entity(tableName = "user_preferences")
+internal data class UserPreferencesEntity(
+    @PrimaryKey val id: Int = 1,
+    @ColumnInfo(defaultValue = "NULL") val nickname: String? = null,
+    @ColumnInfo(name = "dynamic_color", defaultValue = "1") val dynamicColor: Boolean = true,
+    @ColumnInfo(name = "accent_key", defaultValue = "'electric'") val accentKey: String = "electric",
+    @ColumnInfo(name = "theme_mode", defaultValue = "'system'") val themeMode: String = "system",
+    @ColumnInfo(name = "app_lock_enabled", defaultValue = "0") val appLockEnabled: Boolean = false,
+    @ColumnInfo(name = "app_lock_timeout_minutes", defaultValue = "0") val appLockTimeoutMinutes: Int = 0,
+)
+
 @Entity(tableName = "identity_key")
 internal data class IdentityKeyEntity(
     @PrimaryKey val id: Int = 1,

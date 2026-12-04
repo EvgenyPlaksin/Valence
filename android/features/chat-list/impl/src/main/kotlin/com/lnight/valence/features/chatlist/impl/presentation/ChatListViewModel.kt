@@ -97,7 +97,11 @@ class ChatListViewModel
                 }
 
                 is ChatListUiAction.OpenConversation -> {
-                    viewModelScope.launch { eventChannel.send(ChatListUiEvent.OpenConversation(action.contactId)) }
+                    viewModelScope.launch {
+                        eventChannel.send(
+                            ChatListUiEvent.OpenConversation(action.contactId, action.transitionOrigin),
+                        )
+                    }
                 }
 
                 ChatListUiAction.DismissError -> {

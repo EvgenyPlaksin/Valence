@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1.21 |
+| **Status** | Draft v1.22 |
 | **Scope** | System contracts, module boundaries, data design, concurrency model |
 | **Out of scope** | Application code, UI design, push-notification vendor integration |
 | **Audience** | Maintainers, security reviewers, contributors |
@@ -116,7 +116,7 @@ The identity key always comes from the server's own record, never from the reque
 
 The client holds the one-hour JWT in memory only. On expiry or an authenticated `401`, it obtains a fresh challenge and signs a login request without user interaction. Concurrent refresh requests share one `Mutex`-guarded login; each failed request is retried at most once. Anonymous challenge, registration, message-send, and prekey-fetch requests use a separate HTTP client and request executor that reject `Authorization` headers. The authenticated client has cross-origin redirects disabled; neither client logs headers or bodies.
 
-**Prekey maintenance.** The client checks `GET /v1/keys/status`, uploads EC and Kyber one-time prekeys when the corresponding remote count falls below 25, in batches of at most 100 and no more than 200 queued remotely, and keeps monotonic local IDs even when keys are consumed or rejected. A signed EC prekey and the last-resort Kyber prekey rotate together every seven days. The prior private records remain for 30 days. Ambiguous signed-key replacement retries reuse the same pending IDs; a `409` on one-time upload causes status reconciliation and fresh IDs for any remaining shortage. Delivery-key rotation persists a candidate key and hash before `PUT /v1/keys/delivery`, promotes it only on `204`, and is not exposed to UI until encrypted contact notices are implemented.
+**Prekey maintenance.** The client checks `GET /v1/keys/status`, uploads EC and Kyber one-time prekeys when the corresponding remote count falls below 25, in batches of at most 100 and no more than 200 queued remotely, and keeps monotonic local IDs even when keys are consumed or rejected. A signed EC prekey and the last-resort Kyber prekey rotate together every seven days. The prior private records remain for 30 days. Ambiguous signed-key replacement retries reuse the same pending IDs; a `409` on one-time upload causes status reconciliation and fresh IDs for any remaining shortage. Delivery-key rotation persists a candidate key and hash before `PUT /v1/keys/delivery`, promotes it only on `204`, and is exposed by Settings with explicit confirmation. Until encrypted contact notices are implemented in v1.1, every contact must re-import the new invite after rotation.
 
 **Properties.** A challenge is not single-use within its 60 seconds. Replaying a captured registration returns `409`, because the mailbox already exists. Replaying a captured login signature would require breaking TLS, which would expose tokens directly anyway. If strict single use is wanted later, a small shared cache of used nonces adds it.
 
@@ -205,7 +205,7 @@ valence/
 │   └── ARCHITECTURE.md
 ├── protocol/                             Standalone Gradle build: shared wire contracts
 ├── android/                              Android Gradle build
-│   ├── app/                              Composition root only
+│   ├── app/                              Composition root, root navigation, adaptive icon
 │   ├── build-logic/                      Convention plugins (Gradle)
 │   │   └── convention/
 │   ├── core/
@@ -223,6 +223,9 @@ valence/
 │       ├── chat-list/
 │       │   ├── api/
 │       │   └── impl/
+│       └── settings/
+│           ├── api/
+│           └── impl/
 │       └── conversation/
 │           ├── api/
 │           └── impl/
@@ -243,12 +246,12 @@ It contains no cryptography, no Android code, and no Ktor code. Wire DTOs are de
 
 | Module | Responsibility | Exposes | Hides |
 |---|---|---|---|
-| `:core:model` | Domain entities (`Message`, `Contact`, `Conversation`, `MessageStatus`), value classes (`MailboxId`, `MessageId`), repository interfaces | Immutable data types, repository interfaces | Nothing; has zero Android dependencies |
+| `:core:model` | Domain entities (`Message`, `Contact`, `Conversation`, `MessageStatus`), value classes (`MailboxId`, `MessageId`), preferences and repository interfaces | Immutable data types, repository interfaces | Nothing; has zero Android dependencies |
 | `:core:common` | `DispatcherProvider`, `Clock`, `IdGenerator`, `AppResult<T>`, error taxonomy | Interfaces | Implementations |
 | `:core:crypto` | Key generation, Keystore wrapping, session establishment, message encryption, Sealed Sender, safety numbers | `KeyStore`, `SessionCipher`, `SealedSender`, `PreKeyProvider`, `SafetyNumberGenerator`, and the `SignalStateStore` port | libsignal and all of its types, raw key bytes, ratchet internals |
-| `:core:database` | Room schema, DAOs, SQLCipher integration, migrations, type converters | `ValenceDatabase`, local-store facades, storage DTOs | Room entities and `@Dao` interfaces are `internal` and mapped at the boundary |
+| `:core:database` | Room schema, DAOs, SQLCipher integration, migrations, type converters, singleton user preferences | `ValenceDatabase`, local-store facades, storage DTOs | Room entities and `@Dao` interfaces are `internal` and mapped at the boundary |
 | `:core:network` | HTTP client, WebSocket transport, reconnection, authenticated and anonymous request executors, mapping between `protocol` DTOs and domain types | HTTP API interfaces used by `:core:data` | OkHttp client types, retry policy, TLS pinning, `protocol` DTOs |
-| `:core:data` | Repository implementations binding crypto, database, and network; the adapter implementing `SignalStateStore` over the DAOs | `MessageRepository`, `ContactRepository`, `SessionRepository` | Orchestration, inbound pipeline, outbox |
+| `:core:data` | Repository implementations binding crypto, database, and network; the adapter implementing `SignalStateStore` over the DAOs | `MessageRepository`, `ContactRepository`, `SessionRepository`, `PreferencesRepository`, `OwnInviteRepository` | Orchestration, inbound pipeline, outbox |
 | `:core:ui-theme` | Theme, typography, spacing tokens, reusable stateless composables | `ValenceTheme`, shared components | Nothing business-related |
 
 Repository interfaces are declared in `:core:model`'s contract package (`core.model.repository`) so that features and `:core:data` depend on the same abstraction without depending on each other.
@@ -312,6 +315,8 @@ interface AuthSessionObserver {
 **b) Shared domain interfaces** in `:core:model` (repositories). A feature receives them through constructor injection and never knows the concrete class.
 
 **c) Event bus via Flow.** Cross-feature notifications that are not state (for example, "identity key changed") are published on a typed `SharedFlow` owned by `:core:data` and exposed through a domain interface.
+
+`:app` owns the root Compose `NavHost`, observes `AuthSessionObserver`, and selects onboarding or chat list as the authenticated root. It adapts feature API navigation contracts to routes for conversations, contact import, and Settings, and owns back-stack behavior and container transitions. Feature implementations do not navigate directly to other implementations.
 
 Hilt binding strategy:
 
@@ -1056,7 +1061,7 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 
 **Observability.** The server emits only aggregate counters (connections, enqueue rate, queue depth, error codes). No identifiers or payload fields are logged. The counters are HTTP responses by scope (`challenge`, `register`, `login`, `bundle`, `send`, `keys`, `certificate`, `socket`, `health`, `metrics`, `other`) and status code; `PUT /v1/keys/delivery` is counted under `keys`. Other counters cover socket connections opened, messages handed to sockets, invalid frames, messages purged, Redis publish failures and queue overflows, plus the gauges queue depth, active connections, and Redis subscriber connectivity. PostgreSQL-backed instances also expose the label-free Hikari gauges `valence_hikari_connections_active`, `valence_hikari_connections_idle`, `valence_hikari_connections_total`, `valence_hikari_connections_max`, and `valence_hikari_threads_awaiting_connection`, plus the counters `valence_hikari_connection_acquire_attempts_total`, `valence_hikari_connection_acquire_nanos_total` (nanoseconds), and `valence_hikari_connection_timeouts_total`. The scopes are a fixed list; `/ready` is counted under `health`, so cardinality is bounded and no path, mailbox ID, key, or token ever appears. `GET /metrics` exposes them in the Prometheus text format. It exists only when `VALENCE_METRICS_TOKEN` is set, and it requires that token as a bearer token. Client logging is compiled out in release builds for all `:core:crypto` and `:core:data` packages.
 
-**Versioning and migration.** Wire bodies carry `v`. The server supports N and N-1. The network boundary validates the raw JSON `v` as an integer in `1..2` before DTO decoding; it does not rely on serialization coercion/defaults. Room schema version 2 adds singleton `registration_id`; version 3 adds `account_state` and monotonic counters. Room schemas are exported and every migration is covered by `MigrationTestHelper`. Session records carry `record_version` for forward-compatible deserialisation.
+**Versioning and migration.** Wire bodies carry `v`. The server supports N and N-1. The network boundary validates the raw JSON `v` as an integer in `1..2` before DTO decoding; it does not rely on serialization coercion/defaults. Room schema version 2 adds singleton `registration_id`; version 3 adds `account_state` and monotonic counters; version 7 adds the singleton `user_preferences` table. Its defaults are no nickname, dynamic color enabled, Electric Indigo accent, system theme, app lock disabled, and immediate lock timeout. Migration `6 → 7` initializes the singleton row, schemas are exported, and every migration is covered by `MigrationTestHelper`. Session records carry `record_version` for forward-compatible deserialisation.
 
 **Local key protection.** The 32-byte SQLCipher passphrase is generated randomly, wrapped by Android Keystore AES-256-GCM, and stored with its IV in `noBackupFilesDir`. The async database opener takes ownership of a fresh mutable passphrase array, opens SQLCipher eagerly on `DispatcherProvider.io`, and zeroes that array after terminal close or any open failure. `:app` disables backup; the wrapped passphrase file is not included in device or cloud backup.
 
@@ -1083,7 +1088,7 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 | Unseal API split | Pinned libsignal exposes unsealing separately from session decryption, or it does not | **Verified for 0.108.7:** public `SealedSessionCipher.decrypt` combines certificate validation, outer unsealing, and session decryption. The inbound pipeline uses K = 1 until a public split API is available. |
 | Kyber prekeys | Last-resort only vs. one-time plus last-resort | **Decided: one-time plus last-resort before public release.** Bundles contain one signed Kyber key: the oldest available one-time key, falling back to last-resort. One-time Kyber keys are identity-signed; each prekey kind has its defined ID namespace (3.1). |
 | Certificate trust root | Where the pinned trust root comes from and how it rotates | **Decided.** The trust root key pair is generated offline. The public key is shipped in the app through the `valenceTrustRootPublicKey` Gradle property; release tasks fail if it is missing or malformed, and debug/test builds may supply an override. The private key never reaches the server. The server holds a server certificate signed by the trust root and the matching signing key (see 1.6). Rotating the server key needs no app update, and rotating the trust root needs an app update. |
-| Delivery key rotation | How a leaked key is replaced and redistributed | **Decided:** JWT-authenticated `PUT /v1/keys/delivery` immediately replaces the stored hash, with no grace window. Contacts receive the new key in an authenticated encrypted message. A sender pauses retries on `401`, retains the stored envelope, and resumes only after processing the contact's encrypted rotation notice. If no notice arrives, the user may re-import the invite/QR or cancel; unrecovered items fail after 30 days. |
+| Delivery key rotation | How a leaked key is replaced and redistributed | **Decided:** JWT-authenticated `PUT /v1/keys/delivery` immediately replaces the stored hash, with no grace window. Until encrypted contact notices ship in v1.1, the Settings action requires confirmation and every contact must re-import the new invite. Future encrypted notices will resume paused retries; unrecovered items fail after 30 days. |
 | Multi-device | Per-device sessions (Signal model) vs. single device | Single device in v1 (a fixed device id); schema keyed by `contact_id` extends to `(contact_id, device_id)` |
 | Group messaging | Pairwise fan-out vs. sender keys | Out of scope for v1; libsignal provides sender keys for a later version |
 | Inbox store | PostgreSQL vs. Redis Streams | **Decided: PostgreSQL 17.** PostgreSQL with HikariCP and Flyway serves as the durable store for mailboxes, keys, inboxes, and socket generations; Redis 8 Pub/Sub is only a cross-node notification optimization. |
@@ -1291,3 +1296,12 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 - Added operation snapshots for lazy key unwrapping, shared per-contact locks, and `session_revision` CAS conflict retry. Room commits advanced sessions, consumed EC/one-time-Kyber deletions, trust transitions, messages, conversations, dispositions, and the contiguous sync cursor in one transaction.
 - Added schema version 6 with `session_revision`, durable sequence dispositions, and bounded quarantine. Quarantine stores at most 200 envelopes, 100 per sender, 64 KiB per envelope, and 30 days; invalid certificates are never quarantined. Replays occur after identity confirmation or matching invite import.
 - Contiguous confirmation never crosses an unresolved server sequence. Duplicate `messageId`, duplicate ratchet messages, post-decrypt plaintext rejection, and verified identity changes preserve durable session/key effects or quarantine state without advancing a lower-gap watermark.
+
+## Appendix BB: Android Slice 9c UI Integration and Navigation
+
+- Added `:features:settings:api` and `:features:settings:impl`; Settings reads and updates typed preferences through `PreferencesRepository` and obtains the current invite through `OwnInviteRepository`.
+- Room schema version 7 stores one `user_preferences` row with nickname, dynamic-color preference, accent key, theme mode, app-lock state, and lock timeout. Migration `6 → 7` inserts defaults and the version 7 schema is exported.
+- `:app` provides the root `NavHost`, observes `AuthSessionObserver` to select onboarding or chat list, and connects feature API navigation contracts for conversation, contact import, and Settings routes. The root owns route transitions and back-stack behavior.
+- `ValenceTheme` observes preferences so theme mode, dynamic color, and manual accent changes apply across the app. Settings also supports a device-credential/biometric app lock, invite QR/link sharing, and an about/license sheet.
+- Delivery-key rotation is available in Settings through the existing authenticated repository path. The current implementation has no encrypted contact rotation notice, so confirmed rotation immediately invalidates old invites and each contact must re-import the new invite until v1.1 adds those notices.
+- Added adaptive launcher icons with a monochrome themed-icon layer. Settings appearance states and navigation motion are covered by visual snapshots and opt-in Roborazzi video recordings.

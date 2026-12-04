@@ -9,6 +9,8 @@ import com.lnight.valence.core.model.repository.IdentityChangeObserver
 import com.lnight.valence.core.model.repository.InboundConnectionController
 import com.lnight.valence.core.model.repository.MessageRepository
 import com.lnight.valence.core.model.repository.OutboundDrainCoordinator
+import com.lnight.valence.core.model.repository.OwnInviteRepository
+import com.lnight.valence.core.model.repository.PreferencesRepository
 import com.lnight.valence.core.model.repository.SessionRepository
 import com.lnight.valence.core.network.http.AuthenticatedTokenProvider
 import dagger.Binds
@@ -53,6 +55,12 @@ internal abstract class DataCryptoModule {
 
     @Binds
     abstract fun bindMessageRepository(implementation: MessageRepositoryImpl): MessageRepository
+
+    @Binds
+    abstract fun bindPreferencesRepository(implementation: PreferencesRepositoryImpl): PreferencesRepository
+
+    @Binds
+    abstract fun bindOwnInviteRepository(implementation: OwnInviteRepositoryImpl): OwnInviteRepository
 
     @Binds
     abstract fun bindOutboundDrainCoordinator(implementation: OutboundDrainCoordinatorImpl): OutboundDrainCoordinator
