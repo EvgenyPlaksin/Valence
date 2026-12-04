@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -486,6 +487,7 @@ private fun SafetyFooter(
                             tint = themeColors.success,
                             modifier = Modifier.size(18.dp),
                         )
+                        Spacer(Modifier.width(8.dp))
                         Text(stringResource(R.string.conversation_safety_verified), maxLines = 1)
                     }
 

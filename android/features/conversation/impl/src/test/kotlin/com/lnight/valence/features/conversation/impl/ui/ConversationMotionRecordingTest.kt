@@ -2,22 +2,28 @@
 
 package com.lnight.valence.features.conversation.impl.ui
 
+import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
+import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoboVideoOptions
 import com.github.takahirom.roborazzi.recordRoboVideo
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactTrustState
+import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageDirection
@@ -25,9 +31,11 @@ import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.MessageStatus
 import com.lnight.valence.core.uitheme.ValenceTheme
+import com.lnight.valence.features.conversation.impl.R
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
 import com.lnight.valence.features.conversation.impl.presentation.SafetyNumberUiState
+import kotlinx.coroutines.delay
 import org.junit.After
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -231,6 +239,91 @@ class ConversationMotionRecordingTest {
                         state.value.safetyNumber.copy(
                             trustState = ContactTrustState.VERIFIED,
                         ),
+                )
+            delay(700L)
+        }
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun recordsMessageSendStatusGifWhenOptedIn() {
+        assumeTrue(java.lang.Boolean.getBoolean("valence.animation.record"))
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val pendingMessage =
+            Message(
+                id = MessageId("message-send"),
+                conversationId = ConversationId("conversation"),
+                direction = MessageDirection.Outbound,
+                status = MessageStatus.Pending,
+                kind = MessageKind.Text,
+                body = "A private message",
+                replyToId = null,
+                sentAtMillis = 3_000L,
+                serverSeq = null,
+                serverTsMillis = null,
+                receivedAtMillis = null,
+                createdAtMillis = 3_000L,
+            )
+        val state =
+            mutableStateOf(
+                ConversationUiState(
+                    contactId = ContactId("maya"),
+                    contact = motionContact(ContactTrustState.VERIFIED),
+                ),
+            )
+        composeRule.setContent {
+            ConversationMotionTheme {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = { action ->
+                        when (action) {
+                            is ConversationUiAction.UpdateComposerText -> {
+                                state.value = state.value.copy(composerText = action.value)
+                            }
+
+                            ConversationUiAction.SendMessage -> {
+                                val body = state.value.composerText
+                                if (body.isNotBlank()) {
+                                    state.value =
+                                        state.value.copy(
+                                            composerText = "",
+                                            messages = listOf(pendingMessage.copy(body = body)),
+                                        )
+                                }
+                            }
+
+                            else -> {
+                                Unit
+                            }
+                        }
+                    },
+                    modifier = Modifier,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onRoot().recordRoboVideo(
+            composeRule = composeRule,
+            filePath = "build/outputs/roborazzi/conversation_message_send.gif",
+            videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
+        ) {
+            composeRule
+                .onNodeWithContentDescription(context.getString(R.string.conversation_compose_message))
+                .performTextInput("A private message")
+            delay(300L)
+            composeRule
+                .onNodeWithContentDescription(context.getString(R.string.conversation_send))
+                .performClick()
+            delay(500L)
+            state.value =
+                state.value.copy(
+                    messages = state.value.messages.map { it.copy(status = MessageStatus.Sent) },
+                )
+            delay(500L)
+            state.value =
+                state.value.copy(
+                    messages = state.value.messages.map { it.copy(status = MessageStatus.Delivered) },
                 )
             delay(700L)
         }

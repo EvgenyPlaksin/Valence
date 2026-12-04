@@ -72,6 +72,7 @@ import com.lnight.valence.core.uitheme.components.ValenceAvatar
 import com.lnight.valence.core.uitheme.components.ValenceAvatarShape
 import com.lnight.valence.core.uitheme.components.ValencePastel
 import com.lnight.valence.features.conversation.impl.R
+import com.lnight.valence.features.conversation.impl.presentation.ConversationError
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
 import kotlinx.coroutines.delay
@@ -292,11 +293,21 @@ private fun IdentityChangedBanner(
         contentColor = scheme.onErrorContainer,
     ) {
         Column(Modifier.padding(14.dp)) {
-            Text(
-                text = stringResource(R.string.conversation_identity_changed_title, displayName),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ConversationIcon(
+                    icon = ConversationIcon.Warning,
+                    tint = scheme.onErrorContainer,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.conversation_identity_changed_title, displayName),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
             Text(
                 text = stringResource(R.string.conversation_identity_changed_body),
                 style = MaterialTheme.typography.bodyMedium,
@@ -324,11 +335,21 @@ private fun StaleDeliveryKeyBanner(
         contentColor = scheme.onSecondaryContainer,
     ) {
         Column(Modifier.padding(14.dp)) {
-            Text(
-                text = stringResource(R.string.conversation_delivery_key_title),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ConversationIcon(
+                    icon = ConversationIcon.KeyOff,
+                    tint = scheme.onSecondaryContainer,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.conversation_delivery_key_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
             Text(
                 text = stringResource(R.string.conversation_delivery_key_body, displayName),
                 style = MaterialTheme.typography.bodyMedium,
@@ -355,6 +376,21 @@ private fun ConversationTimeline(
             listState.animateScrollToItem(state.messages.lastIndex)
         }
     }
+    val contact = state.contact
+    if (state.shouldShowEmptyConversationIntro() && contact != null) {
+        Column(modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+            Box(Modifier.fillMaxWidth().padding(bottom = 2.dp), contentAlignment = Alignment.Center) {
+                EncryptedDayChip()
+            }
+            Box(
+                Modifier.weight(1f).fillMaxWidth().padding(bottom = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                EmptyConversationIntro(contact.displayName, contact.id.value)
+            }
+        }
+        return
+    }
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp),
@@ -362,30 +398,102 @@ private fun ConversationTimeline(
     ) {
         item {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Text(
-                        text = stringResource(R.string.conversation_today_encrypted),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-            }
-        }
-        if (state.messages.isEmpty()) {
-            item {
-                Text(
-                    text = stringResource(R.string.conversation_no_messages),
-                    modifier = Modifier.fillMaxWidth().padding(top = 32.dp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                EncryptedDayChip()
             }
         }
         items(state.messages, key = { it.id.value }) { message ->
             MessageBubble(message, state, onAction)
+        }
+    }
+}
+
+private fun ConversationUiState.shouldShowEmptyConversationIntro(): Boolean =
+    messages.isEmpty() &&
+        !isLoading &&
+        error != ConversationError.LoadFailed
+
+@Composable
+private fun EncryptedDayChip() {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ConversationIcon(
+                icon = ConversationIcon.Lock,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                text = stringResource(R.string.conversation_today_encrypted),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyConversationIntro(
+    displayName: String,
+    contactKey: String,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(32.dp),
+        color = scheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ValenceAvatar(
+                initials = initials(displayName),
+                shape = avatarShape(contactKey),
+                pastel = avatarPastel(contactKey),
+                size = 68.dp,
+            )
+            Text(
+                text = stringResource(R.string.conversation_empty_title, displayName),
+                color = scheme.onSurface,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            Surface(
+                shape = CircleShape,
+                color = scheme.primaryContainer,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ConversationIcon(
+                        icon = ConversationIcon.Lock,
+                        tint = scheme.onPrimaryContainer,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.conversation_empty_security),
+                        color = scheme.onPrimaryContainer,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            Text(
+                text = stringResource(R.string.conversation_no_messages),
+                color = scheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
         }
     }
 }
@@ -667,6 +775,7 @@ private fun Composer(
         val value = textState.text.toString()
         if (value != state.composerText) onAction(ConversationUiAction.UpdateComposerText(value))
     }
+    val composerDescription = stringResource(R.string.conversation_compose_message)
     Column(
         Modifier
             .fillMaxWidth()
@@ -746,7 +855,11 @@ private fun Composer(
                 }
                 BasicTextField(
                     state = textState,
-                    modifier = Modifier.weight(1f).padding(start = 12.dp, end = 4.dp),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .padding(start = 12.dp, end = 4.dp)
+                            .semantics { contentDescription = composerDescription },
                     enabled = !state.isMessagingPaused,
                     textStyle =
                         androidx.compose.ui.text.TextStyle(

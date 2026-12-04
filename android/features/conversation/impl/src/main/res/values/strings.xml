@@ -24,6 +24,7 @@
     <string name="conversation_add_attachment">Add attachment</string>
     <string name="conversation_encrypted_message">Encrypted message…</string>
     <string name="conversation_send">Send</string>
+    <string name="conversation_compose_message">Compose encrypted message</string>
     <string name="conversation_gallery">Gallery</string>
     <string name="conversation_camera">Camera</string>
     <string name="conversation_file">File</string>
@@ -72,5 +73,7 @@
     <string name="conversation_icon_attachment">Attachment</string>
     <string name="conversation_bond_me">You</string>
     <string name="conversation_bond_contact">%1$s</string>
-    <string name="conversation_no_messages">Start an end-to-end encrypted conversation.</string>
+    <string name="conversation_no_messages">Say hello whenever you’re ready. Your messages stay private to you both.</string>
+    <string name="conversation_empty_title">Encrypted chat with %1$s</string>
+    <string name="conversation_empty_security">End-to-end encrypted · PQXDH + Sealed Sender</string>
 </resources>
