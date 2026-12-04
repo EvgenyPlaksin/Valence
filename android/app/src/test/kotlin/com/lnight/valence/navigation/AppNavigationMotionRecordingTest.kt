@@ -1,5 +1,6 @@
 package com.lnight.valence.navigation
 
+import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -59,7 +60,7 @@ import java.util.concurrent.atomic.AtomicReference
 @OptIn(ExperimentalRoborazziApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "w412dp-h892dp-mdpi")
+@Config(application = Application::class, sdk = [35], qualifiers = "w412dp-h892dp-mdpi")
 class AppNavigationMotionRecordingTest {
     @get:Rule
     val composeRule = createComposeRule()
