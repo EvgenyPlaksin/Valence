@@ -36,6 +36,9 @@ fun SettingsRoute(
     val scope = rememberCoroutineScope()
     val mailboxCopiedMessage = stringResource(R.string.settings_mailbox_copied)
     val inviteCopiedMessage = stringResource(R.string.settings_invite_copied)
+    val mailboxClipboardLabel = stringResource(R.string.settings_clipboard_mailbox_label)
+    val inviteClipboardLabel = stringResource(R.string.settings_clipboard_invite_label)
+    val shareInviteTitle = stringResource(R.string.settings_share_invite)
     SettingsFeedback(mailboxId, state, viewModel, snackbarHostState)
 
     SettingsScreen(
@@ -45,11 +48,11 @@ fun SettingsRoute(
         onAction = viewModel::onAction,
         onBack = onBack,
         onCopyMailboxId = { value ->
-            context.copyToClipboard(context.getString(R.string.settings_clipboard_mailbox_label), value)
+            context.copyToClipboard(mailboxClipboardLabel, value)
             scope.launch { snackbarHostState.showSnackbar(mailboxCopiedMessage) }
         },
         onCopyInvite = { value ->
-            context.copyToClipboard(context.getString(R.string.settings_clipboard_invite_label), value)
+            context.copyToClipboard(inviteClipboardLabel, value)
             scope.launch { snackbarHostState.showSnackbar(inviteCopiedMessage) }
         },
         onShareInvite = { value ->
@@ -59,7 +62,7 @@ fun SettingsRoute(
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, value)
                     },
-                    context.getString(R.string.settings_share_invite),
+                    shareInviteTitle,
                 ),
             )
         },

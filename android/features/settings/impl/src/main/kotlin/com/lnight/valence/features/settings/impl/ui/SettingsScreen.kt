@@ -836,8 +836,12 @@ private fun LicensesSheet() {
         LicenseEntry(R.string.settings_license_valence_title, R.string.settings_license_valence_body)
         LicenseEntry(R.string.settings_license_libsignal_title, R.string.settings_license_libsignal_body)
         LicenseEntry(R.string.settings_license_sqlcipher_title, R.string.settings_license_sqlcipher_body)
-        LicenseEntry(R.string.settings_license_camerax_title, R.string.settings_license_camerax_body)
         LicenseEntry(R.string.settings_license_libyuv_title, R.string.settings_license_libyuv_body)
+        LicenseEntry(R.string.settings_license_desugar_title, R.string.settings_license_desugar_body)
+        LicenseEntry(R.string.settings_license_camerax_title, R.string.settings_license_camerax_body)
+        LicenseEntry(R.string.settings_license_workmanager_title, R.string.settings_license_workmanager_body)
+        LicenseEntry(R.string.settings_license_biometric_title, R.string.settings_license_biometric_body)
+        LicenseEntry(R.string.settings_license_material3_title, R.string.settings_license_material3_body)
         LicenseEntry(
             R.string.settings_license_material_symbols_title,
             R.string.settings_license_material_symbols_body,
