@@ -1151,4 +1151,49 @@ class ValenceDatabaseInstrumentedTest {
                 db.close()
             }
         }
+
+    @Test
+    fun unknownSenderRequestCountExcludesIdentityChangedQuarantine() =
+        runBlocking {
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            try {
+                val count = db.inboundStore.observeUnknownSenderCount()
+                val retentionMillis = 30L * 24 * 60 * 60 * 1000
+
+                assertEquals(0, count.first())
+                assertEquals(
+                    QuarantineResult.Stored(1L),
+                    db.inboundStore.quarantine(
+                        QuarantinedInboundStorage(
+                            serverSeq = 1,
+                            senderMailboxId = "unknown-sender",
+                            serverTsMillis = 1000L,
+                            envelope = ImmutableBytes(byteArrayOf(1)),
+                            reason = QuarantineReason.UnknownSender,
+                            expiresAtMillis = 1000L + retentionMillis,
+                        ),
+                        createdAtMillis = 1000L,
+                    ),
+                )
+                assertEquals(1, count.first())
+                assertEquals(
+                    QuarantineResult.Stored(2L),
+                    db.inboundStore.quarantine(
+                        QuarantinedInboundStorage(
+                            serverSeq = 2,
+                            senderMailboxId = "changed-sender",
+                            serverTsMillis = 2000L,
+                            envelope = ImmutableBytes(byteArrayOf(2)),
+                            reason = QuarantineReason.IdentityChanged,
+                            expiresAtMillis = 2000L + retentionMillis,
+                        ),
+                        createdAtMillis = 2000L,
+                    ),
+                )
+
+                assertEquals(1, count.first())
+            } finally {
+                db.close()
+            }
+        }
 }

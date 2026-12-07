@@ -69,7 +69,9 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -139,14 +141,66 @@ private fun ChatListBody(
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize()) {
         ChatListHeader(state, onAction)
-        if (state.error == ChatListError.LoadFailed) {
+        if (state.unknownSenderRequestCount > 0 && !state.searchExpanded) {
+            UnknownSenderRequestIndicator(
+                count = state.unknownSenderRequestCount,
+                onClick = { onAction(ChatListUiAction.AddContact(AddContactTab.Paste)) },
+            )
+        }
+        val errorMessage =
+            when (state.error) {
+                ChatListError.LoadFailed -> R.string.chat_list_load_failed
+                ChatListError.RequestCountLoadFailed -> R.string.chat_list_request_count_load_failed
+                null -> null
+            }
+        if (errorMessage != null) {
             Text(
-                text = stringResource(R.string.chat_list_load_failed),
+                text = stringResource(errorMessage),
                 color = colors.error,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
             )
         }
         ConversationList(state, onAction, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun UnknownSenderRequestIndicator(
+    count: Int,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(20.dp)
+    val actionDescription = stringResource(R.string.chat_list_request_indicator_action)
+    Surface(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .clip(shape)
+                .clickable(role = Role.Button, onClick = onClick)
+                .semantics {
+                    contentDescription = actionDescription
+                },
+        shape = shape,
+        color = colors.secondaryContainer,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = pluralStringResource(R.plurals.chat_list_unknown_sender_requests, count, count),
+                color = colors.onSecondaryContainer,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = stringResource(R.string.chat_list_request_indicator_detail),
+                color = colors.onSecondaryContainer,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
     }
 }
 

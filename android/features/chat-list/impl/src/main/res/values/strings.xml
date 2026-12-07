@@ -27,6 +27,13 @@
     <string name="chat_list_scan_invite_qr">Scan Invite QR</string>
     <string name="chat_list_paste_invite_link">Paste Invite Link</string>
     <string name="chat_list_load_failed">Chats could not be loaded</string>
+    <string name="chat_list_request_count_load_failed">Message request status could not be loaded</string>
+    <string name="chat_list_request_indicator_detail">Import the sender invite to reveal quarantined messages.</string>
+    <string name="chat_list_request_indicator_action">Open Add Contact to review message requests</string>
+    <plurals name="chat_list_unknown_sender_requests">
+        <item quantity="one">%1$d message request from an unknown sender</item>
+        <item quantity="other">%1$d message requests from unknown senders</item>
+    </plurals>
     <string name="chat_list_unread_count">%1$d unread messages</string>
     <string name="chat_list_muted">Muted conversation</string>
     <string name="chat_list_start_conversation">Start a conversation</string>

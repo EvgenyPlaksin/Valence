@@ -1,10 +1,14 @@
 package com.lnight.valence.core.database
 
 import androidx.room.withTransaction
+import kotlinx.coroutines.flow.Flow
 
 internal class InboundStoreImpl(
     private val database: RoomValenceDatabase,
 ) : LocalInboundStore {
+    override fun observeUnknownSenderCount(): Flow<Int> =
+        database.inboundDao().observeQuarantineCount(QuarantineReason.UnknownSender.storageValue)
+
     override suspend fun confirmedCursor(): Long = database.syncCursorDao().getLastConfirmedSeq() ?: 0
 
     override suspend fun isSettled(serverSeq: Long): Boolean =
@@ -65,7 +69,7 @@ internal class InboundStoreImpl(
             database.inboundDao().pruneExpiredQuarantine(createdAtMillis)
             if (
                 database.inboundDao().quarantineCount() >= MAX_QUARANTINED_TOTAL ||
-                database.inboundDao().quarantineCountForMailbox(item.senderMailboxId) >=
+                database.inboundDao().quarantineCount(item.senderMailboxId) >=
                 MAX_QUARANTINED_PER_SENDER
             ) {
                 return@withTransaction QuarantineResult.CapacityExceeded

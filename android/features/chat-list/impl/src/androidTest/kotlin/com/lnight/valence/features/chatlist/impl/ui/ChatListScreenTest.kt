@@ -77,4 +77,36 @@ class ChatListScreenTest {
         composeRule.onNodeWithText(context.getString(R.string.chat_list_connection_connected)).assertIsDisplayed()
         composeRule.onNodeWithContentDescription(context.getString(R.string.chat_list_search)).assertIsDisplayed()
     }
+
+    @Test
+    fun unknownSenderRequestIndicatorOpensPasteInviteFlow() {
+        val actions = mutableListOf<ChatListUiAction>()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        composeRule.setContent {
+            ValenceTheme(dynamicColor = false) {
+                ChatListScreen(
+                    state =
+                        ChatListUiState(
+                            connectionState = ConnectionState.Connected,
+                            isLoading = false,
+                            unknownSenderRequestCount = 1,
+                        ),
+                    onAction = actions::add,
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithText(
+                context.resources.getQuantityString(R.plurals.chat_list_unknown_sender_requests, 1, 1),
+            ).assertIsDisplayed()
+        composeRule
+            .onNodeWithContentDescription(context.getString(R.string.chat_list_request_indicator_action))
+            .performClick()
+
+        assertEquals(
+            listOf(ChatListUiAction.AddContact(AddContactTab.Paste)),
+            actions,
+        )
+    }
 }

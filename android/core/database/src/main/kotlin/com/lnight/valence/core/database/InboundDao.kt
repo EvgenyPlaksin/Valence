@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
 
 @Dao
 internal interface InboundDao {
@@ -25,11 +26,11 @@ internal interface InboundDao {
     @Query("SELECT * FROM quarantined_inbound WHERE sender_mailbox_id = :mailboxId ORDER BY server_seq ASC")
     suspend fun getQuarantineForMailbox(mailboxId: String): List<QuarantinedInboundEntity>
 
-    @Query("SELECT COUNT(*) FROM quarantined_inbound")
-    suspend fun quarantineCount(): Int
+    @Query("SELECT COUNT(*) FROM quarantined_inbound WHERE (:mailboxId IS NULL OR sender_mailbox_id = :mailboxId)")
+    suspend fun quarantineCount(mailboxId: String? = null): Int
 
-    @Query("SELECT COUNT(*) FROM quarantined_inbound WHERE sender_mailbox_id = :mailboxId")
-    suspend fun quarantineCountForMailbox(mailboxId: String): Int
+    @Query("SELECT COUNT(*) FROM quarantined_inbound WHERE reason = :reason")
+    fun observeQuarantineCount(reason: Int): Flow<Int>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertQuarantine(entity: QuarantinedInboundEntity): Long

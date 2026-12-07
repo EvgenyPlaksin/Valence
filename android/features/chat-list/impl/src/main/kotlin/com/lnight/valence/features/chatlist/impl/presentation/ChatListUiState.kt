@@ -7,6 +7,7 @@ data class ChatListUiState(
     val pinnedConversations: List<ConversationSummary> = emptyList(),
     val recentConversations: List<ConversationSummary> = emptyList(),
     val connectionState: ConnectionState = ConnectionState.Disconnected,
+    val unknownSenderRequestCount: Int = 0,
     val isLoading: Boolean = true,
     val searchExpanded: Boolean = false,
     val searchQuery: String = "",
@@ -16,4 +17,5 @@ data class ChatListUiState(
 
 enum class ChatListError {
     LoadFailed,
+    RequestCountLoadFailed,
 }

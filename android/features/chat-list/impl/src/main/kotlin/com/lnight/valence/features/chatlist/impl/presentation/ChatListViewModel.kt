@@ -8,6 +8,7 @@ import com.lnight.valence.features.chatlist.api.AddContactTab
 import com.lnight.valence.features.chatlist.impl.domain.FilterChatListUseCase
 import com.lnight.valence.features.chatlist.impl.domain.ObserveChatListUseCase
 import com.lnight.valence.features.chatlist.impl.domain.ObserveConnectionStateUseCase
+import com.lnight.valence.features.chatlist.impl.domain.ObserveUnknownSenderRequestCountUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +28,7 @@ class ChatListViewModel
         private val observeChatList: ObserveChatListUseCase,
         private val observeConnectionState: ObserveConnectionStateUseCase,
         private val filterChatList: FilterChatListUseCase,
+        private val observeUnknownSenderRequestCount: ObserveUnknownSenderRequestCountUseCase,
     ) : ViewModel() {
         private val mutableUiState = MutableStateFlow(ChatListUiState())
         val uiState = mutableUiState.asStateFlow()
@@ -47,13 +49,36 @@ class ChatListViewModel
                             )
                     }.collect { summaries ->
                         conversations.value = summaries
-                        mutableUiState.value = mutableUiState.value.copy(isLoading = false, error = null)
+                        mutableUiState.value =
+                            mutableUiState.value.copy(
+                                isLoading = false,
+                                error =
+                                    mutableUiState.value.error?.takeIf {
+                                        it == ChatListError.RequestCountLoadFailed
+                                    },
+                            )
                     }
             }
             viewModelScope.launch {
                 observeConnectionState().collect { connectionState ->
                     mutableUiState.value = mutableUiState.value.copy(connectionState = connectionState)
                 }
+            }
+            viewModelScope.launch {
+                observeUnknownSenderRequestCount()
+                    .catch {
+                        mutableUiState.value =
+                            mutableUiState.value.copy(error = ChatListError.RequestCountLoadFailed)
+                    }.collect { count ->
+                        mutableUiState.value =
+                            mutableUiState.value.copy(
+                                unknownSenderRequestCount = count,
+                                error =
+                                    mutableUiState.value.error?.takeUnless {
+                                        it == ChatListError.RequestCountLoadFailed
+                                    },
+                            )
+                    }
             }
             viewModelScope.launch {
                 combine(
