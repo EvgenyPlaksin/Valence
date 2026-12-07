@@ -182,7 +182,7 @@ class ConversationVisualSnapshotTest {
         }
 
         val dayChip = composeRule.onNodeWithText("Today · End-to-end encrypted").fetchSemanticsNode()
-        assertTrue(dayChip.boundsInRoot.top >= with(composeRule.density) { 80.dp.toPx() })
+        assertTrue(dayChip.boundsInRoot.top >= with(composeRule.density) { 72.dp.toPx() })
     }
 
     @Test

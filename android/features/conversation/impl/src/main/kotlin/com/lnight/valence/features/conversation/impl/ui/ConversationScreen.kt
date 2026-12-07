@@ -385,7 +385,7 @@ private fun ConversationTimeline(
     val contact = state.contact
     if (state.shouldShowEmptyConversationIntro() && contact != null) {
         Column(modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-            Box(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 2.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp), contentAlignment = Alignment.Center) {
                 EncryptedDayChip()
             }
             Box(
@@ -403,7 +403,7 @@ private fun ConversationTimeline(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         item {
-            Box(Modifier.fillMaxWidth().padding(top = 16.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
                 EncryptedDayChip()
             }
         }
