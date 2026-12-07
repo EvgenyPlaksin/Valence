@@ -210,7 +210,8 @@ private fun ConversationHeader(
                 .fillFillWidth()
                 .background(MaterialTheme.colorScheme.surfaceContainer)
                 .height(64.dp)
-                .padding(horizontal = 4.dp),
+                .padding(horizontal = 4.dp)
+                .testTag("conversation-header"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         HeaderIconButton(
@@ -387,9 +388,13 @@ private fun ConversationTimeline(
         }
     }
     val contact = state.contact
+    val dayChipBottomPadding = if (contact?.trustState == ContactTrustState.CHANGED) 8.dp else 4.dp
     if (state.shouldShowEmptyConversationIntro() && contact != null) {
         Column(modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-            Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.fillMaxWidth().padding(top = 8.dp, bottom = dayChipBottomPadding + 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 EncryptedDayChip()
             }
             Box(
@@ -407,7 +412,10 @@ private fun ConversationTimeline(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         item {
-            Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.fillMaxWidth().padding(top = 8.dp, bottom = dayChipBottomPadding),
+                contentAlignment = Alignment.Center,
+            ) {
                 EncryptedDayChip()
             }
         }
@@ -577,7 +585,8 @@ private fun MessageBubble(
             modifier =
                 Modifier
                     .widthIn(max = 300.dp)
-                    .graphicsLayer { translationX = displayedDrag },
+                    .graphicsLayer { translationX = displayedDrag }
+                    .testTag("conversation-message-bubble"),
             horizontalAlignment = Alignment.End,
         ) {
             Surface(
