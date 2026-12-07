@@ -6,9 +6,13 @@ import com.lnight.valence.core.model.ContactImportResult
 import com.lnight.valence.core.model.ContactInvitePreviewResult
 import com.lnight.valence.core.model.ContactSafetyNumberVerificationResult
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 interface ContactRepository {
     fun observeContacts(): Flow<List<Contact>>
+
+    fun observeBlockedContacts(): Flow<List<Contact>> =
+        observeContacts().map { contacts -> contacts.filter(Contact::blocked) }
 
     suspend fun findContact(contactId: ContactId): Contact?
 
@@ -19,6 +23,19 @@ interface ContactRepository {
         displayNameOverride: String? = null,
     ): ContactImportResult
 
+    suspend fun setBlocked(
+        contactId: ContactId,
+        blocked: Boolean,
+    ): ContactMutationResult = ContactMutationResult.UnknownContact
+
+    suspend fun deleteContact(contactId: ContactId): ContactMutationResult = ContactMutationResult.UnknownContact
+
     suspend fun verifyTofuSafetyNumber(contactId: ContactId): ContactSafetyNumberVerificationResult =
         ContactSafetyNumberVerificationResult.PersistenceFailure
+}
+
+sealed interface ContactMutationResult {
+    data object Updated : ContactMutationResult
+
+    data object UnknownContact : ContactMutationResult
 }

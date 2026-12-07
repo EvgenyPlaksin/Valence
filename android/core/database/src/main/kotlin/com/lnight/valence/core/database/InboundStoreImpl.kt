@@ -1,6 +1,7 @@
 package com.lnight.valence.core.database
 
 import androidx.room.withTransaction
+import com.lnight.valence.core.model.ContactId
 import kotlinx.coroutines.flow.Flow
 
 internal class InboundStoreImpl(
@@ -42,6 +43,43 @@ internal class InboundStoreImpl(
             if (inserted == -1L) {
                 InboundDispositionResult.AlreadySettled(cursor)
             } else {
+                InboundDispositionResult.Settled(advanceCursor(cursor))
+            }
+        }
+
+    override suspend fun recordBlockedDisposition(
+        contactId: ContactId,
+        serverSeq: Long,
+        createdAtMillis: Long,
+        quarantinedServerSeq: Long?,
+    ): InboundDispositionResult =
+        database.withTransaction {
+            val contact = database.contactDao().getContact(contactId.value)
+            if (contact?.blocked != 1) return@withTransaction InboundDispositionResult.NotBlocked
+            val cursor = database.syncCursorDao().getLastConfirmedSeq() ?: 0
+            val inboundDao = database.inboundDao()
+            val replayingQuarantined =
+                quarantinedServerSeq == serverSeq && inboundDao.getQuarantine(serverSeq) != null
+            if (serverSeq <= cursor) {
+                if (replayingQuarantined) inboundDao.deleteQuarantine(serverSeq)
+                return@withTransaction InboundDispositionResult.AlreadySettled(cursor)
+            }
+            if (inboundDao.getDisposition(serverSeq) != null && !replayingQuarantined) {
+                return@withTransaction InboundDispositionResult.AlreadySettled(cursor)
+            }
+            if (replayingQuarantined) inboundDao.deleteDisposition(serverSeq)
+            val inserted =
+                inboundDao.insertDisposition(
+                    InboundDispositionEntity(
+                        serverSeq = serverSeq,
+                        disposition = InboundDisposition.Blocked.storageValue,
+                        createdAtMillis = createdAtMillis,
+                    ),
+                )
+            if (inserted == -1L) {
+                InboundDispositionResult.AlreadySettled(cursor)
+            } else {
+                if (replayingQuarantined) inboundDao.deleteQuarantine(serverSeq)
                 InboundDispositionResult.Settled(advanceCursor(cursor))
             }
         }

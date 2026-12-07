@@ -56,10 +56,18 @@ class SendMessageUseCase
                 }
 
                 is MessageEnqueueResult.Failed -> {
-                    if (result.reason == MessageEnqueueFailure.UnknownContact) {
-                        AppResult.Failure(AppError.Validation(ValidationFailure.UnknownContact))
-                    } else {
-                        AppResult.Failure(AppError.Persistence(PersistenceFailure.WriteFailed))
+                    when (result.reason) {
+                        MessageEnqueueFailure.UnknownContact -> {
+                            AppResult.Failure(AppError.Validation(ValidationFailure.UnknownContact))
+                        }
+
+                        MessageEnqueueFailure.BlockedContact -> {
+                            AppResult.Failure(AppError.Validation(ValidationFailure.BlockedContact))
+                        }
+
+                        MessageEnqueueFailure.Persistence -> {
+                            AppResult.Failure(AppError.Persistence(PersistenceFailure.WriteFailed))
+                        }
                     }
                 }
             }

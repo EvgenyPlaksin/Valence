@@ -28,6 +28,8 @@ sealed interface MessageRetryResult {
 
     data object NotFailed : MessageRetryResult
 
+    data object BlockedContact : MessageRetryResult
+
     data object PersistenceFailure : MessageRetryResult
 }
 
@@ -44,4 +46,5 @@ sealed interface MessageEnqueueResult {
 enum class MessageEnqueueFailure {
     Persistence,
     UnknownContact,
+    BlockedContact,
 }

@@ -30,6 +30,8 @@ sealed interface SessionSetupResult {
 
     data object Blocked : SessionSetupResult
 
+    data object ContactBlocked : SessionSetupResult
+
     data object UnknownContact : SessionSetupResult
 
     data object AccountUnavailable : SessionSetupResult

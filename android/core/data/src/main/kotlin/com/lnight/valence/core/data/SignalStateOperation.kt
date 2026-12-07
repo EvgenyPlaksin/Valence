@@ -41,6 +41,8 @@ sealed interface SignalStateCommitResult {
 
     data object IdentityChanged : SignalStateCommitResult
 
+    data object NotBlocked : SignalStateCommitResult
+
     data object MissingMessage : SignalStateCommitResult
 
     data object MissingOutbox : SignalStateCommitResult

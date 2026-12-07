@@ -13,4 +13,8 @@ data class ConversationSummary(
     val mutedUntilMillis: Long?,
     val hasStaleDeliveryKey: Boolean,
     val avatarStyleKey: Int,
-)
+    val isBlocked: Boolean = false,
+) {
+    val isMuted: Boolean
+        get() = mutedUntilMillis != null
+}

@@ -62,6 +62,18 @@ interface LocalContactStore {
         nowMillis: Long,
         displayNameOverride: String? = null,
     ): ContactDeliveryKeyUpdateResult
+
+    suspend fun setBlocked(
+        contactId: ContactId,
+        blocked: Boolean,
+    ): ContactStoreMutationResult = ContactStoreMutationResult.NotFound
+
+    suspend fun deleteContact(contactId: ContactId): ContactStoreMutationResult = ContactStoreMutationResult.NotFound
+}
+
+enum class ContactStoreMutationResult {
+    Updated,
+    NotFound,
 }
 
 data class ContactSecurityStorage(
@@ -72,6 +84,7 @@ data class ContactSecurityStorage(
     val deliveryKey: ImmutableBytes,
     val deliveryKeyRevision: Long = 0,
     val trustState: ContactTrustState,
+    val blocked: Boolean = false,
 )
 
 enum class ContactInsertResult {

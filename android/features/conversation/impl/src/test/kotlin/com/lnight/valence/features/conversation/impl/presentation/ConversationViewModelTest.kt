@@ -7,6 +7,7 @@ import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactSafetyNumberResult
 import com.lnight.valence.core.model.ContactTrustState
+import com.lnight.valence.core.model.Conversation
 import com.lnight.valence.core.model.ConversationDetail
 import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.IdentityChangeConfirmation
@@ -16,16 +17,21 @@ import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.SessionSetupResult
 import com.lnight.valence.core.model.repository.ContactRepository
+import com.lnight.valence.core.model.repository.ConversationMutationResult
 import com.lnight.valence.core.model.repository.ConversationRepository
 import com.lnight.valence.core.model.repository.MessageEnqueueResult
 import com.lnight.valence.core.model.repository.MessageRepository
 import com.lnight.valence.core.model.repository.MessageRetryResult
 import com.lnight.valence.core.model.repository.SessionRepository
 import com.lnight.valence.features.conversation.impl.domain.AcceptChangedIdentityUseCase
+import com.lnight.valence.features.conversation.impl.domain.DeleteConversationUseCase
 import com.lnight.valence.features.conversation.impl.domain.LoadSafetyNumberUseCase
+import com.lnight.valence.features.conversation.impl.domain.MarkConversationReadUseCase
 import com.lnight.valence.features.conversation.impl.domain.ObserveConversationDetailUseCase
 import com.lnight.valence.features.conversation.impl.domain.RetryMessageUseCase
 import com.lnight.valence.features.conversation.impl.domain.SendMessageUseCase
+import com.lnight.valence.features.conversation.impl.domain.SetConversationBlockedUseCase
+import com.lnight.valence.features.conversation.impl.domain.SetConversationMutedUseCase
 import com.lnight.valence.features.conversation.impl.domain.VerifySafetyNumberUseCase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -47,6 +53,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class ConversationViewModelTest {
     private val dispatcher: TestDispatcher = StandardTestDispatcher()
+    private var markReadCalls = 0
 
     @Before
     fun setMainDispatcher() {
@@ -91,9 +98,21 @@ class ConversationViewModelTest {
             assertTrue(viewModel.uiState.value.isMessagingPaused)
         }
 
+    @Test
+    fun viewingConversationMarksInboundMessagesRead() =
+        runTest {
+            val viewModel = viewModel(unreadCount = 1)
+            viewModel.onAction(ConversationUiAction.Load(ContactId("contact-1")))
+            advanceUntilIdle()
+
+            assertEquals(1, markReadCalls)
+        }
+
+    @Suppress("LongMethod")
     private fun viewModel(
         trustState: ContactTrustState = ContactTrustState.VERIFIED,
         hasStaleDeliveryKey: Boolean = false,
+        unreadCount: Int = 0,
     ): ConversationViewModel {
         val contact =
             Contact(
@@ -106,7 +125,20 @@ class ConversationViewModelTest {
         val detail =
             ConversationDetail(
                 contact = contact,
-                conversation = null,
+                conversation =
+                    if (unreadCount > 0) {
+                        Conversation(
+                            id = ConversationId("conversation-1"),
+                            contactId = ContactId("contact-1"),
+                            lastMessageId = null,
+                            lastMessageAtMillis = null,
+                            unreadCount = unreadCount,
+                            pinned = false,
+                            mutedUntilMillis = null,
+                        )
+                    } else {
+                        null
+                    },
                 messages = emptyList(),
                 hasStaleDeliveryKey = hasStaleDeliveryKey,
             )
@@ -121,6 +153,14 @@ class ConversationViewModelTest {
 
                 override fun observeSummaries(): Flow<List<com.lnight.valence.core.model.ConversationSummary>> =
                     flowOf(emptyList())
+
+                override suspend fun markConversationRead(conversationId: ConversationId) =
+                    if (unreadCount > 0) {
+                        markReadCalls += 1
+                        ConversationMutationResult.Updated
+                    } else {
+                        ConversationMutationResult.NotFound
+                    }
             }
         val messageRepository =
             object : MessageRepository {
@@ -187,6 +227,10 @@ class ConversationViewModelTest {
             loadSafety,
             verifySafety,
             acceptChanged,
+            MarkConversationReadUseCase(conversationRepository),
+            SetConversationMutedUseCase(conversationRepository),
+            SetConversationBlockedUseCase(contactRepository),
+            DeleteConversationUseCase(conversationRepository, contactRepository),
         )
     }
 }

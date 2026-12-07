@@ -18,6 +18,8 @@ interface LocalMessageStore {
 
     suspend fun getMessage(messageId: MessageId): Message?
 
+    suspend fun markConversationRead(conversationId: ConversationId): Boolean = false
+
     suspend fun retryMessage(
         messageId: MessageId,
         nowMillis: Long,

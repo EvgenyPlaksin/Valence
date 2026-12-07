@@ -3,6 +3,7 @@ package com.lnight.valence.features.settings.impl.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +27,7 @@ import com.google.zxing.WriterException
 import com.google.zxing.common.BitMatrix
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.lnight.valence.core.uitheme.LocalValenceThemeColors
 import com.lnight.valence.core.uitheme.ValenceLogo
 import com.lnight.valence.features.settings.impl.R
 
@@ -35,7 +37,8 @@ fun InviteQrCode(
     modifier: Modifier = Modifier,
 ) {
     val matrix = remember(invite) { encodeInvite(invite).getOrNull() }
-    val accent = MaterialTheme.colorScheme.primary
+    val accent = LocalValenceThemeColors.current.qrEye
+    val centerTile = MaterialTheme.colorScheme.surfaceContainerHighest
     val description = stringResource(R.string.settings_invite_qr_description)
     Box(
         modifier =
@@ -46,42 +49,8 @@ fun InviteQrCode(
         contentAlignment = Alignment.Center,
     ) {
         if (matrix != null) {
-            Canvas(Modifier.fillMaxSize().padding(13.dp)) {
-                drawRect(QrBackground)
-                val cell = size.width / matrix.width
-                val dotSize = cell * QR_DOT_SIZE_RATIO
-                for (y in 0 until matrix.height) {
-                    for (x in 0 until matrix.width) {
-                        if (!matrix[x, y] || isFinderZone(x, y, matrix.width)) continue
-                        val inset = (cell - dotSize) / 2f
-                        drawRoundRect(
-                            color = QrInk,
-                            topLeft = Offset(x * cell + inset, y * cell + inset),
-                            size = Size(dotSize, dotSize),
-                            cornerRadius = CornerRadius(dotSize / 2f),
-                        )
-                    }
-                }
-                drawFinder(0, 0, cell, accent)
-                drawFinder(matrix.width - FINDER_MODULE_COUNT, 0, cell, accent)
-                drawFinder(0, matrix.height - FINDER_MODULE_COUNT, cell, accent)
-                drawRoundRect(
-                    color = accent.copy(alpha = 0.22f),
-                    topLeft = Offset(size.width * QR_LOGO_OFFSET_RATIO, size.height * QR_LOGO_OFFSET_RATIO),
-                    size = Size(size.width * QR_LOGO_SIZE_RATIO, size.height * QR_LOGO_SIZE_RATIO),
-                    cornerRadius = CornerRadius(size.minDimension * QR_LOGO_CORNER_RADIUS_RATIO),
-                )
-            }
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxSize(QR_LOGO_SIZE_RATIO)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(QrBackground),
-                contentAlignment = Alignment.Center,
-            ) {
-                ValenceLogo(Modifier.fillMaxSize().padding(7.dp))
-            }
+            InviteQrMatrix(matrix, accent, centerTile)
+            InviteQrLogo(centerTile)
         } else {
             androidx.compose.material3.Text(
                 text = stringResource(R.string.settings_qr_error),
@@ -90,6 +59,62 @@ fun InviteQrCode(
                 modifier = Modifier.padding(24.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun InviteQrMatrix(
+    matrix: BitMatrix,
+    accent: Color,
+    centerTile: Color,
+) {
+    Canvas(Modifier.fillMaxSize().padding(QR_CANVAS_PADDING_DP.dp)) {
+        drawRect(QrBackground)
+        val cell = size.width / matrix.width
+        val dotSize = cell * QR_DOT_SIZE_RATIO
+        for (y in 0 until matrix.height) {
+            for (x in 0 until matrix.width) {
+                if (!matrix[x, y] || isFinderZone(x, y, matrix.width)) continue
+                val inset = (cell - dotSize) / 2f
+                drawRoundRect(
+                    color = QrInk,
+                    topLeft = Offset(x * cell + inset, y * cell + inset),
+                    size = Size(dotSize, dotSize),
+                    cornerRadius = CornerRadius(dotSize / 2f),
+                )
+            }
+        }
+        drawFinder(0, 0, cell, accent)
+        drawFinder(matrix.width - FINDER_MODULE_COUNT, 0, cell, accent)
+        drawFinder(0, matrix.height - FINDER_MODULE_COUNT, cell, accent)
+        drawRoundRect(
+            color = centerTile,
+            topLeft =
+                Offset(
+                    size.width * QR_LOGO_CANVAS_OFFSET_RATIO,
+                    size.height * QR_LOGO_CANVAS_OFFSET_RATIO,
+                ),
+            size =
+                Size(
+                    size.width * QR_LOGO_CANVAS_SIZE_RATIO,
+                    size.height * QR_LOGO_CANVAS_SIZE_RATIO,
+                ),
+            cornerRadius = CornerRadius(size.minDimension * QR_LOGO_CORNER_RADIUS_RATIO),
+        )
+    }
+}
+
+@Composable
+private fun InviteQrLogo(centerTile: Color) {
+    BoxWithConstraints(
+        modifier =
+            Modifier
+                .fillMaxSize(QR_LOGO_SIZE_RATIO)
+                .clip(RoundedCornerShape(QR_LOGO_CORNER_RADIUS_PERCENT))
+                .background(centerTile),
+        contentAlignment = Alignment.Center,
+    ) {
+        ValenceLogo(Modifier.fillMaxSize().padding(maxWidth * QR_LOGO_PADDING_RATIO))
     }
 }
 
@@ -158,10 +183,14 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFinder(
 
 private const val QR_SIZE = 1
 private const val QR_MARGIN_MODULES = 0
+private const val QR_CANVAS_PADDING_DP = 13
 private const val QR_DOT_SIZE_RATIO = 0.84f
-private const val QR_LOGO_OFFSET_RATIO = 0.39f
 private const val QR_LOGO_SIZE_RATIO = 0.22f
-private const val QR_LOGO_CORNER_RADIUS_RATIO = 0.04f
+private const val QR_LOGO_CANVAS_OFFSET_RATIO = 0.3775f
+private const val QR_LOGO_CANVAS_SIZE_RATIO = 0.245f
+private const val QR_LOGO_CORNER_RADIUS_RATIO = 0.0784f
+private const val QR_LOGO_PADDING_RATIO = 0.1f
+private const val QR_LOGO_CORNER_RADIUS_PERCENT = 32
 private const val FINDER_MODULE_COUNT = 7
 private const val FINDER_ZONE_SIZE = 8
 private const val FINDER_OUTER_CORNER_RADIUS_CELLS = 1.8f

@@ -15,11 +15,14 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,13 +35,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -130,7 +138,155 @@ fun ChatListScreen(
             modifier = Modifier.align(Alignment.BottomEnd),
         )
         LoadingIndicator(state, modifier = Modifier.align(Alignment.Center))
+        ChatListActionOverlays(state, onAction)
     }
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun ChatListActionOverlays(
+    state: ChatListUiState,
+    onAction: (ChatListUiAction) -> Unit,
+) {
+    val selected = state.selectedConversation
+    if (state.isConversationActionsVisible && selected != null) {
+        ConversationActionsSheet(selected, onAction)
+    }
+    if (state.isBlockConfirmationVisible && selected != null) {
+        ChatListBlockConfirmationDialog(selected.contactDisplayName, onAction)
+    }
+    if (state.isDeleteConfirmationVisible && selected != null) {
+        ChatListDeleteConfirmationDialog(state, selected.contactDisplayName, onAction)
+    }
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun ConversationActionsSheet(
+    selected: ConversationSummary,
+    onAction: (ChatListUiAction) -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = { onAction(ChatListUiAction.DismissConversationActions) }) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            ActionSheetItem(
+                label =
+                    stringResource(
+                        if (selected.pinned) R.string.chat_list_unpin else R.string.chat_list_pin,
+                    ),
+                onClick = { onAction(ChatListUiAction.TogglePinned) },
+            )
+            ActionSheetItem(
+                label =
+                    stringResource(
+                        if (selected.isMuted) R.string.chat_list_unmute else R.string.chat_list_mute,
+                    ),
+                onClick = { onAction(ChatListUiAction.ToggleMuted) },
+            )
+            ActionSheetItem(
+                label =
+                    stringResource(
+                        if (selected.isBlocked) R.string.chat_list_unblock else R.string.chat_list_block,
+                    ),
+                onClick = {
+                    onAction(
+                        if (selected.isBlocked) {
+                            ChatListUiAction.Unblock
+                        } else {
+                            ChatListUiAction.RequestBlock
+                        },
+                    )
+                },
+            )
+            ActionSheetItem(
+                label = stringResource(R.string.chat_list_delete_chat),
+                color = MaterialTheme.colorScheme.error,
+                onClick = { onAction(ChatListUiAction.RequestDelete) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChatListBlockConfirmationDialog(
+    displayName: String,
+    onAction: (ChatListUiAction) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = { onAction(ChatListUiAction.DismissBlockConfirmation) },
+        title = { Text(stringResource(R.string.chat_list_block_title, displayName)) },
+        text = { Text(stringResource(R.string.chat_list_block_body)) },
+        confirmButton = {
+            TextButton(onClick = { onAction(ChatListUiAction.ConfirmBlock) }) {
+                Text(stringResource(R.string.chat_list_block_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { onAction(ChatListUiAction.DismissBlockConfirmation) }) {
+                Text(stringResource(R.string.chat_list_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun ChatListDeleteConfirmationDialog(
+    state: ChatListUiState,
+    displayName: String,
+    onAction: (ChatListUiAction) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = { onAction(ChatListUiAction.DismissDeleteConfirmation) },
+        title = { Text(stringResource(R.string.chat_list_delete_title, displayName)) },
+        text = {
+            Column {
+                Text(stringResource(R.string.chat_list_delete_body))
+                Row(
+                    modifier =
+                        Modifier.fillMaxWidth().clickable {
+                            onAction(ChatListUiAction.SetRemoveContactOnDelete(!state.removeContactOnDelete))
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(
+                        checked = state.removeContactOnDelete,
+                        onCheckedChange = {
+                            onAction(ChatListUiAction.SetRemoveContactOnDelete(it))
+                        },
+                    )
+                    Text(stringResource(R.string.chat_list_delete_remove_contact))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onAction(ChatListUiAction.ConfirmDelete) }) {
+                Text(stringResource(R.string.chat_list_delete_chat), color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { onAction(ChatListUiAction.DismissDeleteConfirmation) }) {
+                Text(stringResource(R.string.chat_list_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun ActionSheetItem(
+    label: String,
+    color: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = label,
+        color = color,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+        style = MaterialTheme.typography.bodyLarge,
+    )
 }
 
 @Composable
@@ -151,6 +307,7 @@ private fun ChatListBody(
             when (state.error) {
                 ChatListError.LoadFailed -> R.string.chat_list_load_failed
                 ChatListError.RequestCountLoadFailed -> R.string.chat_list_request_count_load_failed
+                ChatListError.ActionFailed -> R.string.chat_list_action_failed
                 null -> null
             }
         if (errorMessage != null) {
@@ -305,7 +462,10 @@ private fun LazyListScope.chatListItems(
     state: ChatListUiState,
     onAction: (ChatListUiAction) -> Unit,
 ) {
-    if (state.pinnedConversations.isNotEmpty() || state.searchQuery.isBlank()) {
+    if (
+        state.pinnedConversations.isNotEmpty() ||
+        (state.searchQuery.isBlank() && state.recentConversations.isEmpty())
+    ) {
         pinnedConversationSection(state, onAction)
     }
     if (state.recentConversations.isNotEmpty() || state.searchQuery.isBlank()) {
@@ -327,6 +487,7 @@ private fun LazyListScope.pinnedConversationSection(
                 onOpen = { conversation, origin ->
                     onAction(ChatListUiAction.OpenConversation(conversation.contactId, origin))
                 },
+                onLongPress = { onAction(ChatListUiAction.ShowConversationActions(it)) },
             )
         }
     }
@@ -344,6 +505,7 @@ private fun LazyListScope.recentConversationSection(
                 onOpen = { conversation, origin ->
                     onAction(ChatListUiAction.OpenConversation(conversation.contactId, origin))
                 },
+                onLongPress = { onAction(ChatListUiAction.ShowConversationActions(it)) },
             )
         }
     }
@@ -675,10 +837,12 @@ private fun ChatListTopBar(
             DropdownMenu(
                 expanded = connectionMenuExpanded,
                 onDismissRequest = { connectionMenuExpanded = false },
+                shape = RoundedCornerShape(10.dp),
             ) {
                 DropdownMenuItem(
                     text = { Text(stringResource(connectionLabelResource(state.connectionState))) },
                     onClick = { connectionMenuExpanded = false },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
         }
@@ -813,6 +977,7 @@ private fun SectionTitle(
 private fun ConversationGroup(
     conversations: List<ConversationSummary>,
     onOpen: (ConversationSummary, ConversationTransitionOrigin?) -> Unit,
+    onLongPress: (ConversationSummary) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         conversations.forEachIndexed { index, conversation ->
@@ -821,17 +986,20 @@ private fun ConversationGroup(
                 isFirst = index == 0,
                 isLast = index == conversations.lastIndex,
                 onOpen = onOpen,
+                onLongPress = onLongPress,
             )
         }
     }
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun ConversationRow(
     conversation: ConversationSummary,
     isFirst: Boolean,
     isLast: Boolean,
     onOpen: (ConversationSummary, ConversationTransitionOrigin?) -> Unit,
+    onLongPress: (ConversationSummary) -> Unit,
 ) {
     val warning = conversationWarning(conversation)
     val messagePreview = conversationPreview(conversation, warning)
@@ -860,6 +1028,7 @@ private fun ConversationRow(
             description = description,
             onOriginCaptured = { transitionOrigin = it.copy(cornerRadius = originCornerRadius) },
             onOpen = { onOpen(it, transitionOrigin) },
+            onLongPress = onLongPress,
         )
     }
 }
@@ -887,13 +1056,17 @@ private fun conversationPreview(
     conversation: ConversationSummary,
     warning: String?,
 ): String =
-    warning
-        ?: conversation.lastMessagePreview
-        ?: when (conversation.lastMessageKind) {
-            MessageKind.Attachment -> stringResource(R.string.chat_list_attachment_preview)
-            MessageKind.System -> stringResource(R.string.chat_list_system_preview)
-            else -> stringResource(R.string.chat_list_start_conversation)
-        }
+    if (conversation.isBlocked) {
+        stringResource(R.string.chat_list_blocked)
+    } else {
+        warning
+            ?: conversation.lastMessagePreview
+            ?: when (conversation.lastMessageKind) {
+                MessageKind.Attachment -> stringResource(R.string.chat_list_attachment_preview)
+                MessageKind.System -> stringResource(R.string.chat_list_system_preview)
+                else -> stringResource(R.string.chat_list_start_conversation)
+            }
+    }
 
 @Composable
 private fun conversationDescription(
@@ -927,6 +1100,7 @@ private fun ConversationRowContent(
     description: String,
     onOriginCaptured: (ConversationTransitionOrigin) -> Unit,
     onOpen: (ConversationSummary) -> Unit,
+    onLongPress: (ConversationSummary) -> Unit,
 ) {
     val shapes = ValenceAvatarShape.entries
     val pastels = ValencePastel.entries
@@ -944,8 +1118,10 @@ private fun ConversationRowContent(
                             bottom = bounds.bottom,
                         ),
                     )
-                }.clickable { onOpen(conversation) }
-                .semantics(mergeDescendants = true) { contentDescription = description }
+                }.combinedClickable(
+                    onClick = { onOpen(conversation) },
+                    onLongClick = { onLongPress(conversation) },
+                ).semantics(mergeDescendants = true) { contentDescription = description }
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

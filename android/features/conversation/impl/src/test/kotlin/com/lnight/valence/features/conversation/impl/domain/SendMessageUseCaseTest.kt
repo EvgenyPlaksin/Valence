@@ -108,6 +108,24 @@ class SendMessageUseCaseTest {
         )
     }
 
+    @Test
+    fun `blocked contact enqueue failure is returned as validation error`() {
+        val repository =
+            FakeMessageRepository(
+                enqueueResult = MessageEnqueueResult.Failed(MessageEnqueueFailure.BlockedContact),
+            )
+        val result =
+            runSuspending {
+                sendMessageUseCase(repository)(ContactId("blocked"), "Hello")
+            }
+
+        assertEquals(
+            AppResult.Failure(AppError.Validation(ValidationFailure.BlockedContact)),
+            result,
+        )
+        assertEquals(1, repository.enqueuedMessages.size)
+    }
+
     private fun sendMessageUseCase(repository: FakeMessageRepository) =
         SendMessageUseCase(
             messageRepository = repository,

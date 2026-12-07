@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lnight.valence.BuildConfig
@@ -83,6 +84,7 @@ fun ValenceRoot(
         dynamicColor = preferences.dynamicColor,
         accent = accent,
     ) {
+        UpdateSystemBarAppearance(activity, darkTheme)
         when {
             preferencesLoadState is PreferencesLoadState.Failed -> {
                 PreferencesLoadError(onRetry = { retryCount += 1 })
@@ -107,6 +109,19 @@ fun ValenceRoot(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun UpdateSystemBarAppearance(
+    activity: FragmentActivity,
+    darkTheme: Boolean,
+) {
+    SideEffect {
+        WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
+            isAppearanceLightStatusBars = !darkTheme
+            isAppearanceLightNavigationBars = !darkTheme
         }
     }
 }

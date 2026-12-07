@@ -286,6 +286,9 @@ internal class SessionRepositoryImpl
                         val contact =
                             database.contactStore.getSecurityByContactId(contactId)
                                 ?: return@withContext PreflightResult.Failed(SessionSetupResult.UnknownContact)
+                        if (contact.blocked) {
+                            return@withContext PreflightResult.Failed(SessionSetupResult.ContactBlocked)
+                        }
                         if (contact.trustState == ContactTrustState.CHANGED) {
                             return@withContext PreflightResult.Failed(SessionSetupResult.Blocked)
                         }

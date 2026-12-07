@@ -3,18 +3,27 @@ package com.lnight.valence.features.settings.impl.presentation
 import androidx.lifecycle.ViewModelStore
 import com.lnight.valence.core.model.AccentKey
 import com.lnight.valence.core.model.AppPreferences
+import com.lnight.valence.core.model.Contact
+import com.lnight.valence.core.model.ContactId
+import com.lnight.valence.core.model.ContactImportResult
+import com.lnight.valence.core.model.ContactInvitePreviewResult
+import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.OwnInviteResult
 import com.lnight.valence.core.model.PreferencesUpdateResult
 import com.lnight.valence.core.model.auth.AuthAccountState
 import com.lnight.valence.core.model.auth.AuthOperationResult
 import com.lnight.valence.core.model.repository.AuthRepository
+import com.lnight.valence.core.model.repository.ContactMutationResult
+import com.lnight.valence.core.model.repository.ContactRepository
 import com.lnight.valence.core.model.repository.OwnInviteRepository
 import com.lnight.valence.core.model.repository.PreferencesRepository
 import com.lnight.valence.features.settings.api.AppLockCapability
 import com.lnight.valence.features.settings.impl.domain.CanEnableAppLockUseCase
 import com.lnight.valence.features.settings.impl.domain.GetOwnInviteUseCase
+import com.lnight.valence.features.settings.impl.domain.ObserveBlockedContactsUseCase
 import com.lnight.valence.features.settings.impl.domain.ObservePreferencesUseCase
 import com.lnight.valence.features.settings.impl.domain.RotateDeliveryKeyUseCase
+import com.lnight.valence.features.settings.impl.domain.UnblockContactUseCase
 import com.lnight.valence.features.settings.impl.domain.UpdatePreferencesUseCase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -185,17 +194,54 @@ class SettingsViewModelTest {
             assertTrue(preferencesRepository.preferences.value.appLockEnabled)
         }
 
+    @Test
+    fun `blocked contact can be unblocked from Settings`() =
+        runTest(dispatcher) {
+            val contactId = ContactId("blocked-contact")
+            val contactRepository =
+                FakeContactRepository(
+                    listOf(
+                        Contact(
+                            id = contactId,
+                            mailboxId =
+                                com.lnight.valence.core.model
+                                    .MailboxId("mailbox"),
+                            displayName = "Maya",
+                            createdAtMillis = 1L,
+                            trustState = ContactTrustState.TOFU,
+                            blocked = true,
+                        ),
+                    ),
+                )
+            val viewModel = viewModel(contacts = contactRepository)
+            viewModelStore.put("settings", viewModel)
+            advanceUntilIdle()
+
+            viewModel.onAction(SettingsUiAction.ShowBlockedContacts)
+            viewModel.onAction(SettingsUiAction.UnblockContact(contactId))
+            advanceUntilIdle()
+
+            assertTrue(viewModel.uiState.value.isBlockedContactsVisible)
+            assertTrue(
+                viewModel.uiState.value.blockedContacts
+                    .isEmpty(),
+            )
+        }
+
     private fun viewModel(
         preferencesRepository: FakePreferencesRepository = FakePreferencesRepository(),
         ownInviteRepository: FakeOwnInviteRepository = FakeOwnInviteRepository(),
         authRepository: FakeAuthRepository = FakeAuthRepository(),
         appLockCapability: AppLockCapability = AppLockCapability { true },
+        contacts: FakeContactRepository = FakeContactRepository(),
     ) = SettingsViewModel(
         observePreferences = ObservePreferencesUseCase(preferencesRepository),
         updatePreferences = UpdatePreferencesUseCase(preferencesRepository),
         getOwnInvite = GetOwnInviteUseCase(ownInviteRepository),
         rotateDeliveryKey = RotateDeliveryKeyUseCase(authRepository),
         canEnableAppLock = CanEnableAppLockUseCase(appLockCapability),
+        observeBlockedContacts = ObserveBlockedContactsUseCase(contacts),
+        unblockContact = UnblockContactUseCase(contacts),
     )
 
     private class FakePreferencesRepository(
@@ -238,6 +284,32 @@ class SettingsViewModelTest {
         override suspend fun rotateDeliveryKey(): AuthOperationResult {
             rotateCalls += 1
             return rotationResult
+        }
+    }
+
+    private class FakeContactRepository(
+        initialContacts: List<Contact> = emptyList(),
+    ) : ContactRepository {
+        private val contacts = MutableStateFlow(initialContacts)
+
+        override fun observeContacts(): Flow<List<Contact>> = contacts
+
+        override suspend fun findContact(contactId: ContactId): Contact? = null
+
+        override suspend fun previewInvite(invite: String): ContactInvitePreviewResult =
+            ContactInvitePreviewResult.InvalidInvite
+
+        override suspend fun importInvite(
+            invite: String,
+            displayNameOverride: String?,
+        ): ContactImportResult = ContactImportResult.InvalidInvite
+
+        override suspend fun setBlocked(
+            contactId: ContactId,
+            blocked: Boolean,
+        ): ContactMutationResult {
+            contacts.value = contacts.value.map { if (it.id == contactId) it.copy(blocked = blocked) else it }
+            return ContactMutationResult.Updated
         }
     }
 }

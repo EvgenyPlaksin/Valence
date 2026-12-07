@@ -225,6 +225,55 @@ private fun SettingsOverlays(
             LicensesSheet()
         }
     }
+    if (state.isBlockedContactsVisible) {
+        BlockedContactsSheet(state, onAction)
+    }
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun BlockedContactsSheet(
+    state: SettingsUiState,
+    onAction: (SettingsUiAction) -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = { onAction(SettingsUiAction.DismissBlockedContacts) }) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+        ) {
+            Text(
+                stringResource(R.string.settings_blocked_contacts),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            if (state.blockedContacts.isEmpty()) {
+                Text(
+                    stringResource(R.string.settings_blocked_contacts_empty),
+                    modifier = Modifier.padding(vertical = 20.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                state.blockedContacts.forEach { contact ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            contact.displayName,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        TextButton(onClick = { onAction(SettingsUiAction.UnblockContact(contact.id)) }) {
+                            Text(stringResource(R.string.settings_unblock))
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -584,6 +633,14 @@ private fun SecurityCard(
         DeliveryKeySettings(state.isRotating, onAction)
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         EncryptionStatus()
+        SettingRow(
+            title = stringResource(R.string.settings_blocked_contacts),
+            leading = { SettingsGlyph(SettingsGlyphKind.Security, Modifier.size(22.dp)) },
+        ) {
+            TextButton(onClick = { onAction(SettingsUiAction.ShowBlockedContacts) }) {
+                Text(stringResource(R.string.settings_manage))
+            }
+        }
     }
 }
 
@@ -719,7 +776,7 @@ private fun TimeoutSelector(
                         },
                 color =
                     if (minutes == selected) {
-                        MaterialTheme.colorScheme.primary
+                        MaterialTheme.colorScheme.secondaryContainer
                     } else {
                         Color.Transparent
                     },
@@ -734,7 +791,7 @@ private fun TimeoutSelector(
                         if (!enabled) {
                             MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
                         } else if (minutes == selected) {
-                            MaterialTheme.colorScheme.onPrimary
+                            MaterialTheme.colorScheme.onSecondaryContainer
                         } else {
                             MaterialTheme.colorScheme.onSurface
                         },
