@@ -9,10 +9,12 @@ import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.ConversationSummary
 import com.lnight.valence.core.model.repository.ConversationRepository
 import com.lnight.valence.core.model.repository.InboundConnectionController
+import com.lnight.valence.core.model.repository.UnknownSenderMessageRequestRepository
 import com.lnight.valence.features.chatlist.api.AddContactTab
 import com.lnight.valence.features.chatlist.impl.domain.FilterChatListUseCase
 import com.lnight.valence.features.chatlist.impl.domain.ObserveChatListUseCase
 import com.lnight.valence.features.chatlist.impl.domain.ObserveConnectionStateUseCase
+import com.lnight.valence.features.chatlist.impl.domain.ObserveUnknownSenderRequestCountUseCase
 import com.lnight.valence.features.conversation.api.ConversationTransitionOrigin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -124,13 +126,36 @@ class ChatListViewModelTest {
             assertEquals("", viewModel.uiState.value.searchQuery)
         }
 
+    @Test
+    fun `chat list observes unknown sender request count changes`() =
+        runTest(dispatcher) {
+            val requestRepository = FakeUnknownSenderMessageRequestRepository()
+            val viewModel =
+                viewModel(
+                    FakeConversationRepository(emptyList()),
+                    FakeConnectionController(),
+                    requestRepository,
+                )
+            viewModelStore.put("chat-list", viewModel)
+            advanceUntilIdle()
+
+            assertEquals(0, viewModel.uiState.value.unknownSenderRequestCount)
+
+            requestRepository.count.value = 2
+            advanceUntilIdle()
+
+            assertEquals(2, viewModel.uiState.value.unknownSenderRequestCount)
+        }
+
     private fun viewModel(
         repository: FakeConversationRepository,
         connectionController: FakeConnectionController,
+        requestRepository: FakeUnknownSenderMessageRequestRepository = FakeUnknownSenderMessageRequestRepository(),
     ) = ChatListViewModel(
         ObserveChatListUseCase(repository),
         ObserveConnectionStateUseCase(connectionController),
         FilterChatListUseCase(),
+        ObserveUnknownSenderRequestCountUseCase(requestRepository),
     )
 
     private fun summary(
@@ -168,5 +193,11 @@ class ChatListViewModelTest {
         override fun start() = Unit
 
         override fun stop() = Unit
+    }
+
+    private class FakeUnknownSenderMessageRequestRepository : UnknownSenderMessageRequestRepository {
+        val count = MutableStateFlow(0)
+
+        override fun observeCount(): Flow<Int> = count
     }
 }

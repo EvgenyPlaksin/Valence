@@ -5,8 +5,12 @@ import com.lnight.valence.core.database.InboundDispositionResult
 import com.lnight.valence.core.database.LocalInboundStore
 import com.lnight.valence.core.database.QuarantineResult
 import com.lnight.valence.core.database.QuarantinedInboundStorage
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 internal object NoOpInboundStore : LocalInboundStore {
+    override fun observeUnknownSenderCount(): Flow<Int> = flowOf(0)
+
     override suspend fun confirmedCursor(): Long = 0
 
     override suspend fun isSettled(serverSeq: Long): Boolean = false

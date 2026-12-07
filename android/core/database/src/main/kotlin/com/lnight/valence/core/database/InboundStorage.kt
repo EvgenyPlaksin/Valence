@@ -2,6 +2,7 @@ package com.lnight.valence.core.database
 
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.Message
+import kotlinx.coroutines.flow.Flow
 
 @Suppress("MagicNumber")
 enum class InboundDisposition(
@@ -87,6 +88,8 @@ sealed interface InboundDispositionResult {
 }
 
 interface LocalInboundStore {
+    fun observeUnknownSenderCount(): Flow<Int>
+
     suspend fun confirmedCursor(): Long
 
     suspend fun isSettled(serverSeq: Long): Boolean
