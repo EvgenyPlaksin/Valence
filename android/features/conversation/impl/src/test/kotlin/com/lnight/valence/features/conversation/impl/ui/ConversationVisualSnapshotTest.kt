@@ -256,6 +256,36 @@ class ConversationVisualSnapshotTest {
         captureConversation(changedState(), true, "conversation/identity-changed_dark.png")
 
     @Test
+    fun identityChangedBannerHasCompactGapBeforeDayChip() {
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = changedState(),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        val bannerBottom =
+            composeRule
+                .onNodeWithTag("conversation-identity-changed-banner")
+                .fetchSemanticsNode()
+                .boundsInRoot.bottom
+        val dayChipTop =
+            composeRule
+                .onNodeWithText("Today · End-to-end encrypted")
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+
+        assertEquals(
+            with(composeRule.density) { 18.dp.toPx() },
+            dayChipTop - bannerBottom,
+            1f,
+        )
+    }
+
+    @Test
     fun conversationStaleKeyRendersInLightTheme() =
         captureConversation(restingState().copy(hasStaleDeliveryKey = true), false, "conversation/stale-key_light.png")
 

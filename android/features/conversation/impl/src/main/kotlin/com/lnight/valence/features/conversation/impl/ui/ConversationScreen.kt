@@ -293,7 +293,11 @@ private fun IdentityChangedBanner(
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, top = 10.dp, end = 12.dp, bottom = 4.dp)
+                .testTag("conversation-identity-changed-banner"),
         shape = RoundedCornerShape(20.dp),
         color = scheme.errorContainer,
         contentColor = scheme.onErrorContainer,
