@@ -1,6 +1,6 @@
 plugins {
     kotlin("jvm") version "2.4.21"
-    kotlin("plugin.serialization") version "2.4.21"
+    kotlin("plugin.serialization") version "2.5.0"
     id("java-test-fixtures")
     id("com.diffplug.spotless") version "8.12.0"
     id("dev.detekt") version "2.0.0-alpha.6"
