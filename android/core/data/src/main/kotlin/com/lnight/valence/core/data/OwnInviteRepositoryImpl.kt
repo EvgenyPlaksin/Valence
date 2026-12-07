@@ -54,7 +54,10 @@ internal class OwnInviteRepositoryImpl
                             val nicknameQuery =
                                 safeNickname
                                     ?.let { name ->
-                                        "&n=${URLEncoder.encode(name, StandardCharsets.UTF_8).replace("+", "%20")}"
+                                        "&n=${URLEncoder.encode(
+                                            name,
+                                            StandardCharsets.UTF_8.name(),
+                                        ).replace("+", "%20")}"
                                     }.orEmpty()
                             OwnInviteResult.Available(
                                 "valence://invite/v1?m=$mailboxId&d=$encodedKey$nicknameQuery",

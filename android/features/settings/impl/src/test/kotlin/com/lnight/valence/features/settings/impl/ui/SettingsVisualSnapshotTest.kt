@@ -74,7 +74,13 @@ class SettingsVisualSnapshotTest {
     fun settingsBottomRendersInLightTheme() {
         captureSettings(
             darkTheme = false,
-            preferences = AppPreferences(),
+            preferences =
+                AppPreferences(
+                    dynamicColor = false,
+                    accentKey = AccentKey.Teal,
+                    appLockEnabled = true,
+                    appLockTimeoutMinutes = 1,
+                ),
             fileName = "settings/bottom_light.png",
             scrollToText = "Valence v0.1.0 (Build 1) · Zero-Knowledge Relay",
         )
@@ -84,7 +90,13 @@ class SettingsVisualSnapshotTest {
     fun settingsBottomRendersInDarkTheme() {
         captureSettings(
             darkTheme = true,
-            preferences = AppPreferences(dynamicColor = false, accentKey = AccentKey.RoyalBlue),
+            preferences =
+                AppPreferences(
+                    dynamicColor = false,
+                    accentKey = AccentKey.Teal,
+                    appLockEnabled = true,
+                    appLockTimeoutMinutes = 1,
+                ),
             fileName = "settings/bottom_dark.png",
             scrollToText = "Valence v0.1.0 (Build 1) · Zero-Knowledge Relay",
         )

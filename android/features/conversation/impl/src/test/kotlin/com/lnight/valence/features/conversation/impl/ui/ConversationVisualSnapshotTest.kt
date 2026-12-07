@@ -5,12 +5,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.RoborazziRule
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.lnight.valence.core.model.Contact
@@ -166,6 +170,70 @@ class ConversationVisualSnapshotTest {
     }
 
     @Test
+    fun dayChipHasEqualSpacingAboveAndBelow() {
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = restingState(),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        val headerBottom =
+            composeRule
+                .onNodeWithTag("conversation-header")
+                .fetchSemanticsNode()
+                .boundsInRoot.bottom
+        val dayChip = composeRule.onNodeWithText("Today · End-to-end encrypted").fetchSemanticsNode()
+        val firstMessage =
+            composeRule
+                .onAllNodesWithTag("conversation-message-bubble")
+                .fetchSemanticsNodes()
+                .first()
+        val expectedSpacing = with(composeRule.density) { 14.dp.toPx() }
+
+        assertEquals(
+            expectedSpacing,
+            dayChip.boundsInRoot.top - headerBottom,
+            1f,
+        )
+        assertEquals(
+            expectedSpacing,
+            firstMessage.boundsInRoot.top - dayChip.boundsInRoot.bottom,
+            1f,
+        )
+    }
+
+    @Test
+    fun overflowMenuDismissesOnOutsideTapAndShowsOnlyImplementedActions() {
+        val state = mutableStateOf(restingState().copy(isOverflowMenuVisible = true))
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = { action ->
+                        if (action == ConversationUiAction.DismissOverflowMenu) {
+                            state.value = state.value.copy(isOverflowMenuVisible = false)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Verify safety number").assertExists()
+        composeRule.onAllNodesWithText("Mute notifications").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Disappearing messages").assertCountEquals(0)
+        composeRule.onRoot().captureRoboImage(snapshotPath("conversation/overflow_light.png"))
+
+        composeRule.onNodeWithTag("conversation-overflow-dismiss-overlay").performClick()
+
+        composeRule.onAllNodesWithText("Verify safety number").assertCountEquals(0)
+    }
+
+    @Test
     fun safetyInstructionsUseUnambiguousWording() {
         composeRule.setContent {
             SnapshotTheme(false) {
@@ -207,6 +275,51 @@ class ConversationVisualSnapshotTest {
     @Test
     fun conversationIdentityChangedRendersInDarkTheme() =
         captureConversation(changedState(), true, "conversation/identity-changed_dark.png")
+
+    @Test
+    fun identityChangedBannerHasCompactGapBeforeDayChip() {
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = changedState(),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        val bannerBottom =
+            composeRule
+                .onNodeWithTag("conversation-identity-changed-banner")
+                .fetchSemanticsNode()
+                .boundsInRoot.bottom
+        val dayChipTop =
+            composeRule
+                .onNodeWithText("Today · End-to-end encrypted")
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        val firstMessage =
+            composeRule
+                .onAllNodesWithTag("conversation-message-bubble")
+                .fetchSemanticsNodes()
+                .first()
+        val dayChipBottom =
+            composeRule
+                .onNodeWithText("Today · End-to-end encrypted")
+                .fetchSemanticsNode()
+                .boundsInRoot.bottom
+
+        assertEquals(
+            with(composeRule.density) { 18.dp.toPx() },
+            dayChipTop - bannerBottom,
+            1f,
+        )
+        assertEquals(
+            with(composeRule.density) { 18.dp.toPx() },
+            firstMessage.boundsInRoot.top - dayChipBottom,
+            1f,
+        )
+    }
 
     @Test
     fun conversationStaleKeyRendersInLightTheme() =

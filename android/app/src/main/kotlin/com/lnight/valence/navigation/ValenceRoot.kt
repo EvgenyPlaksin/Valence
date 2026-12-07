@@ -1,12 +1,14 @@
 package com.lnight.valence.navigation
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -18,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
@@ -29,6 +32,8 @@ import com.lnight.valence.core.model.AppPreferences
 import com.lnight.valence.core.model.ThemeMode
 import com.lnight.valence.core.model.repository.PreferencesRepository
 import com.lnight.valence.core.uitheme.ValenceAccent
+import com.lnight.valence.core.uitheme.ValenceLogo
+import com.lnight.valence.core.uitheme.ValenceScallop9Shape
 import com.lnight.valence.core.uitheme.ValenceTheme
 import com.lnight.valence.features.auth.api.AuthSessionObserver
 import com.lnight.valence.features.auth.api.AuthState
@@ -129,15 +134,24 @@ private sealed interface PreferencesLoadState {
 }
 
 @Composable
-private fun LoadingSurface() {
+internal fun LoadingSurface() {
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
         contentAlignment = Alignment.Center,
     ) {
-        androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator()
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Surface(
+                modifier = Modifier.size(156.dp).clip(ValenceScallop9Shape),
+                shape = ValenceScallop9Shape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    ValenceLogo(Modifier.size(112.dp))
+                }
+            }
             Text(
                 stringResource(R.string.app_loading),
+                modifier = Modifier.padding(top = 22.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

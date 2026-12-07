@@ -4,7 +4,7 @@ package com.lnight.valence.core.uitheme
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -20,34 +20,34 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.unit.dp
 
 private const val LOGO_L = "M36 10A18 18 0 0 1 54 28V68A18 18 0 0 1 36 86H22A4 4 0 0 1 18 82V28A18 18 0 0 1 36 10Z"
 private const val LOGO_R = "M64 10A18 18 0 0 1 82 28V82A4 4 0 0 1 78 86H64A18 18 0 0 1 46 68V28A18 18 0 0 1 64 10Z"
 
 @Composable
 fun ValenceLogo(modifier: Modifier = Modifier) {
-    val scheme = MaterialTheme.colorScheme
-    val logoLink = LocalValenceThemeColors.current.logoLink
+    val palette = LocalValenceLogoPalette.current
     val left = remember { logoPath(LOGO_L) }
     val right = remember { logoPath(LOGO_R) }
-    Canvas(modifier = modifier.aspectRatio(1f)) {
+    Canvas(modifier = modifier.aspectRatio(1f).padding(8.dp)) {
         val scaleX = size.width / 100f
         val scaleY = size.height / 100f
         val leftGradient =
             Brush.verticalGradient(
-                colors = listOf(lerp(scheme.primary, scheme.primaryContainer, 0.55f), scheme.primaryContainer),
-                startY = 10f,
-                endY = 86f,
+                colors = listOf(lerp(palette.primary, palette.primaryContainer, 0.55f), palette.primaryContainer),
+                startY = size.height * 0.1f,
+                endY = size.height * 0.86f,
             )
         val rightGradient =
             Brush.verticalGradient(
-                colors = listOf(scheme.primary, lerp(scheme.primary, scheme.primaryContainer, 0.18f)),
-                startY = 10f,
-                endY = 86f,
+                colors = listOf(palette.primary, lerp(palette.primary, palette.primaryContainer, 0.18f)),
+                startY = size.height * 0.1f,
+                endY = size.height * 0.86f,
             )
         drawLeftLogo(left, leftGradient, scaleX, scaleY)
         drawRightLogo(right, rightGradient, scaleX, scaleY)
-        drawLogoLink(left, right, logoLink, scaleX, scaleY)
+        drawLogoLink(left, right, palette.link, scaleX, scaleY)
     }
 }
 

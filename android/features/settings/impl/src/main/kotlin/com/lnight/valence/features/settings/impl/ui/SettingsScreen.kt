@@ -652,7 +652,11 @@ private fun DeliveryKeyButton(
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.settings_rotating))
         } else {
-            SettingsGlyph(SettingsGlyphKind.Refresh, Modifier.size(18.dp))
+            SettingsGlyph(
+                SettingsGlyphKind.Refresh,
+                Modifier.size(18.dp),
+                MaterialTheme.colorScheme.onPrimary,
+            )
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.settings_rotate_button))
         }
@@ -715,7 +719,7 @@ private fun TimeoutSelector(
                         },
                 color =
                     if (minutes == selected) {
-                        MaterialTheme.colorScheme.secondaryContainer
+                        MaterialTheme.colorScheme.primary
                     } else {
                         Color.Transparent
                     },
@@ -727,10 +731,12 @@ private fun TimeoutSelector(
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.labelMedium,
                     color =
-                        if (enabled) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
+                        if (!enabled) {
                             MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                        } else if (minutes == selected) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
                         },
                 )
             }
@@ -741,7 +747,7 @@ private fun TimeoutSelector(
 @Composable
 private fun AboutCard(onClick: () -> Unit) {
     SettingsCard(
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.clip(RoundedCornerShape(24.dp)).clickable(onClick = onClick),
         contentPadding = 16.dp,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

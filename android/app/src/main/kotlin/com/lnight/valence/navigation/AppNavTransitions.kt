@@ -59,8 +59,8 @@ internal fun AnimatedContentTransitionScope<NavBackStackEntry>.valencePopExitTra
     slideOutHorizontally(tween(SCREEN_EXIT_DURATION, easing = PROTOTYPE_EASING)) { slideOffsetPx } +
         fadeOut(tween(SCREEN_EXIT_DURATION, easing = PROTOTYPE_EASING))
 
-private const val CONVERSATION_CONTENT_DURATION = 320
-private const val SCREEN_ENTER_DURATION = 380
-private const val SCREEN_EXIT_DURATION = 260
+private const val CONVERSATION_CONTENT_DURATION = 300
+private const val SCREEN_ENTER_DURATION = 320
+private const val SCREEN_EXIT_DURATION = 220
 private const val CONVERSATION_CONTENT_INITIAL_SCALE = 0.96f
 private val PROTOTYPE_EASING = CubicBezierEasing(0.2f, 0f, 0f, 1f)
