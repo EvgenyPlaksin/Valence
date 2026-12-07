@@ -16,6 +16,7 @@ internal class ContactEntityMapper
                 displayName = entity.displayName,
                 createdAtMillis = entity.createdAtMillis,
                 trustState = toContactTrustState(entity.trustState),
+                blocked = entity.blocked != 0,
             )
 
         fun toSecurityStorage(entity: ContactEntity): ContactSecurityStorage =
@@ -27,6 +28,7 @@ internal class ContactEntityMapper
                 deliveryKey = ImmutableBytes(entity.deliveryKey),
                 deliveryKeyRevision = entity.deliveryKeyRevision,
                 trustState = toContactTrustState(entity.trustState),
+                blocked = entity.blocked != 0,
             )
 
         fun toEntity(
@@ -43,6 +45,7 @@ internal class ContactEntityMapper
                 trustState = toStorageValue(keys.trustState),
                 safetyNumberHash = keys.safetyNumberHash?.copyBytes(),
                 createdAtMillis = domain.createdAtMillis,
+                blocked = if (domain.blocked) 1 else 0,
             )
 
         fun toContactTrustState(value: Int): ContactTrustState =

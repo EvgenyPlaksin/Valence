@@ -27,6 +27,7 @@ data class ValenceThemeColors(
     val onSuccess: Color,
     val warning: Color,
     val logoLink: Color,
+    val qrEye: Color,
 )
 
 internal data class Hsl(
@@ -210,6 +211,10 @@ internal fun themeColors(
             hexToHsl(seedHex).let { seed ->
                 hslColor(seed.hue, seed.saturation.coerceIn(55.0, 92.0), if (darkTheme) 93.0 else 24.0)
             },
+        qrEye =
+            hexToHsl(seedHex).let { seed ->
+                hslColor(seed.hue, seed.saturation.coerceIn(55.0, 92.0), 46.0)
+            },
     )
 
 internal fun themeColors(
@@ -225,5 +230,6 @@ internal fun themeColors(
         onSuccess = colorFromHex(if (darkTheme) "#00391f" else "#ffffff"),
         warning = colorFromHex(if (darkTheme) "#ffb95c" else "#8a5a00"),
         logoLink = hslColor(seedHsl.hue, seedHsl.saturation.coerceIn(55.0, 92.0), if (darkTheme) 93.0 else 24.0),
+        qrEye = hslColor(seedHsl.hue, seedHsl.saturation.coerceIn(55.0, 92.0), 46.0),
     )
 }

@@ -36,6 +36,22 @@
     </plurals>
     <string name="chat_list_unread_count">%1$d unread messages</string>
     <string name="chat_list_muted">Muted conversation</string>
+    <string name="chat_list_blocked">Blocked</string>
+    <string name="chat_list_action_failed">Chat action could not be completed. Try again.</string>
+    <string name="chat_list_pin">Pin</string>
+    <string name="chat_list_unpin">Unpin</string>
+    <string name="chat_list_mute">Mute</string>
+    <string name="chat_list_unmute">Unmute</string>
+    <string name="chat_list_block">Block</string>
+    <string name="chat_list_unblock">Unblock</string>
+    <string name="chat_list_delete_chat">Delete chat</string>
+    <string name="chat_list_block_title">Block %1$s?</string>
+    <string name="chat_list_block_body">Messages from this contact will no longer appear in your conversations.</string>
+    <string name="chat_list_block_confirm">Block</string>
+    <string name="chat_list_delete_title">Delete chat with %1$s?</string>
+    <string name="chat_list_delete_body">This clears the conversation and its message history.</string>
+    <string name="chat_list_delete_remove_contact">Also remove contact &amp; safety verification</string>
+    <string name="chat_list_cancel">Cancel</string>
     <string name="chat_list_start_conversation">Start a conversation</string>
     <string name="chat_list_loading">Loading conversations</string>
     <string name="chat_list_conversation_description">%1$s. %2$s</string>

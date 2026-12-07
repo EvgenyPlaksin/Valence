@@ -6,4 +6,5 @@ data class Contact(
     val displayName: String,
     val createdAtMillis: Long,
     val trustState: ContactTrustState = ContactTrustState.PENDING_TOFU,
+    val blocked: Boolean = false,
 )

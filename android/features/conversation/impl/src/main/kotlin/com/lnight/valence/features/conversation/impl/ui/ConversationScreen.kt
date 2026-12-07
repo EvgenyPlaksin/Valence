@@ -38,11 +38,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -92,6 +95,14 @@ fun ConversationScreen(
     Box(modifier.fillMaxSize().imePadding().background(MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxSize()) {
             ConversationHeader(state, onAction)
+            if (state.error == ConversationError.ActionFailed) {
+                Text(
+                    text = stringResource(R.string.conversation_action_failed),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             if (contact?.trustState == ContactTrustState.CHANGED) {
                 IdentityChangedBanner(contact.displayName, onAction)
             }
@@ -103,7 +114,11 @@ fun ConversationScreen(
                 onAction = onAction,
                 modifier = Modifier.weight(1f),
             )
-            Composer(state, onAction)
+            if (contact?.blocked == true) {
+                BlockedConversationBar(contact.displayName, onAction)
+            } else {
+                Composer(state, onAction)
+            }
         }
         AnimatedVisibility(
             visible = state.isAttachmentSheetVisible,
@@ -189,10 +204,53 @@ fun ConversationScreen(
                                 onAction(ConversationUiAction.OpenSafetyNumber)
                             },
                         )
+                        OverflowMenuItem(
+                            label = stringResource(R.string.conversation_update_invite),
+                            onClick = {
+                                onAction(ConversationUiAction.DismissOverflowMenu)
+                                onAction(ConversationUiAction.OpenAddContact)
+                            },
+                        )
+                        OverflowMenuItem(
+                            label =
+                                stringResource(
+                                    if (state.isMuted) {
+                                        R.string.conversation_menu_unmute
+                                    } else {
+                                        R.string.conversation_menu_mute
+                                    },
+                                ),
+                            onClick = { onAction(ConversationUiAction.ToggleMuted) },
+                        )
+                        OverflowMenuItem(
+                            label =
+                                stringResource(
+                                    if (contact?.blocked == true) {
+                                        R.string.conversation_menu_unblock
+                                    } else {
+                                        R.string.conversation_menu_block
+                                    },
+                                ),
+                            onClick = {
+                                onAction(
+                                    if (contact?.blocked == true) {
+                                        ConversationUiAction.Unblock
+                                    } else {
+                                        ConversationUiAction.RequestBlock
+                                    },
+                                )
+                            },
+                        )
+                        OverflowMenuItem(
+                            label = stringResource(R.string.conversation_menu_delete),
+                            color = MaterialTheme.colorScheme.error,
+                            onClick = { onAction(ConversationUiAction.RequestDelete) },
+                        )
                     }
                 }
             }
         }
+        ConversationActionDialogs(state, onAction)
     }
 }
 
@@ -722,7 +780,11 @@ private fun AttachmentCard(message: Message) {
             color = scheme.onPrimaryContainer.copy(alpha = 0.14f),
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("PDF", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    stringResource(R.string.conversation_file_type_pdf),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                )
             }
         }
         Column {
@@ -803,8 +865,8 @@ private fun Composer(
     ) {
         AnimatedVisibility(
             visible = state.replyTo != null,
-            enter = slideInVertically(spring(stiffness = Spring.StiffnessLow)) { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
+            enter = slideInVertically(tween(200)) { it } + fadeIn(tween(200)),
+            exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(200)),
         ) {
             state.replyTo?.let { reply ->
                 Surface(
@@ -922,6 +984,7 @@ private fun Composer(
 @Composable
 private fun OverflowMenuItem(
     label: String,
+    color: Color = MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit,
 ) {
     androidx.compose.foundation.layout.Box(
@@ -932,7 +995,97 @@ private fun OverflowMenuItem(
                 .clickableNoIndication(onClick)
                 .padding(horizontal = 12.dp, vertical = 12.dp),
     ) {
-        Text(label)
+        Text(label, color = color)
+    }
+}
+
+@Composable
+private fun BlockedConversationBar(
+    displayName: String,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.conversation_blocked_bar, displayName),
+                modifier = Modifier.weight(1f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            TextButton(onClick = { onAction(ConversationUiAction.Unblock) }) {
+                Text(stringResource(R.string.conversation_menu_unblock))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConversationActionDialogs(
+    state: ConversationUiState,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    val displayName = state.contact?.displayName.orEmpty()
+    if (state.isBlockConfirmationVisible) {
+        AlertDialog(
+            onDismissRequest = { onAction(ConversationUiAction.DismissBlockConfirmation) },
+            title = { Text(stringResource(R.string.conversation_block_title, displayName)) },
+            text = { Text(stringResource(R.string.conversation_block_body)) },
+            confirmButton = {
+                TextButton(onClick = { onAction(ConversationUiAction.ConfirmBlock) }) {
+                    Text(stringResource(R.string.conversation_block_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { onAction(ConversationUiAction.DismissBlockConfirmation) }) {
+                    Text(stringResource(R.string.conversation_cancel))
+                }
+            },
+        )
+    }
+    if (state.isDeleteConfirmationVisible) {
+        AlertDialog(
+            onDismissRequest = { onAction(ConversationUiAction.DismissDeleteConfirmation) },
+            title = { Text(stringResource(R.string.conversation_delete_title, displayName)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.conversation_delete_body))
+                    Row(
+                        modifier =
+                            Modifier.fillMaxWidth().clickable {
+                                onAction(
+                                    ConversationUiAction.SetRemoveContactOnDelete(!state.removeContactOnDelete),
+                                )
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = state.removeContactOnDelete,
+                            onCheckedChange = {
+                                onAction(ConversationUiAction.SetRemoveContactOnDelete(it))
+                            },
+                        )
+                        Text(stringResource(R.string.conversation_delete_remove_contact))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onAction(ConversationUiAction.ConfirmDelete) }) {
+                    Text(stringResource(R.string.conversation_menu_delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { onAction(ConversationUiAction.DismissDeleteConfirmation) }) {
+                    Text(stringResource(R.string.conversation_cancel))
+                }
+            },
+        )
     }
 }
 

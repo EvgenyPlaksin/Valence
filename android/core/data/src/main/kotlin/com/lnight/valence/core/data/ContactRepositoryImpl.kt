@@ -9,6 +9,7 @@ import com.lnight.valence.core.database.ContactDeliveryKeyUpdateResult
 import com.lnight.valence.core.database.ContactInsertResult
 import com.lnight.valence.core.database.ContactKeyStorage
 import com.lnight.valence.core.database.ContactSafetyNumberVerificationStoreResult
+import com.lnight.valence.core.database.ContactStoreMutationResult
 import com.lnight.valence.core.database.DatabaseOpenResult
 import com.lnight.valence.core.database.ImmutableBytes
 import com.lnight.valence.core.database.RegistrationState
@@ -23,6 +24,7 @@ import com.lnight.valence.core.model.ContactSafetyNumberResult
 import com.lnight.valence.core.model.ContactSafetyNumberVerificationResult
 import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.MailboxId
+import com.lnight.valence.core.model.repository.ContactMutationResult
 import com.lnight.valence.core.model.repository.ContactRepository
 import com.lnight.valence.core.model.repository.OutboundWorkScheduler
 import com.lnight.valence.core.model.repository.SessionRepository
@@ -64,6 +66,53 @@ internal class ContactRepositoryImpl
                     is DatabaseOpenResult.Opened -> result.database.contactStore.getContact(contactId)
                     is DatabaseOpenResult.OpenFailed -> throw result.cause
                     DatabaseOpenResult.PassphraseUnavailable -> error("Database passphrase unavailable")
+                }
+            }
+
+        override suspend fun setBlocked(
+            contactId: ContactId,
+            blocked: Boolean,
+        ): ContactMutationResult =
+            withContext(dispatchers.io) {
+                contactOperations.withContactLock(contactId) {
+                    when (val result = databaseProvider.open()) {
+                        is DatabaseOpenResult.Opened -> {
+                            when (result.database.contactStore.setBlocked(contactId, blocked)) {
+                                ContactStoreMutationResult.Updated -> ContactMutationResult.Updated
+                                ContactStoreMutationResult.NotFound -> ContactMutationResult.UnknownContact
+                            }
+                        }
+
+                        is DatabaseOpenResult.OpenFailed -> {
+                            throw result.cause
+                        }
+
+                        DatabaseOpenResult.PassphraseUnavailable -> {
+                            error("Database passphrase unavailable")
+                        }
+                    }
+                }
+            }
+
+        override suspend fun deleteContact(contactId: ContactId): ContactMutationResult =
+            withContext(dispatchers.io) {
+                contactOperations.withContactLock(contactId) {
+                    when (val result = databaseProvider.open()) {
+                        is DatabaseOpenResult.Opened -> {
+                            when (result.database.contactStore.deleteContact(contactId)) {
+                                ContactStoreMutationResult.Updated -> ContactMutationResult.Updated
+                                ContactStoreMutationResult.NotFound -> ContactMutationResult.UnknownContact
+                            }
+                        }
+
+                        is DatabaseOpenResult.OpenFailed -> {
+                            throw result.cause
+                        }
+
+                        DatabaseOpenResult.PassphraseUnavailable -> {
+                            error("Database passphrase unavailable")
+                        }
+                    }
                 }
             }
 

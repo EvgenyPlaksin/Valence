@@ -10,8 +10,10 @@ import com.lnight.valence.core.model.ThemeMode
 import com.lnight.valence.core.model.auth.AuthOperationResult
 import com.lnight.valence.features.settings.impl.domain.CanEnableAppLockUseCase
 import com.lnight.valence.features.settings.impl.domain.GetOwnInviteUseCase
+import com.lnight.valence.features.settings.impl.domain.ObserveBlockedContactsUseCase
 import com.lnight.valence.features.settings.impl.domain.ObservePreferencesUseCase
 import com.lnight.valence.features.settings.impl.domain.RotateDeliveryKeyUseCase
+import com.lnight.valence.features.settings.impl.domain.UnblockContactUseCase
 import com.lnight.valence.features.settings.impl.domain.UpdatePreferencesUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -33,6 +35,8 @@ class SettingsViewModel
         private val getOwnInvite: GetOwnInviteUseCase,
         private val rotateDeliveryKey: RotateDeliveryKeyUseCase,
         private val canEnableAppLock: CanEnableAppLockUseCase,
+        private val observeBlockedContacts: ObserveBlockedContactsUseCase,
+        private val unblockContact: UnblockContactUseCase,
     ) : ViewModel() {
         private val mutableUiState = MutableStateFlow(SettingsUiState())
         val uiState = mutableUiState.asStateFlow()
@@ -58,6 +62,15 @@ class SettingsViewModel
                             )
                         loadInvite(preferences.nickname)
                     }
+                viewModelScope.launch {
+                    observeBlockedContacts()
+                        .catch {
+                            mutableUiState.value =
+                                mutableUiState.value.copy(error = SettingsError.LoadFailed)
+                        }.collect { contacts ->
+                            mutableUiState.value = mutableUiState.value.copy(blockedContacts = contacts)
+                        }
+                }
             }
         }
 
@@ -79,6 +92,21 @@ class SettingsViewModel
 
         private fun handleSettingsAction(action: SettingsUiAction) {
             when (action) {
+                is SettingsUiAction.SetDynamicColor,
+                is SettingsUiAction.SelectAccent,
+                is SettingsUiAction.SelectTheme,
+                -> handleAppearanceAction(action)
+
+                is SettingsUiAction.SetAppLock,
+                is SettingsUiAction.SetAppLockTimeout,
+                -> handleAppLockAction(action)
+
+                else -> handleSecondarySettingsAction(action)
+            }
+        }
+
+        private fun handleAppearanceAction(action: SettingsUiAction) {
+            when (action) {
                 is SettingsUiAction.SetDynamicColor -> {
                     persistPreferences { it.copy(dynamicColor = action.enabled) }
                 }
@@ -91,6 +119,12 @@ class SettingsViewModel
                     persistPreferences { it.copy(themeMode = action.theme) }
                 }
 
+                else -> {}
+            }
+        }
+
+        private fun handleAppLockAction(action: SettingsUiAction) {
+            when (action) {
                 is SettingsUiAction.SetAppLock -> {
                     setAppLock(action.enabled)
                 }
@@ -101,6 +135,12 @@ class SettingsViewModel
                     }
                 }
 
+                else -> {}
+            }
+        }
+
+        private fun handleSecondarySettingsAction(action: SettingsUiAction) {
+            when (action) {
                 SettingsUiAction.ShowRotateConfirmation -> {
                     updateUiState { it.copy(isRotateConfirmationVisible = true) }
                 }
@@ -121,12 +161,33 @@ class SettingsViewModel
                     updateUiState { it.copy(isAboutVisible = false) }
                 }
 
+                SettingsUiAction.ShowBlockedContacts -> {
+                    updateUiState { it.copy(isBlockedContactsVisible = true) }
+                }
+
+                SettingsUiAction.DismissBlockedContacts -> {
+                    updateUiState { it.copy(isBlockedContactsVisible = false) }
+                }
+
+                is SettingsUiAction.UnblockContact -> {
+                    viewModelScope.launch {
+                        if (!unblockContact(action.contactId)) {
+                            updateUiState { it.copy(error = SettingsError.LoadFailed) }
+                        }
+                    }
+                }
+
                 SettingsUiAction.DismissError -> {
                     updateUiState { it.copy(error = null) }
                 }
 
                 is SettingsUiAction.Load,
                 is SettingsUiAction.UpdateNickname,
+                is SettingsUiAction.SetDynamicColor,
+                is SettingsUiAction.SelectAccent,
+                is SettingsUiAction.SelectTheme,
+                is SettingsUiAction.SetAppLock,
+                is SettingsUiAction.SetAppLockTimeout,
                 -> {}
             }
         }

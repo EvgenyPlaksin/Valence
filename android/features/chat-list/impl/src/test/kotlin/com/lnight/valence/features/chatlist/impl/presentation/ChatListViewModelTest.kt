@@ -2,19 +2,28 @@ package com.lnight.valence.features.chatlist.impl.presentation
 
 import androidx.lifecycle.ViewModelStore
 import com.lnight.valence.core.model.ConnectionState
+import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
+import com.lnight.valence.core.model.ContactImportResult
+import com.lnight.valence.core.model.ContactInvitePreviewResult
 import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.Conversation
 import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.ConversationSummary
+import com.lnight.valence.core.model.repository.ContactRepository
+import com.lnight.valence.core.model.repository.ConversationMutationResult
 import com.lnight.valence.core.model.repository.ConversationRepository
 import com.lnight.valence.core.model.repository.InboundConnectionController
 import com.lnight.valence.core.model.repository.UnknownSenderMessageRequestRepository
 import com.lnight.valence.features.chatlist.api.AddContactTab
+import com.lnight.valence.features.chatlist.impl.domain.DeleteChatUseCase
 import com.lnight.valence.features.chatlist.impl.domain.FilterChatListUseCase
 import com.lnight.valence.features.chatlist.impl.domain.ObserveChatListUseCase
 import com.lnight.valence.features.chatlist.impl.domain.ObserveConnectionStateUseCase
 import com.lnight.valence.features.chatlist.impl.domain.ObserveUnknownSenderRequestCountUseCase
+import com.lnight.valence.features.chatlist.impl.domain.SetChatBlockedUseCase
+import com.lnight.valence.features.chatlist.impl.domain.SetChatMutedUseCase
+import com.lnight.valence.features.chatlist.impl.domain.SetChatPinnedUseCase
 import com.lnight.valence.features.conversation.api.ConversationTransitionOrigin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -147,6 +156,23 @@ class ChatListViewModelTest {
             assertEquals(2, viewModel.uiState.value.unknownSenderRequestCount)
         }
 
+    @Test
+    fun `conversation action toggles pin state through repository`() =
+        runTest(dispatcher) {
+            val conversation = summary("Maya", false)
+            val repository = FakeConversationRepository(listOf(conversation))
+            val viewModel = viewModel(repository, FakeConnectionController())
+            viewModelStore.put("chat-list", viewModel)
+            advanceUntilIdle()
+
+            viewModel.onAction(ChatListUiAction.ShowConversationActions(conversation))
+            viewModel.onAction(ChatListUiAction.TogglePinned)
+            advanceUntilIdle()
+
+            assertEquals(conversation.conversationId to true, repository.lastPinnedUpdate)
+            assertEquals(null, viewModel.uiState.value.selectedConversation)
+        }
+
     private fun viewModel(
         repository: FakeConversationRepository,
         connectionController: FakeConnectionController,
@@ -156,6 +182,10 @@ class ChatListViewModelTest {
         ObserveConnectionStateUseCase(connectionController),
         FilterChatListUseCase(),
         ObserveUnknownSenderRequestCountUseCase(requestRepository),
+        SetChatPinnedUseCase(repository),
+        SetChatMutedUseCase(repository),
+        SetChatBlockedUseCase(FakeContactRepository()),
+        DeleteChatUseCase(repository, FakeContactRepository()),
     )
 
     private fun summary(
@@ -179,11 +209,21 @@ class ChatListViewModelTest {
     private class FakeConversationRepository(
         private val summaries: List<ConversationSummary>,
     ) : ConversationRepository {
+        var lastPinnedUpdate: Pair<ConversationId, Boolean>? = null
+
         override fun observeConversations(): Flow<List<Conversation>> = emptyFlow()
 
         override fun observeConversation(conversationId: ConversationId): Flow<Conversation?> = emptyFlow()
 
         override fun observeSummaries(): Flow<List<ConversationSummary>> = MutableStateFlow(summaries)
+
+        override suspend fun setPinned(
+            conversationId: ConversationId,
+            pinned: Boolean,
+        ): ConversationMutationResult {
+            lastPinnedUpdate = conversationId to pinned
+            return ConversationMutationResult.Updated
+        }
     }
 
     private class FakeConnectionController : InboundConnectionController {
@@ -199,5 +239,19 @@ class ChatListViewModelTest {
         val count = MutableStateFlow(0)
 
         override fun observeCount(): Flow<Int> = count
+    }
+
+    private class FakeContactRepository : ContactRepository {
+        override fun observeContacts(): Flow<List<Contact>> = emptyFlow()
+
+        override suspend fun findContact(contactId: ContactId): Contact? = null
+
+        override suspend fun previewInvite(invite: String): ContactInvitePreviewResult =
+            ContactInvitePreviewResult.InvalidInvite
+
+        override suspend fun importInvite(
+            invite: String,
+            displayNameOverride: String?,
+        ): ContactImportResult = ContactImportResult.InvalidInvite
     }
 }

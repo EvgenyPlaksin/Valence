@@ -5,10 +5,14 @@ import androidx.lifecycle.viewModelScope
 import com.lnight.valence.core.model.ConnectionState
 import com.lnight.valence.core.model.ConversationSummary
 import com.lnight.valence.features.chatlist.api.AddContactTab
+import com.lnight.valence.features.chatlist.impl.domain.DeleteChatUseCase
 import com.lnight.valence.features.chatlist.impl.domain.FilterChatListUseCase
 import com.lnight.valence.features.chatlist.impl.domain.ObserveChatListUseCase
 import com.lnight.valence.features.chatlist.impl.domain.ObserveConnectionStateUseCase
 import com.lnight.valence.features.chatlist.impl.domain.ObserveUnknownSenderRequestCountUseCase
+import com.lnight.valence.features.chatlist.impl.domain.SetChatBlockedUseCase
+import com.lnight.valence.features.chatlist.impl.domain.SetChatMutedUseCase
+import com.lnight.valence.features.chatlist.impl.domain.SetChatPinnedUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +33,10 @@ class ChatListViewModel
         private val observeConnectionState: ObserveConnectionStateUseCase,
         private val filterChatList: FilterChatListUseCase,
         private val observeUnknownSenderRequestCount: ObserveUnknownSenderRequestCountUseCase,
+        private val setChatPinned: SetChatPinnedUseCase,
+        private val setChatMuted: SetChatMutedUseCase,
+        private val setChatBlocked: SetChatBlockedUseCase,
+        private val deleteChat: DeleteChatUseCase,
     ) : ViewModel() {
         private val mutableUiState = MutableStateFlow(ChatListUiState())
         val uiState = mutableUiState.asStateFlow()
@@ -95,43 +103,142 @@ class ChatListViewModel
 
         fun onAction(action: ChatListUiAction) {
             when (action) {
-                ChatListUiAction.ToggleSearch -> {
-                    toggleSearch()
-                }
+                ChatListUiAction.ToggleSearch -> toggleSearch()
+                is ChatListUiAction.UpdateSearchQuery -> updateSearchQuery(action.value)
+                ChatListUiAction.CloseSearch -> closeSearch()
+                ChatListUiAction.ToggleFab -> toggleFab()
+                is ChatListUiAction.AddContact -> openAddContact(action)
+                ChatListUiAction.OpenSettings -> openSettings()
+                is ChatListUiAction.OpenConversation -> openConversation(action)
+                ChatListUiAction.DismissError -> updateState { it.copy(error = null) }
+                else -> handleConversationAction(action)
+            }
+        }
 
-                is ChatListUiAction.UpdateSearchQuery -> {
-                    updateSearchQuery(action.value)
-                }
+        private fun toggleFab() {
+            mutableUiState.value =
+                mutableUiState.value.copy(isFabExpanded = !mutableUiState.value.isFabExpanded)
+        }
 
-                ChatListUiAction.CloseSearch -> {
-                    closeSearch()
-                }
+        private fun openAddContact(action: ChatListUiAction.AddContact) {
+            mutableUiState.value = mutableUiState.value.copy(isFabExpanded = false)
+            viewModelScope.launch { eventChannel.send(ChatListUiEvent.OpenAddContact(action.tab)) }
+        }
 
-                ChatListUiAction.ToggleFab -> {
+        private fun openSettings() {
+            viewModelScope.launch { eventChannel.send(ChatListUiEvent.OpenSettings) }
+        }
+
+        private fun openConversation(action: ChatListUiAction.OpenConversation) {
+            viewModelScope.launch {
+                eventChannel.send(
+                    ChatListUiEvent.OpenConversation(action.contactId, action.transitionOrigin),
+                )
+            }
+        }
+
+        private fun handleConversationAction(action: ChatListUiAction) {
+            when (action) {
+                is ChatListUiAction.ShowConversationActions -> {
                     mutableUiState.value =
-                        mutableUiState.value.copy(isFabExpanded = !mutableUiState.value.isFabExpanded)
+                        mutableUiState.value.copy(
+                            selectedConversation = action.conversation,
+                            isConversationActionsVisible = true,
+                            isBlockConfirmationVisible = false,
+                            isDeleteConfirmationVisible = false,
+                            removeContactOnDelete = false,
+                        )
                 }
 
-                is ChatListUiAction.AddContact -> {
-                    mutableUiState.value = mutableUiState.value.copy(isFabExpanded = false)
-                    viewModelScope.launch { eventChannel.send(ChatListUiEvent.OpenAddContact(action.tab)) }
+                ChatListUiAction.DismissConversationActions -> {
+                    updateState { it.copy(isConversationActionsVisible = false) }
                 }
 
-                ChatListUiAction.OpenSettings -> {
-                    viewModelScope.launch { eventChannel.send(ChatListUiEvent.OpenSettings) }
+                ChatListUiAction.TogglePinned -> {
+                    updateSelectedConversation { selected ->
+                        setChatPinned(selected.conversationId, !selected.pinned)
+                    }
                 }
 
-                is ChatListUiAction.OpenConversation -> {
-                    viewModelScope.launch {
-                        eventChannel.send(
-                            ChatListUiEvent.OpenConversation(action.contactId, action.transitionOrigin),
+                ChatListUiAction.ToggleMuted -> {
+                    updateSelectedConversation { selected ->
+                        setChatMuted(selected.conversationId, !selected.isMuted)
+                    }
+                }
+
+                ChatListUiAction.RequestBlock,
+                ChatListUiAction.DismissBlockConfirmation,
+                ChatListUiAction.ConfirmBlock,
+                ChatListUiAction.Unblock,
+                -> {
+                    handleBlockAction(action)
+                }
+
+                ChatListUiAction.RequestDelete,
+                ChatListUiAction.DismissDeleteConfirmation,
+                is ChatListUiAction.SetRemoveContactOnDelete,
+                ChatListUiAction.ConfirmDelete,
+                -> {
+                    handleDeleteAction(action)
+                }
+
+                else -> {}
+            }
+        }
+
+        private fun handleBlockAction(action: ChatListUiAction) {
+            when (action) {
+                ChatListUiAction.RequestBlock -> {
+                    updateState {
+                        it.copy(isConversationActionsVisible = false, isBlockConfirmationVisible = true)
+                    }
+                }
+
+                ChatListUiAction.DismissBlockConfirmation -> {
+                    updateState { it.copy(isBlockConfirmationVisible = false) }
+                }
+
+                ChatListUiAction.ConfirmBlock -> {
+                    updateSelectedConversation { selected ->
+                        setChatBlocked(selected.contactId, true)
+                    }
+                }
+
+                ChatListUiAction.Unblock -> {
+                    updateSelectedConversation { selected ->
+                        setChatBlocked(selected.contactId, false)
+                    }
+                }
+
+                else -> {}
+            }
+        }
+
+        private fun handleDeleteAction(action: ChatListUiAction) {
+            when (action) {
+                ChatListUiAction.RequestDelete -> {
+                    updateState {
+                        it.copy(
+                            isConversationActionsVisible = false,
+                            isDeleteConfirmationVisible = true,
+                            removeContactOnDelete = false,
                         )
                     }
                 }
 
-                ChatListUiAction.DismissError -> {
-                    mutableUiState.value = mutableUiState.value.copy(error = null)
+                ChatListUiAction.DismissDeleteConfirmation -> {
+                    updateState { it.copy(isDeleteConfirmationVisible = false) }
                 }
+
+                is ChatListUiAction.SetRemoveContactOnDelete -> {
+                    updateState { it.copy(removeContactOnDelete = action.remove) }
+                }
+
+                ChatListUiAction.ConfirmDelete -> {
+                    deleteSelectedConversation()
+                }
+
+                else -> {}
             }
         }
 
@@ -158,5 +265,52 @@ class ChatListViewModel
                     pinnedConversations = filtered.filter(ConversationSummary::pinned),
                     recentConversations = filtered.filterNot(ConversationSummary::pinned),
                 )
+        }
+
+        private fun updateState(transform: (ChatListUiState) -> ChatListUiState) {
+            mutableUiState.value = transform(mutableUiState.value)
+        }
+
+        private fun updateSelectedConversation(update: suspend (ConversationSummary) -> Boolean) {
+            val selected = mutableUiState.value.selectedConversation ?: return
+            viewModelScope.launch {
+                if (update(selected)) {
+                    updateState {
+                        it.copy(
+                            selectedConversation = null,
+                            isConversationActionsVisible = false,
+                            isBlockConfirmationVisible = false,
+                            isDeleteConfirmationVisible = false,
+                        )
+                    }
+                } else {
+                    updateState { it.copy(error = ChatListError.ActionFailed) }
+                }
+            }
+        }
+
+        private fun deleteSelectedConversation() {
+            val state = mutableUiState.value
+            val selected = state.selectedConversation ?: return
+            viewModelScope.launch {
+                if (
+                    deleteChat(
+                        selected.conversationId,
+                        selected.contactId,
+                        state.removeContactOnDelete,
+                    )
+                ) {
+                    updateState {
+                        it.copy(
+                            selectedConversation = null,
+                            isConversationActionsVisible = false,
+                            isDeleteConfirmationVisible = false,
+                            removeContactOnDelete = false,
+                        )
+                    }
+                } else {
+                    updateState { it.copy(error = ChatListError.ActionFailed) }
+                }
+            }
         }
     }

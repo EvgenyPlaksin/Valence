@@ -383,6 +383,8 @@ private class Operation(
 
                     InboundCommitResult.IdentityChanged -> SignalStateCommitResult.IdentityChanged
 
+                    InboundCommitResult.NotBlocked -> SignalStateCommitResult.NotBlocked
+
                     InboundCommitResult.UnknownContact,
                     InboundCommitResult.MissingConsumedPreKey,
                     -> SignalStateCommitResult.KeyMaterialUnavailable

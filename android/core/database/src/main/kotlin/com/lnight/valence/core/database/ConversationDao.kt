@@ -25,6 +25,7 @@ internal interface ConversationDao {
                conversation.unread_count AS unreadCount,
                conversation.pinned AS pinned,
                conversation.muted_until AS mutedUntilMillis,
+               contact.blocked AS isBlocked,
                EXISTS (
                    SELECT 1
                    FROM message AS queued_message
@@ -79,6 +80,21 @@ internal interface ConversationDao {
 
     @Update
     suspend fun updateConversation(entity: ConversationEntity)
+
+    @Query("UPDATE conversation SET pinned = :pinned WHERE conversation_id = :conversationId")
+    suspend fun setPinned(
+        conversationId: String,
+        pinned: Boolean,
+    ): Int
+
+    @Query("UPDATE conversation SET muted_until = :mutedUntilMillis WHERE conversation_id = :conversationId")
+    suspend fun setMutedUntil(
+        conversationId: String,
+        mutedUntilMillis: Long?,
+    ): Int
+
+    @Query("UPDATE conversation SET unread_count = 0 WHERE conversation_id = :conversationId")
+    suspend fun clearUnreadCount(conversationId: String): Int
 
     @Query(
         """

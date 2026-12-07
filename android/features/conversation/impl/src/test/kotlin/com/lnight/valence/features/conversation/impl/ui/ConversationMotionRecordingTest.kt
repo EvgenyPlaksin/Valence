@@ -92,7 +92,7 @@ class ConversationMotionRecordingTest {
 
         composeRule.onRoot().recordRoboVideo(
             composeRule = composeRule,
-            filePath = "build/outputs/roborazzi/conversation_swipe_reply.gif",
+            filePath = "build/outputs/roborazzi/conversation_reply_bar.gif",
             videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
         ) {
             val message = composeRule.onNodeWithText("Morning! Did you get a chance to look at the relay design?")

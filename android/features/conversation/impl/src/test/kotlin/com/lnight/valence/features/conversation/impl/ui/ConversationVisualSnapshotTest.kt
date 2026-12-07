@@ -207,7 +207,7 @@ class ConversationVisualSnapshotTest {
     }
 
     @Test
-    fun overflowMenuDismissesOnOutsideTapAndShowsOnlyImplementedActions() {
+    fun overflowMenuDismissesOnOutsideTapAndShowsAvailableActions() {
         val state = mutableStateOf(restingState().copy(isOverflowMenuVisible = true))
         composeRule.setContent {
             SnapshotTheme(false) {
@@ -224,14 +224,48 @@ class ConversationVisualSnapshotTest {
         }
 
         composeRule.onNodeWithText("Verify safety number").assertExists()
-        composeRule.onAllNodesWithText("Mute notifications").assertCountEquals(0)
-        composeRule.onAllNodesWithText("Disappearing messages").assertCountEquals(0)
+        composeRule.onNodeWithText("Update Invite").assertExists()
+        composeRule.onNodeWithText("Mute").assertExists()
+        composeRule.onNodeWithText("Block").assertExists()
+        composeRule.onNodeWithText("Delete chat").assertExists()
         composeRule.onRoot().captureRoboImage(snapshotPath("conversation/overflow_light.png"))
 
         composeRule.onNodeWithTag("conversation-overflow-dismiss-overlay").performClick()
 
         composeRule.onAllNodesWithText("Verify safety number").assertCountEquals(0)
     }
+
+    @Test
+    fun blockedConversationBarRendersInLightTheme() =
+        captureConversation(
+            restingState().copy(contact = restingState().contact?.copy(blocked = true)),
+            false,
+            "conversation/blocked_light.png",
+        )
+
+    @Test
+    fun blockedConversationBarRendersInDarkTheme() =
+        captureConversation(
+            restingState().copy(contact = restingState().contact?.copy(blocked = true)),
+            true,
+            "conversation/blocked_dark.png",
+        )
+
+    @Test
+    fun blockConfirmationDialogRendersInLightTheme() =
+        captureConversation(
+            restingState().copy(isBlockConfirmationVisible = true),
+            false,
+            "conversation/block-confirmation_light.png",
+        )
+
+    @Test
+    fun deleteConfirmationDialogWithContactCheckboxRendersInLightTheme() =
+        captureConversation(
+            restingState().copy(isDeleteConfirmationVisible = true),
+            false,
+            "conversation/delete-confirmation_light.png",
+        )
 
     @Test
     fun safetyInstructionsUseUnambiguousWording() {

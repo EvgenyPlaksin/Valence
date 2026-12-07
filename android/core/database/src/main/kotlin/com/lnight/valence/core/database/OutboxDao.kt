@@ -158,4 +158,26 @@ internal interface OutboxDao {
 
     @Query("DELETE FROM outbox WHERE message_id IN (:messageIds)")
     suspend fun deleteOutboxMessages(messageIds: List<String>): Int
+
+    @Transaction
+    suspend fun failAndDeleteForContact(
+        contactId: String,
+        failedStatus: Int = 4,
+    ): Int {
+        val messageIds = getOutboxMessageIdsForContact(contactId)
+        if (messageIds.isEmpty()) return 0
+        markMessagesFailed(messageIds, failedStatus)
+        return deleteOutboxMessages(messageIds)
+    }
+
+    @Query(
+        """
+        SELECT outbox.message_id
+        FROM outbox
+        INNER JOIN message ON message.message_id = outbox.message_id
+        INNER JOIN conversation ON conversation.conversation_id = message.conversation_id
+        WHERE conversation.contact_id = :contactId
+        """,
+    )
+    suspend fun getOutboxMessageIdsForContact(contactId: String): List<String>
 }

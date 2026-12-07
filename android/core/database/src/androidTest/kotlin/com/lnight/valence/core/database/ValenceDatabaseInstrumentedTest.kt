@@ -419,6 +419,14 @@ class ValenceDatabaseInstrumentedTest {
                     assertEquals(0, cursor.getInt(5))
                 }
             versionSeven.close()
+            val versionEight = helper.runMigrationsAndValidate(name, 8, true, MIGRATION_7_8)
+            versionEight
+                .query("SELECT blocked FROM contact WHERE contact_id = 'c1'")
+                .use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(0, cursor.getInt(0))
+                }
+            versionEight.close()
             context.deleteDatabase(name)
         }
 
@@ -1147,6 +1155,234 @@ class ValenceDatabaseInstrumentedTest {
 
                 assertNull(db.conversationStore.observeConversation(ConversationId("conv1")).first())
                 assertNull(db.messageStore.getMessage(MessageId("m1")))
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun blockingFailsAndRemovesQueuedOutboxWithoutDeletingConversation() =
+        runBlocking {
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            try {
+                setupContactAndConversation(db)
+                val message =
+                    Message(
+                        id = MessageId("m-blocked"),
+                        conversationId = ConversationId("conv1"),
+                        direction = MessageDirection.Outbound,
+                        status = MessageStatus.Pending,
+                        kind = MessageKind.Text,
+                        body = "queued",
+                        replyToId = null,
+                        sentAtMillis = 1000L,
+                        serverSeq = null,
+                        serverTsMillis = null,
+                        receivedAtMillis = null,
+                        createdAtMillis = 1000L,
+                    )
+                db.messageStore.enqueue(ContactId("c1"), message)
+
+                assertEquals(ContactStoreMutationResult.Updated, db.contactStore.setBlocked(ContactId("c1"), true))
+
+                assertEquals(MessageStatus.Failed, db.messageStore.getMessage(message.id)?.status)
+                assertTrue(db.outboxStore.dueItems(1000L).isEmpty())
+                assertTrue(
+                    db.contactStore
+                        .observeContacts()
+                        .first()
+                        .single()
+                        .blocked,
+                )
+                assertNotNull(db.conversationStore.observeConversation(ConversationId("conv1")).first())
+
+                assertEquals(ContactStoreMutationResult.Updated, db.contactStore.setBlocked(ContactId("c1"), false))
+                assertTrue(db.outboxStore.dueItems(1000L).isEmpty())
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun markingConversationReadClearsUnreadAndLocalInboundStatuses() =
+        runBlocking {
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            try {
+                setupContactAndConversation(db)
+                val roomDb = (db as ValenceDatabaseImpl).roomDatabase
+                roomDb.messageDao().insertMessage(
+                    MessageEntity(
+                        messageId = "m-inbound-read",
+                        conversationId = "conv1",
+                        direction = MessageDirection.Inbound.ordinal,
+                        status = MessageStatus.Delivered.ordinal,
+                        kind = MessageKind.Text.ordinal,
+                        body = "incoming",
+                        replyToId = null,
+                        sentAtMillis = 1000L,
+                        serverSeq = 1L,
+                        serverTsMillis = 1000L,
+                        receivedAtMillis = 1000L,
+                        createdAtMillis = 1000L,
+                    ),
+                )
+                roomDb.conversationDao().updateSummary("conv1", "m-inbound-read", 1000L, 1)
+
+                assertTrue(db.messageStore.markConversationRead(ConversationId("conv1")))
+
+                assertEquals(
+                    0,
+                    db.conversationStore
+                        .observeConversation(ConversationId("conv1"))
+                        .first()
+                        ?.unreadCount,
+                )
+                assertEquals(MessageStatus.Read.ordinal, roomDb.messageDao().getMessage("m-inbound-read")?.status)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun blockedInboundCommitAdvancesSessionConsumesPreKeysAndStoresNoMessage() =
+        runBlocking {
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            try {
+                setupContactAndConversation(db)
+                db.contactStore.setBlocked(ContactId("c1"), true)
+                db.keyStore.putOneTimePreKeys(
+                    listOf(
+                        OneTimePreKeyStorage(
+                            preKeyId = 51,
+                            publicKey = ImmutableBytes(byteArrayOf(1)),
+                            wrappedPrivateKey = ImmutableBytes(byteArrayOf(2)),
+                            wrapIv = ImmutableBytes(byteArrayOf(3)),
+                            uploaded = true,
+                        ),
+                    ),
+                )
+                db.keyStore.putOneTimeKyberPreKeys(
+                    listOf(
+                        KyberPreKeyStorage(
+                            preKeyId = 52,
+                            publicKey = ImmutableBytes(byteArrayOf(4)),
+                            wrappedPrivateKey = ImmutableBytes(byteArrayOf(5)),
+                            wrapIv = ImmutableBytes(byteArrayOf(6)),
+                            signature = ImmutableBytes(byteArrayOf(7)),
+                            role = KyberPreKeyRole.OneTime,
+                            uploaded = true,
+                            createdAtMillis = 1000L,
+                            retiredAtMillis = null,
+                        ),
+                    ),
+                )
+                val commit =
+                    InboundMessageCommit(
+                        serverSeq = 1L,
+                        serverTsMillis = 1000L,
+                        contactId = ContactId("c1"),
+                        identityKey = ImmutableBytes(byteArrayOf(1)),
+                        expectedSessionRevision = null,
+                        session =
+                            SignalSessionStorage(
+                                contactId = ContactId("c1"),
+                                recordBlob = ImmutableBytes(byteArrayOf(8, 8)),
+                                recordIv = ImmutableBytes(byteArrayOf(9, 9)),
+                                recordVersion = 1,
+                                updatedAtMillis = 1000L,
+                            ),
+                        message = null,
+                        disposition = InboundDisposition.Blocked,
+                        consumedOneTimePreKeyId = 51,
+                        consumedOneTimeKyberPreKeyId = 52,
+                        committedAtMillis = 1000L,
+                    )
+
+                val result = db.messageStore.commitInbound(commit)
+
+                assertEquals(
+                    InboundCommitResult.Committed(InboundDisposition.Blocked, 1L),
+                    result,
+                )
+                assertNotNull(db.sessionStore.getSession(ContactId("c1")))
+                assertNull(db.keyStore.getOneTimePreKey(51))
+                assertNull(db.keyStore.getKyberPreKey(52))
+                assertTrue(
+                    db.messageStore
+                        .observeMessages(ConversationId("conv1"))
+                        .first()
+                        .isEmpty(),
+                )
+                assertEquals(
+                    0,
+                    db.conversationStore
+                        .observeConversation(ConversationId("conv1"))
+                        .first()
+                        ?.unreadCount,
+                )
+                assertTrue(db.inboundStore.isSettled(1L))
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun blockedIdentityChangeSettlesWithoutChangingTrustOrQuarantining() =
+        runBlocking {
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            try {
+                setupContactAndConversation(db)
+                db.contactStore.setBlocked(ContactId("c1"), true)
+
+                val result =
+                    db.inboundStore.recordBlockedDisposition(
+                        contactId = ContactId("c1"),
+                        serverSeq = 1L,
+                        createdAtMillis = 1000L,
+                    )
+
+                assertEquals(InboundDispositionResult.Settled(1L), result)
+                assertEquals(ContactTrustState.PENDING_TOFU, db.contactStore.getContact(ContactId("c1"))?.trustState)
+                assertTrue(db.inboundStore.isSettled(1L))
+                assertEquals(0, db.inboundStore.observeUnknownSenderCount().first())
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun deletingConversationPreservesContactWhileClearingItsHistory() =
+        runBlocking {
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            try {
+                setupContactAndConversation(db)
+                val message =
+                    Message(
+                        id = MessageId("m-delete-chat"),
+                        conversationId = ConversationId("conv1"),
+                        direction = MessageDirection.Outbound,
+                        status = MessageStatus.Pending,
+                        kind = MessageKind.Text,
+                        body = "history",
+                        replyToId = null,
+                        sentAtMillis = 1000L,
+                        serverSeq = null,
+                        serverTsMillis = null,
+                        receivedAtMillis = null,
+                        createdAtMillis = 1000L,
+                    )
+                db.messageStore.enqueue(ContactId("c1"), message)
+
+                assertEquals(
+                    ConversationStoreMutationResult.Updated,
+                    db.conversationStore.deleteConversation(ConversationId("conv1")),
+                )
+
+                assertNotNull(db.contactStore.getContact(ContactId("c1")))
+                assertNull(db.conversationStore.observeConversation(ConversationId("conv1")).first())
+                assertNull(db.messageStore.getMessage(message.id))
+                assertTrue(db.outboxStore.dueItems(1000L).isEmpty())
             } finally {
                 db.close()
             }

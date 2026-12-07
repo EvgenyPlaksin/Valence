@@ -18,4 +18,22 @@ interface LocalConversationStore {
     fun observeSummaries(): Flow<List<ConversationSummary>>
 
     suspend fun putConversation(conversation: Conversation)
+
+    suspend fun setPinned(
+        conversationId: ConversationId,
+        pinned: Boolean,
+    ): ConversationStoreMutationResult = ConversationStoreMutationResult.NotFound
+
+    suspend fun setMutedUntil(
+        conversationId: ConversationId,
+        mutedUntilMillis: Long?,
+    ): ConversationStoreMutationResult = ConversationStoreMutationResult.NotFound
+
+    suspend fun deleteConversation(conversationId: ConversationId): ConversationStoreMutationResult =
+        ConversationStoreMutationResult.NotFound
+}
+
+enum class ConversationStoreMutationResult {
+    Updated,
+    NotFound,
 }

@@ -70,7 +70,9 @@ internal class ValenceDatabaseImpl(
         )
     override val conversationStore: LocalConversationStore =
         ConversationStoreImpl(
+            roomDatabase,
             roomDatabase.conversationDao(),
+            roomDatabase.messageDao(),
             conversationMapper,
             ConversationSummaryMapper(ContactEntityMapper()),
         )
@@ -842,10 +844,32 @@ internal class ContactStoreImpl(
                 )
             }
         }
+
+    override suspend fun setBlocked(
+        contactId: ContactId,
+        blocked: Boolean,
+    ): ContactStoreMutationResult =
+        roomDatabase.withTransaction {
+            val contact = dao.getContact(contactId.value) ?: return@withTransaction ContactStoreMutationResult.NotFound
+            dao.setBlocked(contactId.value, blocked)
+            if (blocked || contact.blocked == 1) {
+                outboxDao.failAndDeleteForContact(contactId.value)
+            }
+            ContactStoreMutationResult.Updated
+        }
+
+    override suspend fun deleteContact(contactId: ContactId): ContactStoreMutationResult =
+        roomDatabase.withTransaction {
+            if (dao.getContact(contactId.value) == null) return@withTransaction ContactStoreMutationResult.NotFound
+            dao.deleteContact(contactId.value)
+            ContactStoreMutationResult.Updated
+        }
 }
 
 internal class ConversationStoreImpl(
+    private val roomDatabase: RoomValenceDatabase,
     private val dao: ConversationDao,
+    private val messageDao: MessageDao,
     private val mapper: ConversationEntityMapper,
     private val summaryMapper: ConversationSummaryMapper,
 ) : LocalConversationStore {
@@ -866,6 +890,35 @@ internal class ConversationStoreImpl(
     override suspend fun putConversation(conversation: Conversation) {
         dao.insertConversation(mapper.toEntity(conversation))
     }
+
+    override suspend fun setPinned(
+        conversationId: ConversationId,
+        pinned: Boolean,
+    ): ConversationStoreMutationResult =
+        if (dao.setPinned(conversationId.value, pinned) == 1) {
+            ConversationStoreMutationResult.Updated
+        } else {
+            ConversationStoreMutationResult.NotFound
+        }
+
+    override suspend fun setMutedUntil(
+        conversationId: ConversationId,
+        mutedUntilMillis: Long?,
+    ): ConversationStoreMutationResult =
+        if (dao.setMutedUntil(conversationId.value, mutedUntilMillis) == 1) {
+            ConversationStoreMutationResult.Updated
+        } else {
+            ConversationStoreMutationResult.NotFound
+        }
+
+    override suspend fun deleteConversation(conversationId: ConversationId): ConversationStoreMutationResult =
+        roomDatabase.withTransaction {
+            if (dao.deleteConversation(conversationId.value) == 1) {
+                ConversationStoreMutationResult.Updated
+            } else {
+                ConversationStoreMutationResult.NotFound
+            }
+        }
 }
 
 internal class MessageStoreImpl(
@@ -884,6 +937,9 @@ internal class MessageStoreImpl(
             val contact =
                 roomDatabase.contactDao().getContact(contactId.value)
                     ?: return@withTransaction MessageEnqueueResult.Failed(MessageEnqueueFailure.UnknownContact)
+            if (contact.blocked == 1) {
+                return@withTransaction MessageEnqueueResult.Failed(MessageEnqueueFailure.BlockedContact)
+            }
             if (roomDatabase.messageDao().getMessage(message.id.value) != null) {
                 return@withTransaction MessageEnqueueResult.Failed(MessageEnqueueFailure.Persistence)
             }
@@ -959,6 +1015,13 @@ internal class MessageStoreImpl(
             if (message.status != MessageStatus.Failed.ordinal) {
                 return@withTransaction MessageRetryResult.NotFailed
             }
+            val conversation =
+                roomDatabase.conversationDao().getConversation(message.conversationId)
+                    ?: return@withTransaction MessageRetryResult.PersistenceFailure
+            val contact =
+                roomDatabase.contactDao().getContact(conversation.contactId)
+                    ?: return@withTransaction MessageRetryResult.PersistenceFailure
+            if (contact.blocked == 1) return@withTransaction MessageRetryResult.BlockedContact
             val updated =
                 messageDao.retryFailedMessage(
                     messageId = messageId.value,
@@ -980,6 +1043,20 @@ internal class MessageStoreImpl(
             MessageRetryResult.Retried(
                 messageMapper.toDomain(message.copy(status = MessageStatus.Pending.ordinal)),
             )
+        }
+
+    override suspend fun markConversationRead(conversationId: ConversationId): Boolean =
+        roomDatabase.withTransaction {
+            if (roomDatabase.conversationDao().getConversation(conversationId.value) == null) {
+                return@withTransaction false
+            }
+            roomDatabase.conversationDao().clearUnreadCount(conversationId.value)
+            roomDatabase.messageDao().markInboundRead(
+                conversationId = conversationId.value,
+                inboundDirection = MessageDirection.Inbound.ordinal,
+                readStatus = MessageStatus.Read.ordinal,
+            )
+            true
         }
 
     @Suppress("LongMethod", "CyclomaticComplexMethod", "ComplexCondition")
@@ -1008,11 +1085,15 @@ internal class MessageStoreImpl(
             val contact =
                 roomDatabase.contactDao().getContact(commit.contactId.value)
                     ?: return@withTransaction InboundCommitResult.UnknownContact
-            if (contact.trustState == ContactTrustState.CHANGED.ordinal) {
+            val blocked = contact.blocked == 1
+            if (commit.disposition == InboundDisposition.Blocked && !blocked) {
+                return@withTransaction InboundCommitResult.NotBlocked
+            }
+            if (!blocked && contact.trustState == ContactTrustState.CHANGED.ordinal) {
                 return@withTransaction InboundCommitResult.IdentityChanged
             }
             val pinnedIdentity = contact.identityKey
-            if (pinnedIdentity != null && !pinnedIdentity.contentEquals(commit.identityKey.copyBytes())) {
+            if (!blocked && pinnedIdentity != null && !pinnedIdentity.contentEquals(commit.identityKey.copyBytes())) {
                 return@withTransaction InboundCommitResult.IdentityChanged
             }
             val storedSession = roomDatabase.sessionDao().getSession(commit.contactId.value)
@@ -1038,12 +1119,16 @@ internal class MessageStoreImpl(
             val duplicateMessage =
                 commit.message?.let { roomDatabase.messageDao().getMessage(it.id.value) != null } == true
             val disposition =
-                if (duplicateMessage) InboundDisposition.Duplicate else commit.disposition
+                when {
+                    blocked -> InboundDisposition.Blocked
+                    duplicateMessage -> InboundDisposition.Duplicate
+                    else -> commit.disposition
+                }
             if (replayingQuarantined) {
                 inboundDao.deleteDisposition(commit.serverSeq)
             }
             check(updateSessionForInbound(commit)) { "Session revision changed during inbound transaction" }
-            if (pinnedIdentity == null) {
+            if (pinnedIdentity == null && !blocked) {
                 check(
                     roomDatabase.contactDao().pinFirstIdentity(
                         contactId = commit.contactId.value,
@@ -1062,7 +1147,7 @@ internal class MessageStoreImpl(
                 }
             }
 
-            val message = commit.message
+            val message = if (blocked) null else commit.message
             if (message != null && !duplicateMessage) {
                 val conversationDao = roomDatabase.conversationDao()
                 var conversation = conversationDao.getConversationByContactId(commit.contactId.value)

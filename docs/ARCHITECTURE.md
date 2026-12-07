@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1.23 |
+| **Status** | Draft v1.24 |
 | **Scope** | System contracts, module boundaries, data design, concurrency model |
 | **Out of scope** | Application code, UI design, push-notification vendor integration |
 | **Audience** | Maintainers, security reviewers, contributors |
@@ -167,6 +167,8 @@ The server is restricted to the following operations on message traffic:
 
 
 **Anonymous sends.** Sending over the authenticated socket would identify the sender through its JWT, so sends never use it. A send is `POST /v1/messages/{to}` with the recipient's delivery key in `X-Delivery-Key`, over a connection carrying no account credential. The server compares the SHA-256 of the presented key with the stored hash in constant time. The recipient generates the delivery key, registers its hash, and gives the key to contacts in the invite link or QR code. On rotation, the client registers the new key hash with JWT-authenticated `PUT /v1/keys/delivery`, then sends the new key to each contact in an ordinary encrypted message. The endpoint accepts protocol versions N and N-1, replaces the hash immediately, and returns an empty `204`, including on a retry of the same update. It accepts only the canonical unpadded Base64URL encoding of a 32-byte SHA-256 hash. The raw delivery key is never sent to or stored by the server. A leaked delivery key lets third parties enqueue messages up to the quotas, but never read anything, and rotation invalidates it. Prekey fetches use the same mechanism.
+
+**Contact blocking.** Blocking is currently a local receive/display policy. The client silently settles messages from a blocked contact after decryption, preserving the advanced session and consumed one-time prekeys without storing plaintext, changing conversation state, or surfacing identity-change alerts. The relay cannot identify a blocked sender and continues accepting messages sent with the recipient's current delivery key. A server-side `401` cutoff therefore requires rotating that delivery key, which makes existing contacts' invites stale, until v1.1 encrypted delivery-key rotation notices can update contacts automatically.
 
 ### 1.7 Threat Model: What the Server Can Observe
 
@@ -752,6 +754,7 @@ CREATE TABLE contact (
     delivery_key_revision INTEGER NOT NULL DEFAULT 0,
     trust_state        INTEGER NOT NULL DEFAULT 0,
     safety_number_hash BLOB,
+    blocked            INTEGER NOT NULL DEFAULT 0,
     created_at         INTEGER NOT NULL
 );
 
@@ -851,6 +854,10 @@ Schema version 4 makes `contact.identity_key` nullable and adds `pending_identit
 Schema version 5 adds `contact.delivery_key_revision`, incremented atomically whenever a contact's delivery key changes, including invite re-import. Migration `4 → 5` also adds the unique index on `conversation.contact_id` and rebuilds `outbox` with the expanded state constraint. It preserves all existing rows and initializes the revision to 0. `outbox.state` is `0 = READY`, `1 = PAUSED_DELIVERY_KEY`, or `2 = PAUSED_IDENTITY_CHANGED`.
 
 Schema version 6 adds `signal_session.session_revision`, separate from `record_version`, and the durable `inbound_disposition` and bounded `quarantined_inbound` tables. Migration `5 → 6` initializes session revisions to 0 and marks already-stored inbound messages as settled dispositions. A sequence disposition is durable even when it is beyond a gap, but `sync_cursor.last_confirmed_seq` advances only across a contiguous sequence of settled frames. Quarantine is limited to 65,536 bytes per envelope, 200 rows total, 100 rows per sender, and 30 days. Invalid-certificate frames are never quarantined. Quarantined envelopes are replayed after identity confirmation or import of the matching sender invite.
+
+Schema version 7 adds `user_preferences`; migration `6 → 7` initializes the singleton with system theme, dynamic color, and App Lock disabled. Schema version 8 adds `contact.blocked` with default `0`; migration `7 → 8` preserves existing contacts as unblocked. Deleting a conversation cascades its messages and outbox while preserving its contact, trust state, and Signal session. Deleting the contact instead cascades the contact's session and conversation history. Blocking atomically marks queued outbound messages failed and removes their outbox rows, so unblocking never revives old sends.
+
+Opening a conversation and receiving an inbound message while it is visible clears `conversation.unread_count` and changes local inbound message statuses to `READ` in one Room transaction. This is local state and does not depend on network availability.
 
 `direction`: `0 = INBOUND`, `1 = OUTBOUND`.
 `status`: `0 = PENDING`, `1 = SENT` (server accepted), `2 = DELIVERED`, `3 = READ`, `4 = FAILED`.
@@ -1000,6 +1007,8 @@ Before decrypting, the pipeline skips any sequence with a durable settled dispos
 
 **Atomic persistence and failure disposition.** A successful valid decrypt is committed in one Room transaction: CAS-write the wrapped advanced `signal_session`, delete consumed one-time EC/Kyber prekeys, transition `PENDING_TOFU` to `TOFU` after the first validated identity, lazily create/update the conversation, idempotently insert by `message_id` and unique inbound `server_seq`, store a durable sequence disposition, and advance `sync_cursor` only over a contiguous settled prefix. A duplicate `message_id` or invalid decoded plaintext after a valid decrypt still commits the advanced ratchet and consumed-key deletions; the rejected/duplicate message body is not inserted. Any failed transaction rolls back all state.
 
+For a blocked contact, the processor takes the shared per-contact lock and rechecks `contact.blocked` in the commit transaction. It skips plaintext decoding and message/conversation updates while committing the advanced session, consumed EC/Kyber one-time prekey deletions, and a settled `BLOCKED` disposition. A blocked sender's verified identity change is also settled without writing pending identity state, quarantine, or emitting an identity-change alert. This lets the sync cursor and `delivery.confirm` advance while retaining valid ratchet state for a later unblock.
+
 Unknown senders and verified identity changes are stored in bounded quarantine, at most 64 KiB per envelope, 200 rows total, 100 per sender, with 30-day expiry. Invalid-certificate envelopes are never quarantined. `IdentityChanged` is emitted and the contact is marked `CHANGED` only after libsignal has verified the sender certificate signature; that transition also stores `pending_identity_key` and pauses the contact's outbox. Quarantined messages are replayed after identity confirmation or the matching invite is imported.
 
 The server's `delivery.confirm(upToServerSeq)` is cumulative, so a later successful frame may not confirm past an unresolved lower sequence. Durable dispositions beyond a gap are retained; only a contiguous watermark is sent. Invalid-certificate or malformed plaintext frames receive a durable rejected disposition so they do not replay forever, while retryable local failures and CAS conflicts do not advance the watermark. Confirmation is sent only after the Room commit.
@@ -1012,7 +1021,7 @@ Session establishment uses the same operation-scoped snapshot rule. It commits t
 
 ### 4.4 Outbound Path
 
-1. `SendMessageUseCase` enqueues by `ContactId`. In one transaction the database creates the contact's conversation if needed (the unique `conversation.contact_id` index prevents duplicates), inserts the `message` row (`PENDING`), and inserts the `outbox` row with null `envelope_blob`, `state = READY`, and `expires_at` set to 30 days after enqueue. The UI updates immediately from the database.
+1. `SendMessageUseCase` enqueues by `ContactId`; both enqueue and the drain coordinator reject a blocked contact. Blocking serializes with the per-contact lock, marks queued messages `FAILED`, and deletes their outbox rows atomically. For an allowed contact, one transaction creates the conversation if needed (the unique `conversation.contact_id` index prevents duplicates), inserts the `message` row (`PENDING`), and inserts the `outbox` row with null `envelope_blob`, `state = READY`, and `expires_at` set to 30 days after enqueue. The UI updates immediately from the database.
 2. Foreground triggers and the WorkManager drain worker invoke the same singleton outbox coordinator. It serializes operations per contact with the same lock used by session establishment. On `DispatcherProvider.default` it checks trust state, ensures a session if absent, encodes the padded plaintext, and calls `SealedSender.seal` once with an operation-scoped snapshot and a valid sender certificate. It never separately calls `SessionCipher.encrypt`.
 3. A cached sender certificate is used immediately while still valid. If fewer than 6 hours remain, refresh runs in the background without delaying the send; a missing or expired certificate must be refreshed before sealing. On `DispatcherProvider.io`, one Room transaction conditionally writes the wrapped advanced session and `envelope_blob` only when the outbox envelope is still null and the row is `READY`. A missing or already-sealed row rolls back the transaction. Thus a crash cannot lose a ratchet step without its envelope.
 4. The coordinator sends the stored envelope with anonymous `POST /v1/messages/{to}`, carrying only `X-Delivery-Key` and `ttlSeconds = 2592000`; the encoded envelope is limited to 65,536 bytes. On `201`, the message moves to `SENT`, records `serverTs`, and the outbox row is deleted atomically.
@@ -1313,3 +1322,10 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 - The process lifecycle records foreground departure with an elapsed-realtime clock. On return, zero minutes locks immediately, while nonzero timeouts lock at or beyond their configured elapsed boundary. A system authentication prompt's own lifecycle transition is excluded until its terminal callback.
 - Enabling App Lock preserves the current foreground session while protecting subsequent background returns. Disabling App Lock immediately clears the gate. `FLAG_SECURE` is applied while enabled to prevent Recents/task-switcher previews from exposing app content.
 - API 30 and newer use the combined strong-biometric/device-credential prompt; API 26–29 use the compatible device-credential prompt path. If device authentication is removed or unavailable, the gate stays locked and offers Android security settings as recovery; it never silently disables App Lock or bypasses authentication.
+
+## Appendix CD: Android Chat Actions, Blocking, and UI Polish
+
+- Added Room schema version 8 with `contact.blocked`, local blocked-contact management, blocked-send rejection, and inbound silent settlement that preserves ratchet and consumed-prekey state without retaining message content or identity-change alerts. Local blocking does not prevent the relay from accepting messages; a delivery-key rotation is required for a server-side cutoff until encrypted rotation notices are introduced in v1.1.
+- Added chat pin/mute/block/delete actions, conversation overflow actions, optional contact removal on deletion, Settings unblock recovery, and local unread clearing when a conversation is viewed.
+- Updated the App Lock timeout selector, Invite QR logo tile and saturated finder eyes, Light-mode system-bar icon contrast, ReplyBar motion, and Chat List empty-pinned and connection-tooltip presentation.
+- Added the Room `7 → 8` migration and regression coverage for blocking/outbox cleanup, contact-preserving conversation deletion, and unread/message read-state updates.

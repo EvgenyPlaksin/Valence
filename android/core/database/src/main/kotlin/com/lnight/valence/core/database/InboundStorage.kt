@@ -12,6 +12,7 @@ enum class InboundDisposition(
     Duplicate(1),
     Rejected(2),
     Quarantined(3),
+    Blocked(4),
 }
 
 enum class QuarantineReason(
@@ -60,6 +61,8 @@ sealed interface InboundCommitResult {
 
     data object IdentityChanged : InboundCommitResult
 
+    data object NotBlocked : InboundCommitResult
+
     data object UnknownContact : InboundCommitResult
 
     data object MissingConsumedPreKey : InboundCommitResult
@@ -85,6 +88,8 @@ sealed interface InboundDispositionResult {
     data class AlreadySettled(
         val confirmedCursor: Long,
     ) : InboundDispositionResult
+
+    data object NotBlocked : InboundDispositionResult
 }
 
 interface LocalInboundStore {
@@ -104,6 +109,13 @@ interface LocalInboundStore {
         disposition: InboundDisposition,
         createdAtMillis: Long,
     ): InboundDispositionResult
+
+    suspend fun recordBlockedDisposition(
+        contactId: ContactId,
+        serverSeq: Long,
+        createdAtMillis: Long,
+        quarantinedServerSeq: Long? = null,
+    ): InboundDispositionResult = InboundDispositionResult.NotBlocked
 
     suspend fun quarantine(
         item: QuarantinedInboundStorage,

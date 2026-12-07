@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -87,6 +88,98 @@ class ChatListVisualSnapshotTest {
     @Test
     fun chatListPopulatedStateRendersInDarkTheme() {
         captureChatList(populatedChatList(), true, "chat-list/populated_dark.png")
+    }
+
+    @Test
+    fun chatListWithoutPinnedConversationsOmitsPinnedHeaderInLightTheme() {
+        captureChatList(
+            populatedChatList().copy(pinnedConversations = emptyList()),
+            false,
+            "chat-list/no-pinned_light.png",
+        )
+    }
+
+    @Test
+    fun chatListWithoutPinnedConversationsOmitsPinnedHeaderInDarkTheme() {
+        captureChatList(
+            populatedChatList().copy(pinnedConversations = emptyList()),
+            true,
+            "chat-list/no-pinned_dark.png",
+        )
+    }
+
+    @Test
+    fun chatListLongPressActionsRenderInLightTheme() {
+        val selected = conversation("Maya Chen", ContactTrustState.VERIFIED, pinned = true, unread = 2)
+        captureChatList(
+            populatedChatList().copy(
+                selectedConversation = selected,
+                isConversationActionsVisible = true,
+            ),
+            false,
+            "chat-list/actions_light.png",
+        )
+    }
+
+    @Test
+    fun chatListBlockConfirmationRendersInLightTheme() {
+        val selected = conversation("Maya Chen", ContactTrustState.VERIFIED)
+        captureChatList(
+            populatedChatList().copy(
+                selectedConversation = selected,
+                isBlockConfirmationVisible = true,
+            ),
+            false,
+            "chat-list/block-confirmation_light.png",
+        )
+    }
+
+    @Test
+    fun chatListDeleteConfirmationWithContactCheckboxRendersInLightTheme() {
+        val selected = conversation("Maya Chen", ContactTrustState.VERIFIED)
+        captureChatList(
+            populatedChatList().copy(
+                selectedConversation = selected,
+                isDeleteConfirmationVisible = true,
+            ),
+            false,
+            "chat-list/delete-confirmation_light.png",
+        )
+    }
+
+    @Test
+    fun chatListBlockedContactIndicatorRendersInLightTheme() {
+        captureChatList(
+            ChatListUiState(
+                recentConversations =
+                    listOf(
+                        conversation("Maya Chen", ContactTrustState.VERIFIED, blocked = true),
+                    ),
+                isLoading = false,
+            ),
+            false,
+            "chat-list/blocked-contact_light.png",
+        )
+    }
+
+    @Test
+    fun reconnectingTooltipRendersAsCompactPill() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ChatListScreen(populatedChatList(), onAction = {}, modifier = Modifier.fillMaxSize())
+            }
+        }
+
+        composeRule
+            .onNodeWithContentDescription(
+                context.getString(
+                    com.lnight.valence.features.chatlist.impl.R.string.chat_list_connection_status,
+                    context.getString(com.lnight.valence.features.chatlist.impl.R.string.chat_list_connection_backoff),
+                ),
+            ).performClick()
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage(snapshotPath("chat-list/connection-tooltip_light.png"))
     }
 
     @Test
@@ -413,6 +506,7 @@ class ChatListVisualSnapshotTest {
         muted: Boolean = false,
         unread: Int = 0,
         preview: String? = null,
+        blocked: Boolean = false,
     ) = ConversationSummary(
         conversationId = ConversationId("conversation-${name.hashCode()}"),
         contactId = ContactId("contact-${name.hashCode()}"),
@@ -426,6 +520,7 @@ class ChatListVisualSnapshotTest {
         mutedUntilMillis = if (muted) 20_000L else null,
         hasStaleDeliveryKey = stale,
         avatarStyleKey = name.hashCode(),
+        isBlocked = blocked,
     )
 
     private fun snapshotPath(fileName: String) = "src/test/snapshots/images/$fileName"

@@ -24,6 +24,12 @@ internal interface ContactDao {
     @Query("SELECT * FROM contact")
     suspend fun getAllContacts(): List<ContactEntity>
 
+    @Query("UPDATE contact SET blocked = :blocked WHERE contact_id = :contactId")
+    suspend fun setBlocked(
+        contactId: String,
+        blocked: Boolean,
+    ): Int
+
     @Insert
     suspend fun insertContact(entity: ContactEntity)
 

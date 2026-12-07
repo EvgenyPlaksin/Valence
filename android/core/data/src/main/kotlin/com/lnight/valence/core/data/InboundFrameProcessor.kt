@@ -7,6 +7,7 @@ import com.lnight.valence.core.crypto.CryptoBytes
 import com.lnight.valence.core.crypto.SealedSender
 import com.lnight.valence.core.crypto.SealedUnsealResult
 import com.lnight.valence.core.database.ContactIdentityUpdateResult
+import com.lnight.valence.core.database.ContactSecurityStorage
 import com.lnight.valence.core.database.DatabaseOpenResult
 import com.lnight.valence.core.database.ImmutableBytes
 import com.lnight.valence.core.database.InboundDisposition
@@ -21,6 +22,7 @@ import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageDirection
 import com.lnight.valence.core.model.MessageStatus
+import com.lnight.valence.core.model.Plaintext
 import com.lnight.valence.core.model.PlaintextCodec
 import com.lnight.valence.core.model.PlaintextCodecResult
 import com.lnight.valence.core.model.repository.IdentityChangeObserver
@@ -118,138 +120,24 @@ internal class InboundFrameProcessor
                                     }
 
                                     is SealedUnsealResult.Decrypted -> {
-                                        val senderMailboxId = result.message.senderMailboxId
-                                        val contact = operation.contactForMailbox(senderMailboxId)
-                                        if (contact == null) {
-                                            quarantine(
-                                                database,
-                                                serverSeq,
-                                                serverTsMillis,
-                                                envelope,
-                                                senderMailboxId,
-                                                QuarantineReason.UnknownSender,
+                                        when (
+                                            processDecrypted(
+                                                database = database,
+                                                operation = operation,
+                                                serverSeq = serverSeq,
+                                                serverTsMillis = serverTsMillis,
+                                                envelope = envelope,
+                                                result = result,
+                                                quarantinedServerSeq = quarantinedServerSeq,
                                             )
-                                            return database.inboundStore.confirmedCursor()
-                                        }
-                                        if (contact.trustState == ContactTrustState.CHANGED) {
-                                            quarantine(
-                                                database,
-                                                serverSeq,
-                                                serverTsMillis,
-                                                envelope,
-                                                senderMailboxId,
-                                                QuarantineReason.IdentityChanged,
-                                            )
-                                            return database.inboundStore.confirmedCursor()
-                                        }
-                                        val decoded =
-                                            result.message.plaintext.copyBytes().let { plaintextBytes ->
-                                                try {
-                                                    withContext(dispatchers.default) {
-                                                        when (val plaintext = plaintextCodec.decode(plaintextBytes)) {
-                                                            is PlaintextCodecResult.Success -> plaintext.value
-                                                            is PlaintextCodecResult.Failure -> null
-                                                        }
-                                                    }
-                                                } finally {
-                                                    plaintextBytes.fill(0)
-                                                }
-                                            }
-                                        if (decoded != null && decoded.sentAt >= 0) {
-                                            val now = clock.nowMillis()
-                                            val message =
-                                                Message(
-                                                    id = decoded.messageId,
-                                                    conversationId = idGenerator.newConversationId(),
-                                                    direction = MessageDirection.Inbound,
-                                                    status = MessageStatus.Delivered,
-                                                    kind = decoded.kind,
-                                                    body = decoded.body,
-                                                    replyToId = decoded.replyToId,
-                                                    sentAtMillis = decoded.sentAt,
-                                                    serverSeq = serverSeq,
-                                                    serverTsMillis = serverTsMillis,
-                                                    receivedAtMillis = now,
-                                                    createdAtMillis = now,
-                                                )
-                                            val commitResult =
-                                                contactOperations.withContactLock(contact.contactId) {
-                                                    operation.commitInbound(
-                                                        InboundCommitRequest(
-                                                            serverSeq = serverSeq,
-                                                            serverTsMillis = serverTsMillis,
-                                                            contact = contact,
-                                                            identityKey = result.message.senderIdentityKey,
-                                                            message = message,
-                                                            disposition = InboundDisposition.Stored,
-                                                            committedAtMillis = now,
-                                                            quarantinedServerSeq = quarantinedServerSeq,
-                                                            allowSettledReplay = quarantinedServerSeq != null,
-                                                        ),
-                                                    )
-                                                }
-                                            when (commitResult) {
-                                                SignalStateCommitResult.Committed,
-                                                SignalStateCommitResult.Duplicate,
-                                                -> {
-                                                    return database.inboundStore.confirmedCursor()
-                                                }
+                                        ) {
+                                            DecryptedProcessingResult.Committed,
+                                            DecryptedProcessingResult.Settled,
+                                            -> return database.inboundStore.confirmedCursor()
 
-                                                SignalStateCommitResult.SessionConflict -> {
-                                                    return@repeat
-                                                }
+                                            DecryptedProcessingResult.Retry -> return@repeat
 
-                                                SignalStateCommitResult.IdentityChanged -> {
-                                                    handleIdentityChange(
-                                                        database,
-                                                        operation,
-                                                        serverSeq,
-                                                        serverTsMillis,
-                                                        envelope,
-                                                        senderMailboxId,
-                                                        result.message.senderIdentityKey,
-                                                    )
-                                                    return database.inboundStore.confirmedCursor()
-                                                }
-
-                                                SignalStateCommitResult.KeyMaterialUnavailable,
-                                                SignalStateCommitResult.MissingMessage,
-                                                SignalStateCommitResult.MissingOutbox,
-                                                -> {
-                                                    return null
-                                                }
-                                            }
-                                        } else {
-                                            if (operation.hasKeyMaterialFailure) return null
-                                            val commitResult =
-                                                contactOperations.withContactLock(contact.contactId) {
-                                                    operation.commitInbound(
-                                                        InboundCommitRequest(
-                                                            serverSeq = serverSeq,
-                                                            serverTsMillis = serverTsMillis,
-                                                            contact = contact,
-                                                            identityKey = result.message.senderIdentityKey,
-                                                            message = null,
-                                                            disposition = InboundDisposition.Rejected,
-                                                            committedAtMillis = clock.nowMillis(),
-                                                            quarantinedServerSeq = quarantinedServerSeq,
-                                                            allowSettledReplay = quarantinedServerSeq != null,
-                                                        ),
-                                                    )
-                                                }
-                                            when (commitResult) {
-                                                SignalStateCommitResult.Committed,
-                                                SignalStateCommitResult.Duplicate,
-                                                -> return database.inboundStore.confirmedCursor()
-
-                                                SignalStateCommitResult.SessionConflict -> return@repeat
-
-                                                SignalStateCommitResult.IdentityChanged,
-                                                SignalStateCommitResult.KeyMaterialUnavailable,
-                                                SignalStateCommitResult.MissingMessage,
-                                                SignalStateCommitResult.MissingOutbox,
-                                                -> return null
-                                            }
+                                            DecryptedProcessingResult.Failed -> return null
                                         }
                                     }
                                 }
@@ -262,6 +150,274 @@ internal class InboundFrameProcessor
                 return null
             } finally {
                 envelope.fill(0)
+            }
+        }
+
+        private suspend fun processDecrypted(
+            database: ValenceDatabase,
+            operation: SignalStateOperation,
+            serverSeq: Long,
+            serverTsMillis: Long,
+            envelope: ByteArray,
+            result: SealedUnsealResult.Decrypted,
+            quarantinedServerSeq: Long?,
+        ): DecryptedProcessingResult {
+            val senderMailboxId = result.message.senderMailboxId
+            val contactSnapshot = operation.contactForMailbox(senderMailboxId)
+            if (contactSnapshot == null) {
+                return settleUnknownSender(
+                    database,
+                    serverSeq,
+                    serverTsMillis,
+                    envelope,
+                    senderMailboxId,
+                )
+            }
+            return contactOperations.withContactLock(contactSnapshot.contactId) {
+                val contact =
+                    database.contactStore.getSecurityByMailboxId(senderMailboxId.value)
+                        ?: run {
+                            return@withContactLock settleUnknownSender(
+                                database,
+                                serverSeq,
+                                serverTsMillis,
+                                envelope,
+                                senderMailboxId,
+                            )
+                        }
+                processDecryptedLocked(
+                    database = database,
+                    operation = operation,
+                    serverSeq = serverSeq,
+                    serverTsMillis = serverTsMillis,
+                    envelope = envelope,
+                    contact = contact,
+                    result = result,
+                    quarantinedServerSeq = quarantinedServerSeq,
+                )
+            }
+        }
+
+        private suspend fun processDecryptedLocked(
+            database: ValenceDatabase,
+            operation: SignalStateOperation,
+            serverSeq: Long,
+            serverTsMillis: Long,
+            envelope: ByteArray,
+            contact: ContactSecurityStorage,
+            result: SealedUnsealResult.Decrypted,
+            quarantinedServerSeq: Long?,
+        ): DecryptedProcessingResult =
+            when {
+                contact.blocked -> {
+                    processBlockedContact(
+                        database,
+                        operation,
+                        serverSeq,
+                        serverTsMillis,
+                        envelope,
+                        contact,
+                        result,
+                        quarantinedServerSeq,
+                    )
+                }
+
+                contact.trustState == ContactTrustState.CHANGED -> {
+                    quarantine(
+                        database,
+                        serverSeq,
+                        serverTsMillis,
+                        envelope,
+                        MailboxId(contact.mailboxId),
+                        QuarantineReason.IdentityChanged,
+                    )
+                    DecryptedProcessingResult.Settled
+                }
+
+                else -> {
+                    processTrustedContact(
+                        database,
+                        operation,
+                        serverSeq,
+                        serverTsMillis,
+                        envelope,
+                        contact,
+                        result,
+                        quarantinedServerSeq,
+                    )
+                }
+            }
+
+        private suspend fun processBlockedContact(
+            database: ValenceDatabase,
+            operation: SignalStateOperation,
+            serverSeq: Long,
+            serverTsMillis: Long,
+            envelope: ByteArray,
+            contact: ContactSecurityStorage,
+            result: SealedUnsealResult.Decrypted,
+            quarantinedServerSeq: Long?,
+        ): DecryptedProcessingResult =
+            if (operation.hasKeyMaterialFailure) {
+                DecryptedProcessingResult.Failed
+            } else {
+                commitDecrypted(
+                    database = database,
+                    operation = operation,
+                    serverSeq = serverSeq,
+                    serverTsMillis = serverTsMillis,
+                    envelope = envelope,
+                    contact = contact,
+                    identityKey = result.message.senderIdentityKey,
+                    message = null,
+                    disposition = InboundDisposition.Blocked,
+                    quarantinedServerSeq = quarantinedServerSeq,
+                )
+            }
+
+        private suspend fun processTrustedContact(
+            database: ValenceDatabase,
+            operation: SignalStateOperation,
+            serverSeq: Long,
+            serverTsMillis: Long,
+            envelope: ByteArray,
+            contact: ContactSecurityStorage,
+            result: SealedUnsealResult.Decrypted,
+            quarantinedServerSeq: Long?,
+        ): DecryptedProcessingResult {
+            val decoded = decodePlaintext(result)
+            return if (operation.hasKeyMaterialFailure) {
+                DecryptedProcessingResult.Failed
+            } else {
+                val message = decoded?.toInboundMessage(serverSeq, serverTsMillis)
+                commitDecrypted(
+                    database = database,
+                    operation = operation,
+                    serverSeq = serverSeq,
+                    serverTsMillis = serverTsMillis,
+                    envelope = envelope,
+                    contact = contact,
+                    identityKey = result.message.senderIdentityKey,
+                    message = message,
+                    disposition = if (message == null) InboundDisposition.Rejected else InboundDisposition.Stored,
+                    quarantinedServerSeq = quarantinedServerSeq,
+                )
+            }
+        }
+
+        private suspend fun decodePlaintext(result: SealedUnsealResult.Decrypted): Plaintext? =
+            result.message.plaintext.copyBytes().let { plaintextBytes ->
+                try {
+                    withContext(dispatchers.default) {
+                        when (val plaintext = plaintextCodec.decode(plaintextBytes)) {
+                            is PlaintextCodecResult.Success -> plaintext.value
+                            is PlaintextCodecResult.Failure -> null
+                        }
+                    }
+                } finally {
+                    plaintextBytes.fill(0)
+                }
+            }
+
+        private fun Plaintext.toInboundMessage(
+            serverSeq: Long,
+            serverTsMillis: Long,
+        ): Message? {
+            if (sentAt < 0) return null
+            val now = clock.nowMillis()
+            return Message(
+                id = messageId,
+                conversationId = idGenerator.newConversationId(),
+                direction = MessageDirection.Inbound,
+                status = MessageStatus.Delivered,
+                kind = kind,
+                body = body,
+                replyToId = replyToId,
+                sentAtMillis = sentAt,
+                serverSeq = serverSeq,
+                serverTsMillis = serverTsMillis,
+                receivedAtMillis = now,
+                createdAtMillis = now,
+            )
+        }
+
+        private suspend fun settleUnknownSender(
+            database: ValenceDatabase,
+            serverSeq: Long,
+            serverTsMillis: Long,
+            envelope: ByteArray,
+            senderMailboxId: MailboxId,
+        ): DecryptedProcessingResult {
+            quarantine(
+                database,
+                serverSeq,
+                serverTsMillis,
+                envelope,
+                senderMailboxId,
+                QuarantineReason.UnknownSender,
+            )
+            return DecryptedProcessingResult.Settled
+        }
+
+        private suspend fun commitDecrypted(
+            database: ValenceDatabase,
+            operation: SignalStateOperation,
+            serverSeq: Long,
+            serverTsMillis: Long,
+            envelope: ByteArray,
+            contact: ContactSecurityStorage,
+            identityKey: CryptoBytes,
+            message: Message?,
+            disposition: InboundDisposition,
+            quarantinedServerSeq: Long?,
+        ): DecryptedProcessingResult {
+            val commitResult =
+                operation.commitInbound(
+                    InboundCommitRequest(
+                        serverSeq = serverSeq,
+                        serverTsMillis = serverTsMillis,
+                        contact = contact,
+                        identityKey = identityKey,
+                        message = message,
+                        disposition = disposition,
+                        committedAtMillis = clock.nowMillis(),
+                        quarantinedServerSeq = quarantinedServerSeq,
+                        allowSettledReplay = quarantinedServerSeq != null,
+                    ),
+                )
+            return when (commitResult) {
+                SignalStateCommitResult.Committed,
+                SignalStateCommitResult.Duplicate,
+                -> {
+                    DecryptedProcessingResult.Committed
+                }
+
+                SignalStateCommitResult.SessionConflict,
+                SignalStateCommitResult.NotBlocked,
+                -> {
+                    DecryptedProcessingResult.Retry
+                }
+
+                SignalStateCommitResult.IdentityChanged -> {
+                    handleIdentityChangeLocked(
+                        database = database,
+                        operation = operation,
+                        serverSeq = serverSeq,
+                        serverTsMillis = serverTsMillis,
+                        envelope = envelope,
+                        senderMailboxId = contact.mailboxId.let(::MailboxId),
+                        verifiedIdentityKey = identityKey,
+                        quarantinedServerSeq = quarantinedServerSeq,
+                    )
+                    DecryptedProcessingResult.Settled
+                }
+
+                SignalStateCommitResult.KeyMaterialUnavailable,
+                SignalStateCommitResult.MissingMessage,
+                SignalStateCommitResult.MissingOutbox,
+                -> {
+                    DecryptedProcessingResult.Failed
+                }
             }
         }
 
@@ -286,10 +442,48 @@ internal class InboundFrameProcessor
                 )
                 return
             }
-            val update =
-                contactOperations.withContactLock(contact.contactId) {
-                    operation.recordPendingIdentity(contact.contactId, verifiedIdentityKey)
+            contactOperations.withContactLock(contact.contactId) {
+                handleIdentityChangeLocked(
+                    database = database,
+                    operation = operation,
+                    serverSeq = serverSeq,
+                    serverTsMillis = serverTsMillis,
+                    envelope = envelope,
+                    senderMailboxId = senderMailboxId,
+                    verifiedIdentityKey = verifiedIdentityKey,
+                    quarantinedServerSeq = null,
+                )
+            }
+        }
+
+        private suspend fun handleIdentityChangeLocked(
+            database: ValenceDatabase,
+            operation: SignalStateOperation,
+            serverSeq: Long,
+            serverTsMillis: Long,
+            envelope: ByteArray,
+            senderMailboxId: MailboxId,
+            verifiedIdentityKey: CryptoBytes,
+            quarantinedServerSeq: Long?,
+        ) {
+            val contact = operation.contactForMailbox(senderMailboxId) ?: return
+            when (
+                database.inboundStore.recordBlockedDisposition(
+                    contactId = contact.contactId,
+                    serverSeq = serverSeq,
+                    createdAtMillis = clock.nowMillis(),
+                    quarantinedServerSeq = quarantinedServerSeq,
+                )
+            ) {
+                is InboundDispositionResult.Settled,
+                is InboundDispositionResult.AlreadySettled,
+                -> {
+                    return
                 }
+
+                InboundDispositionResult.NotBlocked -> {}
+            }
+            val update = operation.recordPendingIdentity(contact.contactId, verifiedIdentityKey)
             if (update == ContactIdentityUpdateResult.Recorded) {
                 identityChangeObserver.notifyIdentityChanged(
                     ContactIdentityChangedEvent(contact.contactId, senderMailboxId),
@@ -342,6 +536,8 @@ internal class InboundFrameProcessor
                 is InboundDispositionResult.Settled,
                 is InboundDispositionResult.AlreadySettled,
                 -> database.inboundStore.confirmedCursor()
+
+                InboundDispositionResult.NotBlocked -> null
             }
 
         private suspend fun openDatabase(): ValenceDatabase? =
@@ -358,5 +554,12 @@ internal class InboundFrameProcessor
         private companion object {
             const val MAX_SESSION_CONFLICT_RETRIES = 3
             const val QUARANTINE_RETENTION_MILLIS = 30L * 24 * 60 * 60 * 1000
+        }
+
+        private enum class DecryptedProcessingResult {
+            Committed,
+            Settled,
+            Retry,
+            Failed,
         }
     }

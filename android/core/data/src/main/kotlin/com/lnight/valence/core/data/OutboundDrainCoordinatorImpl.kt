@@ -89,6 +89,10 @@ internal class OutboundDrainCoordinatorImpl
         ) {
             val database = openDatabase()
             val initial = database.outboxStore.dueItem(messageId, clock.nowMillis()) ?: return
+            if (database.contactStore.getSecurityByContactId(contactId)?.blocked == true) {
+                database.outboxStore.failMessage(messageId)
+                return
+            }
             if (initial.envelope == null) {
                 when (val session = sessionRepository.ensureSession(contactId)) {
                     SessionSetupResult.Established,
@@ -105,6 +109,11 @@ internal class OutboundDrainCoordinatorImpl
                     SessionSetupResult.StaleDeliveryKey -> {
                         val contact = database.contactStore.getSecurityByContactId(contactId) ?: return
                         pauseForStaleDeliveryKey(database, contact)
+                        return
+                    }
+
+                    SessionSetupResult.ContactBlocked -> {
+                        database.outboxStore.failMessage(messageId)
                         return
                     }
 
@@ -147,6 +156,10 @@ internal class OutboundDrainCoordinatorImpl
                 return
             }
             val contact = database.contactStore.getSecurityByContactId(contactId) ?: return
+            if (contact.blocked) {
+                database.outboxStore.failMessage(messageId)
+                return
+            }
             if (contact.trustState == ContactTrustState.CHANGED) {
                 database.outboxStore.pauseForIdentityChange(contactId)
                 return
@@ -392,7 +405,9 @@ internal class OutboundDrainCoordinatorImpl
 
                     SignalStateCommitResult.KeyMaterialUnavailable -> SealResult.Retry
 
-                    SignalStateCommitResult.SessionConflict -> SealResult.Retry
+                    SignalStateCommitResult.NotBlocked,
+                    SignalStateCommitResult.SessionConflict,
+                    -> SealResult.Retry
                 }
             } finally {
                 sealedEnvelope.fill(0)

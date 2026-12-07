@@ -14,4 +14,5 @@ internal data class ConversationSummaryRow(
     @ColumnInfo(name = "pinned") val pinned: Int,
     @ColumnInfo(name = "mutedUntilMillis") val mutedUntilMillis: Long?,
     @ColumnInfo(name = "hasStaleDeliveryKey") val hasStaleDeliveryKey: Boolean,
+    @ColumnInfo(name = "isBlocked") val isBlocked: Boolean = false,
 )

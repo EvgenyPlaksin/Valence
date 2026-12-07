@@ -3,14 +3,17 @@ package com.lnight.valence.features.conversation.impl.presentation
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactTrustState
+import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageId
 
 data class ConversationUiState(
     val contactId: ContactId? = null,
+    val conversationId: ConversationId? = null,
     val contact: Contact? = null,
     val messages: List<Message> = emptyList(),
     val hasStaleDeliveryKey: Boolean = false,
+    val isMuted: Boolean = false,
     val composerText: String = "",
     val replyTo: Message? = null,
     val isLoading: Boolean = false,
@@ -18,6 +21,9 @@ data class ConversationUiState(
     val isAttachmentSheetVisible: Boolean = false,
     val isOverflowMenuVisible: Boolean = false,
     val isSafetyNumberVisible: Boolean = false,
+    val isBlockConfirmationVisible: Boolean = false,
+    val isDeleteConfirmationVisible: Boolean = false,
+    val removeContactOnDelete: Boolean = false,
     val safetyNumber: SafetyNumberUiState = SafetyNumberUiState(),
     val error: ConversationError? = null,
 ) {
@@ -37,6 +43,7 @@ data class SafetyNumberUiState(
 enum class ConversationError {
     LoadFailed,
     SendFailed,
+    ActionFailed,
 }
 
 enum class SafetyNumberError {
@@ -71,6 +78,26 @@ sealed interface ConversationUiAction {
     data object ToggleOverflowMenu : ConversationUiAction
 
     data object DismissOverflowMenu : ConversationUiAction
+
+    data object ToggleMuted : ConversationUiAction
+
+    data object RequestBlock : ConversationUiAction
+
+    data object DismissBlockConfirmation : ConversationUiAction
+
+    data object ConfirmBlock : ConversationUiAction
+
+    data object Unblock : ConversationUiAction
+
+    data object RequestDelete : ConversationUiAction
+
+    data object DismissDeleteConfirmation : ConversationUiAction
+
+    data class SetRemoveContactOnDelete(
+        val remove: Boolean,
+    ) : ConversationUiAction
+
+    data object ConfirmDelete : ConversationUiAction
 
     data class UpdateComposerText(
         val value: String,

@@ -10,10 +10,14 @@ import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.repository.MessageRetryResult
 import com.lnight.valence.features.conversation.impl.domain.AcceptChangedIdentityResult
 import com.lnight.valence.features.conversation.impl.domain.AcceptChangedIdentityUseCase
+import com.lnight.valence.features.conversation.impl.domain.DeleteConversationUseCase
 import com.lnight.valence.features.conversation.impl.domain.LoadSafetyNumberUseCase
+import com.lnight.valence.features.conversation.impl.domain.MarkConversationReadUseCase
 import com.lnight.valence.features.conversation.impl.domain.ObserveConversationDetailUseCase
 import com.lnight.valence.features.conversation.impl.domain.RetryMessageUseCase
 import com.lnight.valence.features.conversation.impl.domain.SendMessageUseCase
+import com.lnight.valence.features.conversation.impl.domain.SetConversationBlockedUseCase
+import com.lnight.valence.features.conversation.impl.domain.SetConversationMutedUseCase
 import com.lnight.valence.features.conversation.impl.domain.VerifySafetyNumberResult
 import com.lnight.valence.features.conversation.impl.domain.VerifySafetyNumberUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -36,6 +40,10 @@ class ConversationViewModel
         private val loadSafetyNumberUseCase: LoadSafetyNumberUseCase,
         private val verifySafetyNumberUseCase: VerifySafetyNumberUseCase,
         private val acceptChangedIdentityUseCase: AcceptChangedIdentityUseCase,
+        private val markConversationRead: MarkConversationReadUseCase,
+        private val setConversationMuted: SetConversationMutedUseCase,
+        private val setConversationBlocked: SetConversationBlockedUseCase,
+        private val deleteConversation: DeleteConversationUseCase,
     ) : ViewModel() {
         private val mutableUiState = MutableStateFlow(ConversationUiState())
         val uiState = mutableUiState.asStateFlow()
@@ -108,6 +116,54 @@ class ConversationViewModel
                     mutableUiState.value = mutableUiState.value.copy(isOverflowMenuVisible = false)
                 }
 
+                ConversationUiAction.ToggleMuted -> {
+                    toggleMuted()
+                }
+
+                ConversationUiAction.RequestBlock -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            isOverflowMenuVisible = false,
+                            isBlockConfirmationVisible = true,
+                        )
+                }
+
+                ConversationUiAction.DismissBlockConfirmation -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(isBlockConfirmationVisible = false)
+                }
+
+                ConversationUiAction.ConfirmBlock -> {
+                    setBlocked(true)
+                }
+
+                ConversationUiAction.Unblock -> {
+                    setBlocked(false)
+                }
+
+                ConversationUiAction.RequestDelete -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            isOverflowMenuVisible = false,
+                            isDeleteConfirmationVisible = true,
+                            removeContactOnDelete = false,
+                        )
+                }
+
+                ConversationUiAction.DismissDeleteConfirmation -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(isDeleteConfirmationVisible = false)
+                }
+
+                is ConversationUiAction.SetRemoveContactOnDelete -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(removeContactOnDelete = action.remove)
+                }
+
+                ConversationUiAction.ConfirmDelete -> {
+                    deleteCurrentConversation()
+                }
+
                 is ConversationUiAction.UpdateComposerText -> {
                     mutableUiState.value = mutableUiState.value.copy(composerText = action.value)
                 }
@@ -155,8 +211,10 @@ class ConversationViewModel
                                     )
                                 } else {
                                     mutableUiState.value.copy(
+                                        conversationId = detail.conversation?.id,
                                         contact = detail.contact,
                                         messages = detail.messages.chronological(),
+                                        isMuted = detail.conversation?.mutedUntilMillis != null,
                                         hasStaleDeliveryKey = detail.hasStaleDeliveryKey,
                                         isLoading = false,
                                         error = null,
@@ -166,6 +224,17 @@ class ConversationViewModel
                                             ),
                                     )
                                 }
+                            if (
+                                detail?.conversation?.let { conversation ->
+                                    conversation.unreadCount > 0 ||
+                                        detail.messages.any {
+                                            it.direction == com.lnight.valence.core.model.MessageDirection.Inbound &&
+                                                it.status != com.lnight.valence.core.model.MessageStatus.Read
+                                        }
+                                } == true
+                            ) {
+                                detail.conversation?.id?.let { markConversationRead(it) }
+                            }
                         }
                 }
         }
@@ -173,7 +242,7 @@ class ConversationViewModel
         private fun sendCurrentMessage() {
             val state = mutableUiState.value
             val contactId = state.contactId ?: return
-            if (state.isSending || state.isMessagingPaused || state.composerText.isBlank()) return
+            if (!state.canSendMessage()) return
             mutableUiState.value = state.copy(isSending = true, error = null)
             viewModelScope.launch {
                 when (sendMessageUseCase(contactId, state.composerText, state.replyTo?.id)) {
@@ -199,9 +268,73 @@ class ConversationViewModel
             }
         }
 
+        private fun ConversationUiState.canSendMessage(): Boolean =
+            !isSending &&
+                !isMessagingPaused &&
+                contact?.blocked != true &&
+                composerText.isNotBlank()
+
         private fun startReply(messageId: MessageId) {
             val message = mutableUiState.value.messages.firstOrNull { it.id == messageId } ?: return
             mutableUiState.value = mutableUiState.value.copy(replyTo = message)
+        }
+
+        private fun toggleMuted() {
+            val state = mutableUiState.value
+            val conversationId = state.conversationId ?: return
+            viewModelScope.launch {
+                if (setConversationMuted(conversationId, !state.isMuted)) {
+                    mutableUiState.value = mutableUiState.value.copy(isOverflowMenuVisible = false)
+                } else {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            isOverflowMenuVisible = false,
+                            error = ConversationError.ActionFailed,
+                        )
+                }
+            }
+        }
+
+        private fun setBlocked(blocked: Boolean) {
+            val state = mutableUiState.value
+            val contactId = state.contactId ?: return
+            viewModelScope.launch {
+                if (setConversationBlocked(contactId, blocked)) {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            isBlockConfirmationVisible = false,
+                            isOverflowMenuVisible = false,
+                        )
+                } else {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            isBlockConfirmationVisible = false,
+                            error = ConversationError.ActionFailed,
+                        )
+                }
+            }
+        }
+
+        private fun deleteCurrentConversation() {
+            val state = mutableUiState.value
+            val contactId = state.contactId ?: return
+            val conversationId = state.conversationId ?: return
+            viewModelScope.launch {
+                if (deleteConversation(conversationId, contactId, state.removeContactOnDelete)) {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            isDeleteConfirmationVisible = false,
+                            removeContactOnDelete = false,
+                        )
+                    emitEvent(ConversationUiEvent.NavigateBack)
+                } else {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            isDeleteConfirmationVisible = false,
+                            error = ConversationError.ActionFailed,
+                        )
+                }
+            }
         }
 
         private fun retryFailedMessage(messageId: MessageId) {
@@ -213,6 +346,7 @@ class ConversationViewModel
 
                     MessageRetryResult.NotFound,
                     MessageRetryResult.NotFailed,
+                    MessageRetryResult.BlockedContact,
                     MessageRetryResult.PersistenceFailure,
                     -> {
                         emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.MessageRetryFailed))

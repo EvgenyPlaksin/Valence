@@ -25,6 +25,7 @@ internal class ConversationSummaryMapper
                 mutedUntilMillis = row.mutedUntilMillis,
                 hasStaleDeliveryKey = row.hasStaleDeliveryKey,
                 avatarStyleKey = row.contactId.hashCode(),
+                isBlocked = row.isBlocked,
             )
 
         private fun toMessageKind(value: Int): MessageKind =

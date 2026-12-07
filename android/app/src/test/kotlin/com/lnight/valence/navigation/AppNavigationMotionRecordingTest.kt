@@ -123,7 +123,7 @@ class AppNavigationMotionRecordingTest {
                     )
             }
             delay(900L)
-            composeRule.onNodeWithText("Start an end-to-end encrypted conversation.").assertExists()
+            composeRule.onNodeWithText("Encrypted chat with Maya Chen").assertExists()
         }
 
         assertTrue("Navigation GIF was not recorded at ${gif.toAbsolutePath()}", gif.toFile().isFile)
