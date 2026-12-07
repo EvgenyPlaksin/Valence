@@ -40,19 +40,19 @@ jobs:
         run: $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --sdk_root="$ANDROID_HOME" --install "platforms;android-37.2"
 
       - name: Check formatting and static analysis
-        run: ./gradlew spotlessCheck detekt
+        run: ./gradlew --dependency-verification=strict spotlessCheck detekt
 
       - name: Module graph
-        run: ./gradlew checkModuleGraph
+        run: ./gradlew --dependency-verification=strict checkModuleGraph
 
       - name: Architecture tests
-        run: ./gradlew :architecture-tests:test
+        run: ./gradlew --dependency-verification=strict :architecture-tests:test
 
       - name: Unit tests
-        run: ./gradlew test -Proborazzi.test.verify=true
+        run: ./gradlew --dependency-verification=strict test -Proborazzi.test.verify=true
 
       - name: Build debug APK
-        run: ./gradlew :app:assembleDebug
+        run: ./gradlew --dependency-verification=strict :app:assembleDebug
 
       - name: Upload Roborazzi failure images
         if: failure()

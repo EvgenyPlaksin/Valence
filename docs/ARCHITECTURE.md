@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1.24 |
+| **Status** | Draft v1.25 |
 | **Scope** | System contracts, module boundaries, data design, concurrency model |
 | **Out of scope** | Application code, UI design, push-notification vendor integration |
 | **Audience** | Maintainers, security reviewers, contributors |
@@ -1078,7 +1078,7 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 
 **HTTP transport.** The Android client uses OkHttp 5.5.1 under the project's AGPL-3.0-compatible dependency policy; MockWebServer 5.5.1 is test-only. Release builds require an HTTPS `valenceApiBaseUrl`; cleartext is disabled by the main manifest. Debug builds may use the emulator's local host through a debug-only network security configuration. Optional SPKI pins are configured in the app and consumed inside `:core:network`. The anonymous and authenticated executors are structurally separate so a JWT cannot reach send or prekey-fetch requests.
 
-**Supply chain.** Dependencies are pinned through version catalogs. The server build has Gradle dependency verification metadata; `android/gradle/verification-metadata.xml` is not present, so Android artifact checksums are not yet enforced by Gradle dependency verification. Adding and reviewing Android verification metadata is a supply-chain action required before release. libsignal is the highest-risk dependency: both the Android and server builds pin it to the exact version 0.108.7, its official archives are inspected, desktop native libraries are excluded from the APK, and upgrades happen only through a reviewed pull request that includes a reading of its changelog. The Android archive contains Android ABI `libsignal_jni.so` libraries and `libsignal_jni_testing.so`; the JVM archive contains desktop native libraries that must not be packaged in the APK. `libsignal-android` requires core library desugaring; the app enables it with `com.android.tools:desugar_jdk_libs:2.1.5`. libsignal is published for Signal's own use and its use outside Signal is not supported upstream. Valence contains that risk by confining it behind the `:core:crypto` interfaces.
+**Supply chain.** Dependencies are pinned through version catalogs. The server and Android builds enforce Gradle dependency verification using reviewed SHA-256 checksums. Android verification metadata is stored in `android/gradle/verification-metadata.xml`; Gradle applies strict verification to resolved artifacts during local builds and CI, failing when an artifact is unverified or its checksum differs. Update the metadata only by regenerating it for the intended dependency set and reviewing the resulting checksums against trusted sources. libsignal is the highest-risk dependency: both the Android and server builds pin it to the exact version 0.108.7, its official archives are inspected, desktop native libraries are excluded from the APK, and upgrades happen only through a reviewed pull request that includes a reading of its changelog. The Android archive contains Android ABI `libsignal_jni.so` libraries and `libsignal_jni_testing.so`; the JVM archive contains desktop native libraries that must not be packaged in the APK. `libsignal-android` requires core library desugaring; the app enables it with `com.android.tools:desugar_jdk_libs:2.1.5`. libsignal is published for Signal's own use and its use outside Signal is not supported upstream. Valence contains that risk by confining it behind the `:core:crypto` interfaces.
 
 **libsignal distribution.** libsignal is taken only from Signal's own Maven repository, `https://build-artifacts.signal.org/libraries/maven/`, because Maven Central ends at version 0.86.5 (November 2025). The build restricts that repository to the `org.signal` group, and third-party republications of libsignal are never used. The official `libsignal-client` and `libsignal-server` artifacts bundle native libraries for x86_64 Debian-flavoured Linux, Windows x86_64, and macOS (x86_64 and arm64). The server therefore runs on x86_64 glibc Linux, not on Alpine and not on ARM64, unless libsignal is built from source. The server pins `org.signal:libsignal-server` 0.108.7.
 
@@ -1329,3 +1329,9 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 - Added chat pin/mute/block/delete actions, conversation overflow actions, optional contact removal on deletion, Settings unblock recovery, and local unread clearing when a conversation is viewed.
 - Updated the App Lock timeout selector, Invite QR logo tile and saturated finder eyes, Light-mode system-bar icon contrast, ReplyBar motion, and Chat List empty-pinned and connection-tooltip presentation.
 - Added the Room `7 → 8` migration and regression coverage for blocking/outbox cleanup, contact-preserving conversation deletion, and unread/message read-state updates.
+
+## Appendix CE: Android v1.0 Release Readiness, R8 Shrinking, and Supply-Chain Verification
+
+- Enabled release code shrinking and resource shrinking for `:app`, with focused keep rules for libsignal JNI, SQLCipher, Room, serialization, CameraX, and ZXing.
+- Added reviewed SHA-256 Gradle dependency verification metadata for Android and enforced strict dependency verification in CI.
+- Expanded the user-accessible Settings license sheet with explicit component notices and the required SQLCipher and libyuv attribution text.
