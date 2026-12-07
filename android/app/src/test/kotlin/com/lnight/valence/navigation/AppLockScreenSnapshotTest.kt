@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.RoborazziRule
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.lnight.valence.core.uitheme.ValenceAccent
 import com.lnight.valence.core.uitheme.ValenceTheme
 import org.junit.Rule
 import org.junit.Test
@@ -47,8 +48,27 @@ class AppLockScreenSnapshotTest {
         )
     }
 
+    @Test
+    fun lockedScreenUsesSelectedTealAccentInLightTheme() {
+        captureLockScreen(
+            darkTheme = false,
+            accent = ValenceAccent.Teal,
+            snapshotName = "teal_light",
+        )
+    }
+
+    @Test
+    fun lockedScreenUsesSelectedTealAccentInDarkTheme() {
+        captureLockScreen(
+            darkTheme = true,
+            accent = ValenceAccent.Teal,
+            snapshotName = "teal_dark",
+        )
+    }
+
     private fun captureLockScreen(
         darkTheme: Boolean,
+        accent: ValenceAccent? = null,
         error: AppLockError? = null,
         openSecuritySettings: Boolean = false,
         snapshotName: String = themeName(darkTheme),
@@ -57,7 +77,7 @@ class AppLockScreenSnapshotTest {
         val inheritedDensity = composeRule.density
         composeRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(inheritedDensity.density, fontScale = 1f)) {
-                ValenceTheme(darkTheme = darkTheme, dynamicColor = false) {
+                ValenceTheme(darkTheme = darkTheme, dynamicColor = false, accent = accent) {
                     AppLockScreen(
                         error = error,
                         openSecuritySettings = openSecuritySettings,

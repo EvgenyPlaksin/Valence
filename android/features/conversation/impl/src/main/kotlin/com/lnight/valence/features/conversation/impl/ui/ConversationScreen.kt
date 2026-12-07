@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -88,7 +89,7 @@ fun ConversationScreen(
     modifier: Modifier = Modifier,
 ) {
     val contact = state.contact
-    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+    Box(modifier.fillMaxSize().imePadding().background(MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxSize()) {
             ConversationHeader(state, onAction)
             if (contact?.trustState == ContactTrustState.CHANGED) {
@@ -165,25 +166,30 @@ fun ConversationScreen(
             visible = state.isOverflowMenuVisible,
             enter = fadeIn() + slideInVertically { -it },
             exit = fadeOut() + slideOutVertically { -it },
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = 64.dp, end = 10.dp),
+            modifier = Modifier.fillMaxSize(),
         ) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                shadowElevation = 12.dp,
-            ) {
-                Column(Modifier.widthIn(min = 220.dp).padding(8.dp)) {
-                    OverflowMenuItem(
-                        label = stringResource(R.string.conversation_menu_verify),
-                        onClick = {
-                            onAction(ConversationUiAction.DismissOverflowMenu)
-                            onAction(ConversationUiAction.OpenSafetyNumber)
-                        },
-                    )
-                    OverflowMenuItem(
-                        label = stringResource(R.string.conversation_menu_mute),
-                        onClick = { onAction(ConversationUiAction.DismissOverflowMenu) },
-                    )
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .testTag("conversation-overflow-dismiss-overlay")
+                        .clickableNoIndication { onAction(ConversationUiAction.DismissOverflowMenu) },
+                )
+                Surface(
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 64.dp, end = 10.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shadowElevation = 12.dp,
+                ) {
+                    Column(Modifier.widthIn(min = 220.dp).padding(8.dp)) {
+                        OverflowMenuItem(
+                            label = stringResource(R.string.conversation_menu_verify),
+                            onClick = {
+                                onAction(ConversationUiAction.DismissOverflowMenu)
+                                onAction(ConversationUiAction.OpenSafetyNumber)
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -379,7 +385,7 @@ private fun ConversationTimeline(
     val contact = state.contact
     if (state.shouldShowEmptyConversationIntro() && contact != null) {
         Column(modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-            Box(Modifier.fillMaxWidth().padding(bottom = 2.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 2.dp), contentAlignment = Alignment.Center) {
                 EncryptedDayChip()
             }
             Box(
@@ -397,7 +403,7 @@ private fun ConversationTimeline(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         item {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().padding(top = 16.dp), contentAlignment = Alignment.Center) {
                 EncryptedDayChip()
             }
         }

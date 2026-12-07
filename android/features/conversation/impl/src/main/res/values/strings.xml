@@ -60,7 +60,6 @@
     <string name="conversation_trust_accepted">New identity accepted without verification.</string>
     <string name="conversation_trust_update_failed">Identity could not be updated.</string>
     <string name="conversation_menu_verify">Verify safety number</string>
-    <string name="conversation_menu_mute">Mute notifications</string>
     <string name="conversation_qr_error">Safety QR code could not be displayed.</string>
     <string name="conversation_icon_back">Navigate back</string>
     <string name="conversation_icon_send">Send message</string>

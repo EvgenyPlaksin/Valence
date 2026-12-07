@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -13,6 +14,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
+
+internal fun brandLogoPalette(darkTheme: Boolean): ValenceLogoPalette {
+    val seed = ValenceAccent.ElectricIndigo.seedHex
+    val scheme = schemeFromSeed(seed, darkTheme)
+    return ValenceLogoPalette(scheme.primary, scheme.primaryContainer, scheme.tertiary)
+}
+
+internal val LocalValenceLogoPalette =
+    staticCompositionLocalOf {
+        brandLogoPalette(darkTheme = false)
+    }
 
 val LocalValenceThemeColors =
     staticCompositionLocalOf {
@@ -28,9 +40,10 @@ fun ValenceTheme(
 ) {
     val context = LocalContext.current
     val seedHex = accent?.seedHex ?: ValenceAccent.ElectricIndigo.seedHex
+    val usesSystemDynamicColors = dynamicColor && accent == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val targetColorScheme =
         remember(context, darkTheme, dynamicColor, accent) {
-            if (dynamicColor && accent == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (usesSystemDynamicColors) {
                 if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             } else {
                 schemeFromSeed(seedHex, darkTheme)
@@ -55,15 +68,20 @@ fun ValenceTheme(
             surfaceContainerLow = surfaceContainerLow,
             surfaceContainerHigh = surfaceContainerHigh,
         )
+    val logoPalette = rememberLogoPalette(colorScheme)
     val semanticColors =
         remember(colorScheme.primary, darkTheme, dynamicColor, accent) {
-            if (dynamicColor && accent == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (usesSystemDynamicColors) {
                 themeColors(colorScheme.primary, darkTheme)
             } else {
                 themeColors(seedHex, darkTheme)
             }
         }
-    CompositionLocalProvider(LocalValenceThemeColors provides semanticColors) {
+
+    CompositionLocalProvider(
+        LocalValenceThemeColors provides semanticColors,
+        LocalValenceLogoPalette provides logoPalette,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = ValenceTypography,
@@ -71,3 +89,9 @@ fun ValenceTheme(
         )
     }
 }
+
+@Composable
+private fun rememberLogoPalette(colorScheme: ColorScheme): ValenceLogoPalette =
+    remember(colorScheme.primary, colorScheme.primaryContainer, colorScheme.tertiary) {
+        ValenceLogoPalette(colorScheme.primary, colorScheme.primaryContainer, colorScheme.tertiary)
+    }

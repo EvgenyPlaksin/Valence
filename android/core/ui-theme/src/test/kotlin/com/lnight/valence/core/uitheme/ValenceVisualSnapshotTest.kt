@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,6 +32,7 @@ import com.lnight.valence.core.uitheme.components.ValenceDigitTile
 import com.lnight.valence.core.uitheme.components.ValencePastel
 import com.lnight.valence.core.uitheme.components.ValenceTrustPill
 import com.lnight.valence.core.uitheme.components.ValenceTrustState
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,11 +51,14 @@ class ValenceVisualSnapshotTest {
     val roborazziRule = RoborazziRule()
 
     @Test
-    fun logoUsesActiveThemeColors() {
+    fun logoUsesSelectedAccentPaletteWhenDynamicColorIsDisabled() {
         val selection = mutableStateOf(ThemeSelection(ValenceAccent.ElectricIndigo, darkTheme = false))
+        val palette = mutableStateOf<ValenceLogoPalette?>(null)
         composeRule.setContent {
             val current = selection.value
             SnapshotTheme(darkTheme = current.darkTheme, accent = current.accent) {
+                val currentPalette = LocalValenceLogoPalette.current
+                SideEffect { palette.value = currentPalette }
                 LogoSnapshot()
             }
         }
@@ -70,6 +75,39 @@ class ValenceVisualSnapshotTest {
                 .captureRoboImage(
                     snapshotPath("logo/${current.accent.name.lowercase()}_${current.mode}.png"),
                 )
+            composeRule.runOnIdle {
+                val colorScheme = schemeFromSeed(current.accent.seedHex, current.darkTheme)
+                assertEquals(
+                    ValenceLogoPalette(colorScheme.primary, colorScheme.primaryContainer, colorScheme.tertiary),
+                    palette.value,
+                )
+                assertEquals(
+                    colorScheme.tertiary,
+                    palette.value?.link,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun logoUsesSystemPaletteWhenDynamicColorIsEnabled() {
+        val logoPalette = mutableStateOf<ValenceLogoPalette?>(null)
+        val systemPalette = mutableStateOf<ValenceLogoPalette?>(null)
+        composeRule.setContent {
+            ValenceTheme(dynamicColor = true, accent = null) {
+                val colorScheme = MaterialTheme.colorScheme
+                val currentPalette = LocalValenceLogoPalette.current
+                SideEffect {
+                    logoPalette.value = currentPalette
+                    systemPalette.value =
+                        ValenceLogoPalette(colorScheme.primary, colorScheme.primaryContainer, colorScheme.tertiary)
+                }
+                LogoSnapshot()
+            }
+        }
+
+        composeRule.runOnIdle {
+            assertEquals(systemPalette.value, logoPalette.value)
         }
     }
 

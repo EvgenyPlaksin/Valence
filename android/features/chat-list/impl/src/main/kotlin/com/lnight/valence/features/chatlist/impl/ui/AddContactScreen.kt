@@ -965,8 +965,10 @@ fun AddContactRoute(
     val lifecycleOwner = LocalLifecycleOwner.current
     var rationaleVisible by remember { mutableStateOf(false) }
     var permissionRequested by remember { mutableStateOf(false) }
+    var permissionRequestInProgress by remember { mutableStateOf(false) }
     val permissionLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            permissionRequestInProgress = false
             permissionRequested = true
             viewModel.onAction(AddContactUiAction.CameraPermissionChanged(granted))
         }
@@ -974,7 +976,7 @@ fun AddContactRoute(
         viewModel.onAction(AddContactUiAction.SelectTab(destination.initialTab))
     }
     CollectAddContactNavigation(viewModel, addContactNavigator, conversationNavigator)
-    ObserveCameraPermission(viewModel, context, lifecycleOwner, permissionRequested)
+    ObserveCameraPermission(viewModel, context, lifecycleOwner, permissionRequested, permissionRequestInProgress)
     val requestCamera = {
         val activity = context.findActivity()
         if (
@@ -983,6 +985,7 @@ fun AddContactRoute(
         ) {
             rationaleVisible = true
         } else {
+            permissionRequestInProgress = true
             permissionRequested = true
             permissionLauncher.launch(Manifest.permission.CAMERA)
         }
@@ -992,24 +995,36 @@ fun AddContactRoute(
         onAction = viewModel::onAction,
         onRequestCamera = requestCamera,
     )
-    if (rationaleVisible) {
+    CameraPermissionRationaleDialog(
+        visible = rationaleVisible,
+        onDismiss = { rationaleVisible = false },
+        onContinue = {
+            rationaleVisible = false
+            permissionRequestInProgress = true
+            permissionRequested = true
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        },
+    )
+}
+
+@Composable
+private fun CameraPermissionRationaleDialog(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    onContinue: () -> Unit,
+) {
+    if (visible) {
         AlertDialog(
-            onDismissRequest = { rationaleVisible = false },
+            onDismissRequest = onDismiss,
             title = { Text(stringResource(R.string.add_contact_camera_permission_title)) },
             text = { Text(stringResource(R.string.add_contact_camera_permission_rationale)) },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        rationaleVisible = false
-                        permissionRequested = true
-                        permissionLauncher.launch(Manifest.permission.CAMERA)
-                    },
-                ) {
+                TextButton(onClick = onContinue) {
                     Text(stringResource(R.string.add_contact_camera_continue))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { rationaleVisible = false }) {
+                TextButton(onClick = onDismiss) {
                     Text(stringResource(R.string.add_contact_cancel))
                 }
             },
@@ -1044,11 +1059,12 @@ private fun ObserveCameraPermission(
     context: Context,
     lifecycleOwner: androidx.lifecycle.LifecycleOwner,
     permissionRequested: Boolean,
+    permissionRequestInProgress: Boolean,
 ) {
-    DisposableEffect(lifecycleOwner, context, permissionRequested) {
+    DisposableEffect(lifecycleOwner, context, permissionRequested, permissionRequestInProgress) {
         val observer =
             LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME) {
+                if (event == Lifecycle.Event.ON_RESUME && !permissionRequestInProgress) {
                     updateCameraPermissionFromSystem(viewModel, context, permissionRequested)
                 }
             }

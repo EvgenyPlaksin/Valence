@@ -6,8 +6,10 @@
     <group
         android:pivotX="54"
         android:pivotY="54"
-        android:scaleX="0.88"
-        android:scaleY="0.88">
+        android:scaleX="0.62"
+        android:scaleY="0.62"
+        android:translateX="2.625"
+        android:translateY="1.5">
         <group
             android:pivotX="36"
             android:pivotY="48"
@@ -25,6 +27,27 @@
             <path
                 android:fillColor="#8E85FF"
                 android:pathData="M64,10A18,18 0,0 1,82 28V82A4,4 0,0 1,78 86H64A18,18 0,0 1,46 68V28A18,18 0,0 1,64 10Z" />
+        </group>
+        <group
+            android:pivotX="36"
+            android:pivotY="48"
+            android:rotation="-20"
+            android:translateY="2">
+            <clip-path
+                android:pathData="M36,10A18,18 0,0 1,54 28V68A18,18 0,0 1,36 86H22A4,4 0,0 1,18 82V28A18,18 0,0 1,36 10Z" />
+            <group
+                android:pivotX="36"
+                android:pivotY="48"
+                android:rotation="20">
+                <group
+                    android:pivotX="64"
+                    android:pivotY="48"
+                    android:rotation="20">
+                    <path
+                        android:fillColor="#9F9AE9"
+                        android:pathData="M64,10A18,18 0,0 1,82 28V82A4,4 0,0 1,78 86H64A18,18 0,0 1,46 68V28A18,18 0,0 1,64 10Z" />
+                </group>
+            </group>
         </group>
     </group>
 </vector>

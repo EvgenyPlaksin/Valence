@@ -124,6 +124,30 @@ class AddContactViewModelTest {
             assertEquals(CameraPermissionState.Denied, viewModel.uiState.value.cameraPermission)
         }
 
+    @Test
+    fun `camera permission grant recovers scanner state after a denied or unavailable state`() =
+        runTest(dispatcher) {
+            val viewModel =
+                viewModel(
+                    FakeContactRepository(
+                        previewResult = ContactInvitePreviewResult.InvalidInvite,
+                        importResult = ContactImportResult.InvalidInvite,
+                    ),
+                )
+
+            viewModel.onAction(AddContactUiAction.CameraUnavailable)
+            viewModel.onAction(AddContactUiAction.CameraPermissionChanged(true))
+
+            assertEquals(CameraPermissionState.Granted, viewModel.uiState.value.cameraPermission)
+            assertEquals(null, viewModel.uiState.value.cameraFailure)
+
+            viewModel.onAction(AddContactUiAction.CameraPermissionChanged(false))
+            viewModel.onAction(AddContactUiAction.CameraPermissionChanged(true))
+
+            assertEquals(CameraPermissionState.Granted, viewModel.uiState.value.cameraPermission)
+            assertEquals(null, viewModel.uiState.value.cameraFailure)
+        }
+
     private fun viewModel(repository: FakeContactRepository) =
         AddContactViewModel(ParseContactInviteUseCase(repository), ImportContactInviteUseCase(repository))
 

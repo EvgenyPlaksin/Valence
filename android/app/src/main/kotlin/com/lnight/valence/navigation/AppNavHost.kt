@@ -80,7 +80,6 @@ fun AppNavHost(
     LaunchedEffect(pendingConversation, navController) {
         val destination = pendingConversation ?: return@LaunchedEffect
         if (destination.transitionOrigin != null) {
-            kotlinx.coroutines.delay(CONVERSATION_MORPH_NAVIGATION_DELAY)
             if (pendingConversation == destination) {
                 navController.navigate(AppRoutes.conversation(destination.contactId)) {
                     launchSingleTop = true
@@ -167,12 +166,22 @@ private fun conversationNavigator(
     object : ConversationNavigator {
         override fun navigateTo(destination: ConversationDestination) {
             if (destination.transitionOrigin == null) {
-                navController.navigate(AppRoutes.conversation(destination.contactId))
+                navController.navigateToConversation(destination)
             } else {
                 onMorphRequested(destination)
             }
         }
     }
+
+internal fun NavHostController.navigateToConversation(destination: ConversationDestination) {
+    val cameFromContactImport = currentDestination?.route == AppRoutes.ADD_CONTACT_PATTERN
+    navigate(AppRoutes.conversation(destination.contactId)) {
+        if (cameFromContactImport) {
+            popUpTo(AppRoutes.CHAT_LIST)
+        }
+        launchSingleTop = true
+    }
+}
 
 private fun addContactNavigator(navController: NavHostController): AddContactNavigator =
     object : AddContactNavigator {
@@ -363,7 +372,6 @@ private fun DrawScope.drawConversationMorph(
 }
 
 private val SCREEN_TRANSITION_OFFSET = 40.dp
-private const val CONVERSATION_MORPH_NAVIGATION_DELAY = 220L
-private const val CONVERSATION_MORPH_DURATION = 480
-private const val CONVERSATION_MORPH_FADE_DURATION = 120
+private const val CONVERSATION_MORPH_DURATION = 270
+private const val CONVERSATION_MORPH_FADE_DURATION = 60
 private val CONVERSATION_MORPH_EASING = CubicBezierEasing(0.2f, 0f, 0f, 1f)

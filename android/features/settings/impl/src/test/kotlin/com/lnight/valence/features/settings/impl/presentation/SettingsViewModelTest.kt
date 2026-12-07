@@ -88,6 +88,31 @@ class SettingsViewModelTest {
         }
 
     @Test
+    fun `nickname is capped at 32 characters and clearing it removes it from the invite`() =
+        runTest(dispatcher) {
+            val preferencesRepository = FakePreferencesRepository()
+            val ownInviteRepository = FakeOwnInviteRepository()
+            val viewModel = viewModel(preferencesRepository, ownInviteRepository)
+            viewModelStore.put("settings", viewModel)
+            runCurrent()
+
+            viewModel.onAction(SettingsUiAction.UpdateNickname("N".repeat(40)))
+            advanceTimeBy(180)
+            advanceUntilIdle()
+
+            assertEquals("N".repeat(32), preferencesRepository.preferences.value.nickname)
+            assertEquals("N".repeat(32), ownInviteRepository.lastNickname)
+
+            viewModel.onAction(SettingsUiAction.UpdateNickname(""))
+            advanceTimeBy(180)
+            advanceUntilIdle()
+
+            assertNull(preferencesRepository.preferences.value.nickname)
+            assertNull(ownInviteRepository.lastNickname)
+            assertEquals("valence://invite/v1", viewModel.uiState.value.inviteLink)
+        }
+
+    @Test
     fun `successful key rotation emits a completion event`() =
         runTest(dispatcher) {
             val authRepository = FakeAuthRepository()
@@ -187,8 +212,12 @@ class SettingsViewModelTest {
     }
 
     private class FakeOwnInviteRepository : OwnInviteRepository {
-        override suspend fun getOwnInvite(nickname: String?): OwnInviteResult =
-            OwnInviteResult.Available("valence://invite/v1?n=${nickname.orEmpty()}")
+        var lastNickname: String? = null
+
+        override suspend fun getOwnInvite(nickname: String?): OwnInviteResult {
+            lastNickname = nickname
+            return OwnInviteResult.Available("valence://invite/v1${nickname?.let { "?n=$it" }.orEmpty()}")
+        }
     }
 
     private class FakeAuthRepository(
