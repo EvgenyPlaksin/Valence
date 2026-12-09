@@ -2,8 +2,10 @@ package com.lnight.valence.features.auth.impl.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lnight.valence.core.model.PreferencesUpdateResult
 import com.lnight.valence.core.model.auth.AuthOperationResult
 import com.lnight.valence.features.auth.impl.domain.RegisterAccountUseCase
+import com.lnight.valence.features.auth.impl.domain.SaveOnboardingNicknameUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +20,7 @@ class OnboardingViewModel
     @Inject
     constructor(
         private val registerAccount: RegisterAccountUseCase,
+        private val saveNickname: SaveOnboardingNicknameUseCase,
     ) : ViewModel() {
         private val mutableUiState = MutableStateFlow(OnboardingUiState())
         val uiState: StateFlow<OnboardingUiState> = mutableUiState.asStateFlow()
@@ -48,8 +51,20 @@ class OnboardingViewModel
                     AuthOperationResult.Completed,
                     AuthOperationResult.AlreadyRegistered,
                     -> {
-                        mutableUiState.value = mutableUiState.value.copy(phase = OnboardingPhase.Success)
-                        eventChannel.send(OnboardingUiEvent.NavigateToChatList)
+                        when (saveNickname(mutableUiState.value.normalizedNickname)) {
+                            PreferencesUpdateResult.Saved -> {
+                                mutableUiState.value = mutableUiState.value.copy(phase = OnboardingPhase.Success)
+                                eventChannel.send(OnboardingUiEvent.NavigateToChatList)
+                            }
+
+                            PreferencesUpdateResult.PersistenceFailure -> {
+                                mutableUiState.value =
+                                    mutableUiState.value.copy(
+                                        phase = OnboardingPhase.Error,
+                                        failure = OnboardingFailure.PreferencesSaveFailed,
+                                    )
+                            }
+                        }
                     }
 
                     else -> {
