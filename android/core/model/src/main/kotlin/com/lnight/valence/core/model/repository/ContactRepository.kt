@@ -16,6 +16,11 @@ interface ContactRepository {
 
     suspend fun findContact(contactId: ContactId): Contact?
 
+    suspend fun updateDisplayName(
+        contactId: ContactId,
+        newName: String,
+    ): ContactMutationResult = ContactMutationResult.UnknownContact
+
     suspend fun previewInvite(invite: String): ContactInvitePreviewResult
 
     suspend fun importInvite(

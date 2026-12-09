@@ -10,6 +10,7 @@ on:
       - ".env.example"
       - "compose.yaml"
       - ".github/workflows/server-image.yml"
+  workflow_dispatch:
   push:
     branches: [main]
     paths:

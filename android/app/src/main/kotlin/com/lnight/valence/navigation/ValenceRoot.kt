@@ -1,5 +1,11 @@
 package com.lnight.valence.navigation
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -150,6 +157,18 @@ private sealed interface PreferencesLoadState {
 
 @Composable
 internal fun LoadingSurface() {
+    val transition = rememberInfiniteTransition(label = "loading-emblem")
+    val rotation by
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec =
+                infiniteRepeatable(
+                    animation = tween(durationMillis = 40_000, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+            label = "loading-emblem-rotation",
+        )
     Box(
         modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
         contentAlignment = Alignment.Center,
@@ -161,7 +180,7 @@ internal fun LoadingSurface() {
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    ValenceLogo(Modifier.size(112.dp))
+                    ValenceLogo(Modifier.size(112.dp).graphicsLayer { rotationZ = rotation })
                 }
             }
             Text(

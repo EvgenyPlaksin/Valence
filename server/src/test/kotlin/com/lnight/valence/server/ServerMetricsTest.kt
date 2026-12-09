@@ -20,7 +20,12 @@ class ServerMetricsTest {
         metrics.increment("a_total", mapOf("x" to "2", "a" to "1"))
 
         assertEquals(
-            "# TYPE a_total counter\na_total{a=\"1\",x=\"2\"} 6\n# TYPE b_total counter\nb_total 1\n",
+            """
+            # TYPE a_total counter
+            a_total{a="1",x="2"} 6
+            # TYPE b_total counter
+            b_total 1
+            """.trimIndent() + '\n',
             metrics.render(),
         )
     }
@@ -30,7 +35,12 @@ class ServerMetricsTest {
         metrics.increment("a_total")
 
         assertEquals(
-            "# TYPE a_total counter\na_total 1\n# TYPE depth gauge\ndepth 4\n",
+            """
+            # TYPE a_total counter
+            a_total 1
+            # TYPE depth gauge
+            depth 4
+            """.trimIndent() + '\n',
             metrics.render(mapOf("depth" to 4L)),
         )
     }
