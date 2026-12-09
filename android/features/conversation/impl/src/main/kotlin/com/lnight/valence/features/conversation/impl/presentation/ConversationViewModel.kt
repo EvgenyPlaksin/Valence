@@ -14,6 +14,7 @@ import com.lnight.valence.features.conversation.impl.domain.DeleteConversationUs
 import com.lnight.valence.features.conversation.impl.domain.LoadSafetyNumberUseCase
 import com.lnight.valence.features.conversation.impl.domain.MarkConversationReadUseCase
 import com.lnight.valence.features.conversation.impl.domain.ObserveConversationDetailUseCase
+import com.lnight.valence.features.conversation.impl.domain.RenameContactUseCase
 import com.lnight.valence.features.conversation.impl.domain.RetryMessageUseCase
 import com.lnight.valence.features.conversation.impl.domain.SendMessageUseCase
 import com.lnight.valence.features.conversation.impl.domain.SetConversationBlockedUseCase
@@ -44,6 +45,7 @@ class ConversationViewModel
         private val setConversationMuted: SetConversationMutedUseCase,
         private val setConversationBlocked: SetConversationBlockedUseCase,
         private val deleteConversation: DeleteConversationUseCase,
+        private val renameContact: RenameContactUseCase,
     ) : ViewModel() {
         private val mutableUiState = MutableStateFlow(ConversationUiState())
         val uiState = mutableUiState.asStateFlow()
@@ -118,6 +120,31 @@ class ConversationViewModel
 
                 ConversationUiAction.ToggleMuted -> {
                     toggleMuted()
+                }
+
+                ConversationUiAction.RequestRename -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            isOverflowMenuVisible = false,
+                            isRenameDialogVisible = true,
+                            renameDisplayName =
+                                mutableUiState.value.contact
+                                    ?.displayName
+                                    .orEmpty(),
+                        )
+                }
+
+                is ConversationUiAction.UpdateRenameDisplayName -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(renameDisplayName = action.value.take(MAX_DISPLAY_NAME_LENGTH))
+                }
+
+                ConversationUiAction.DismissRename -> {
+                    mutableUiState.value = mutableUiState.value.copy(isRenameDialogVisible = false)
+                }
+
+                ConversationUiAction.ConfirmRename -> {
+                    renameCurrentContact()
                 }
 
                 ConversationUiAction.RequestBlock -> {
@@ -311,6 +338,23 @@ class ConversationViewModel
                             isBlockConfirmationVisible = false,
                             error = ConversationError.ActionFailed,
                         )
+                }
+            }
+        }
+
+        private fun renameCurrentContact() {
+            val state = mutableUiState.value
+            val contactId = state.contactId ?: return
+            if (state.renameDisplayName.isBlank()) return
+            viewModelScope.launch {
+                if (renameContact(contactId, state.renameDisplayName)) {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            isRenameDialogVisible = false,
+                            renameDisplayName = "",
+                        )
+                } else {
+                    mutableUiState.value = mutableUiState.value.copy(error = ConversationError.ActionFailed)
                 }
             }
         }
@@ -516,4 +560,8 @@ class ConversationViewModel
 
         private fun List<Message>.chronological(): List<Message> =
             sortedWith(compareBy<Message> { it.sentAtMillis }.thenBy { it.id.value })
+
+        private companion object {
+            const val MAX_DISPLAY_NAME_LENGTH = 64
+        }
     }

@@ -74,6 +74,20 @@ class SendMessageUseCaseTest {
     }
 
     @Test
+    fun `leading and trailing whitespace is removed before enqueueing`() {
+        val repository = FakeMessageRepository()
+        val useCase = sendMessageUseCase(repository)
+
+        val result =
+            runSuspending {
+                useCase(ContactId("contact-1"), "\n  Hello\n\n")
+            }
+
+        assertEquals("Hello", (result as AppResult.Success).value.body)
+        assertEquals("Hello", repository.enqueuedMessages.single().body)
+    }
+
+    @Test
     fun `repository failure is propagated`() {
         val failure = AppError.Persistence(PersistenceFailure.WriteFailed)
         val repository =
