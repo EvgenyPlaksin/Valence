@@ -5,10 +5,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -153,6 +155,76 @@ class ConversationVisualSnapshotTest {
             true,
             "conversation/reply_dark.png",
         )
+
+    @Test
+    fun quotedMessageBubbleRendersInLightTheme() =
+        captureConversation(quotedMessageState(), false, "conversation/quote_light.png")
+
+    @Test
+    fun quotedMessageBubbleRendersInDarkTheme() =
+        captureConversation(quotedMessageState(), true, "conversation/quote_dark.png")
+
+    @Test
+    fun quotedMessageDisplaysContactName() {
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = quotedMessageState(),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("Maya Chen").assertCountEquals(2)
+    }
+
+    @Test
+    fun renameContactDialogRendersInLightTheme() {
+        composeRule.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(LocalInspectionMode provides true) {
+                SnapshotTheme(false) {
+                    ConversationScreen(
+                        state =
+                            restingState().copy(
+                                messages = restingState().messages.filterNot { it.status == MessageStatus.Failed },
+                                isRenameDialogVisible = true,
+                                renameDisplayName = "Maya Chen",
+                            ),
+                        onAction = {},
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage(snapshotPath("conversation/rename-contact_light.png"))
+    }
+
+    @Test
+    fun pendingOutboundMessageShowsPendingStatusIcon() {
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state =
+                        restingState().copy(
+                            messages =
+                                restingState().messages.map { message ->
+                                    if (message.id == MessageId("message-3")) {
+                                        message.copy(status = MessageStatus.Pending)
+                                    } else {
+                                        message
+                                    }
+                                },
+                        ),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Message pending").assertExists()
+    }
 
     @Test
     fun emptyComposerShowsEncryptedMessageHint() {
@@ -525,6 +597,24 @@ class ConversationVisualSnapshotTest {
         restingState().copy(
             contact = restingState().contact?.copy(trustState = ContactTrustState.CHANGED),
         )
+
+    private fun quotedMessageState(): ConversationUiState {
+        val messages = restingState().messages
+        val quote = messages.first()
+        return restingState().copy(
+            messages =
+                listOf(
+                    quote,
+                    messages.last().copy(
+                        id = MessageId("quoted-message"),
+                        status = MessageStatus.Sent,
+                        kind = MessageKind.Text,
+                        body = "I'll review it this afternoon.",
+                        replyToId = quote.id,
+                    ),
+                ),
+        )
+    }
 
     private fun safetyState(trustState: ContactTrustState): ConversationUiState =
         restingState().copy(

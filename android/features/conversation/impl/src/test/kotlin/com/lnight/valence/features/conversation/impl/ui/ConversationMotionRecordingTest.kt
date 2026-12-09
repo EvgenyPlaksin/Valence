@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -167,6 +168,72 @@ class ConversationMotionRecordingTest {
                     safetyNumber = state.value.safetyNumber,
                 )
             delay(700L)
+        }
+    }
+
+    @Test
+    fun recordsRenameContactDialogGifWhenOptedIn() {
+        assumeTrue(java.lang.Boolean.getBoolean("valence.animation.record"))
+        val initialState = motionRestingState()
+        val state =
+            mutableStateOf(
+                initialState.copy(contact = initialState.contact?.copy(displayName = "Maya")),
+            )
+        val handleAction: (ConversationUiAction) -> Unit = { action ->
+            when (action) {
+                ConversationUiAction.RequestRename -> {
+                    state.value =
+                        state.value.copy(
+                            isOverflowMenuVisible = false,
+                            isRenameDialogVisible = true,
+                            renameDisplayName =
+                                state.value.contact
+                                    ?.displayName
+                                    .orEmpty(),
+                        )
+                }
+
+                is ConversationUiAction.UpdateRenameDisplayName -> {
+                    state.value = state.value.copy(renameDisplayName = action.value)
+                }
+
+                ConversationUiAction.ConfirmRename -> {
+                    state.value =
+                        state.value.copy(
+                            isRenameDialogVisible = false,
+                            renameDisplayName = "",
+                        )
+                }
+
+                else -> {}
+            }
+        }
+        composeRule.setContent {
+            CompositionLocalProvider(LocalInspectionMode provides true) {
+                ConversationMotionTheme {
+                    ConversationScreen(
+                        state = state.value,
+                        onAction = handleAction,
+                        modifier = Modifier,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onRoot().recordRoboVideo(
+            composeRule = composeRule,
+            filePath = "build/outputs/roborazzi/conversation_rename_contact.gif",
+            videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
+        ) {
+            state.value = state.value.copy(isOverflowMenuVisible = true)
+            delay(450L)
+            handleAction(ConversationUiAction.RequestRename)
+            delay(500L)
+            handleAction(ConversationUiAction.UpdateRenameDisplayName("Maya Chen"))
+            delay(500L)
+            handleAction(ConversationUiAction.ConfirmRename)
+            delay(450L)
         }
     }
 

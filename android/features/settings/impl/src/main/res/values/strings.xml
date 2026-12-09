@@ -20,6 +20,7 @@
     <string name="settings_dynamic_color">Dynamic Color</string>
     <string name="settings_dynamic_color_on">Matches your wallpaper (Material You)</string>
     <string name="settings_dynamic_color_off">Off · using your accent color</string>
+    <string name="settings_dynamic_color_requires_android_12">Requires Android 12 or newer</string>
     <string name="settings_accent_color">Accent Color</string>
     <string name="settings_accent_dynamic_hint">Pick one to switch off Dynamic Color</string>
     <string name="settings_accent_applied_hint">Applied across the whole app</string>
@@ -58,12 +59,19 @@
     <string name="settings_encryption_active">PQXDH + SPQR Active</string>
     <string name="settings_blocked_contacts">Blocked contacts</string>
     <string name="settings_blocked_contacts_empty">You have no blocked contacts.</string>
+    <string name="settings_blocked_contact_avatar">Avatar for %1$s</string>
     <string name="settings_unblock">Unblock</string>
     <string name="settings_manage">Manage</string>
     <string name="settings_about_title">About &amp; Open-Source Licenses</string>
     <string name="settings_about_accessibility">About and open-source licenses</string>
     <string name="settings_about_summary">AGPL-3.0 · libsignal · SQLCipher · notices</string>
     <string name="settings_licenses_sheet_title">Open-Source Licenses</string>
+    <string name="settings_license_section_valence">Valence · AGPL-3.0</string>
+    <string name="settings_license_section_libsignal">libsignal · AGPL-3.0</string>
+    <string name="settings_license_section_sqlcipher">SQLCipher · BSD-3-Clause</string>
+    <string name="settings_license_section_desugar">desugar_jdk_libs</string>
+    <string name="settings_license_section_camera">CameraX · libyuv</string>
+    <string name="settings_license_section_apache">Apache-2.0 libraries</string>
     <string name="settings_license_valence_title">Valence</string>
     <string name="settings_license_valence_body">Valence is licensed under the GNU Affero General Public License, version 3.0 (AGPL-3.0).</string>
     <string name="settings_license_libsignal_title">libsignal</string>

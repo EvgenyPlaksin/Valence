@@ -12,6 +12,9 @@ internal interface ContactDao {
     @Query("SELECT * FROM contact ORDER BY display_name ASC")
     fun observeContacts(): Flow<List<ContactEntity>>
 
+    @Query("SELECT * FROM contact WHERE blocked = 1 ORDER BY display_name ASC")
+    fun observeBlockedContacts(): Flow<List<ContactEntity>>
+
     @Query("SELECT * FROM contact WHERE contact_id = :contactId")
     suspend fun getContact(contactId: String): ContactEntity?
 
@@ -28,6 +31,12 @@ internal interface ContactDao {
     suspend fun setBlocked(
         contactId: String,
         blocked: Boolean,
+    ): Int
+
+    @Query("UPDATE contact SET display_name = :newName WHERE contact_id = :contactId")
+    suspend fun updateDisplayName(
+        contactId: String,
+        newName: String,
     ): Int
 
     @Insert

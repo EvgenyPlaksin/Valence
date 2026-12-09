@@ -44,4 +44,5 @@ enum class OnboardingFailure {
     VerificationFailed,
     ConnectionFailed,
     RegistrationFailed,
+    PreferencesSaveFailed,
 }
