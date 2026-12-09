@@ -81,6 +81,11 @@ class ChatListVisualSnapshotTest {
     }
 
     @Test
+    fun chatListLoadingIndicatorRendersInLightTheme() {
+        captureChatList(ChatListUiState(isLoading = true), false, "chat-list/loading_light.png")
+    }
+
+    @Test
     fun chatListPopulatedStateRendersInLightTheme() {
         captureChatList(populatedChatList(), false, "chat-list/populated_light.png")
     }

@@ -1,18 +1,19 @@
 package com.lnight.valence.features.conversation.impl.ui
 
 import android.content.Context
-import android.view.WindowInsets
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
-import androidx.test.filters.SdkSuppress
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactTrustState
@@ -30,7 +31,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
-@SdkSuppress(minSdkVersion = 30)
 class ConversationImeTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
@@ -54,8 +54,9 @@ class ConversationImeTest {
             .performClick()
             .performTextInput("draft")
         composeRule.waitUntil(5_000) {
-            composeRule.activity.window.decorView.rootWindowInsets
-                ?.isVisible(WindowInsets.Type.ime()) == true
+            ViewCompat
+                .getRootWindowInsets(composeRule.activity.window.decorView)
+                ?.isVisible(WindowInsetsCompat.Type.ime()) == true
         }
 
         composeRule.onNodeWithText("Alice").assertIsDisplayed()
@@ -65,14 +66,12 @@ class ConversationImeTest {
             .onNodeWithContentDescription(context.getString(R.string.conversation_send))
             .assertIsDisplayed()
 
-        val imeBottom =
-            composeRule.activity.window.decorView.rootWindowInsets
-                .getInsets(WindowInsets.Type.ime())
-                .bottom
-        val keyboardTop = composeRule.activity.window.decorView.height - imeBottom
+        val decorView = composeRule.activity.window.decorView
+        val imeInsets = ViewCompat.getRootWindowInsets(decorView) ?: error("IME insets unavailable")
+        val keyboardTop = decorView.height - imeInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom
         val composerBottom =
             composeRule
-                .onNodeWithContentDescription(composerDescription)
+                .onNodeWithTag("conversation-composer")
                 .fetchSemanticsNode()
                 .boundsInWindow
                 .bottom

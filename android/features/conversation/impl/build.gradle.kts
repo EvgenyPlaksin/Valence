@@ -5,6 +5,12 @@ plugins {
 
 android {
     namespace = "com.lnight.valence.features.conversation.impl"
+
+    packaging {
+        jniLibs {
+            keepDebugSymbols += "**/libandroidx.graphics.path.so"
+        }
+    }
 }
 
 dependencies {

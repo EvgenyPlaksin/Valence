@@ -23,9 +23,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -63,6 +65,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -95,6 +98,7 @@ fun ConversationScreen(
     modifier: Modifier = Modifier,
 ) {
     val contact = state.contact
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     Box(modifier.fillMaxSize().imePadding().background(MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxSize()) {
             ConversationHeader(state, onAction)
@@ -115,12 +119,13 @@ fun ConversationScreen(
             ConversationTimeline(
                 state = state,
                 onAction = onAction,
+                imeVisible = imeVisible,
                 modifier = Modifier.weight(1f),
             )
             if (contact?.blocked == true) {
                 BlockedConversationBar(contact.displayName, onAction)
             } else {
-                Composer(state, onAction)
+                Composer(state, onAction, imeVisible)
             }
         }
         AnimatedVisibility(
@@ -444,10 +449,11 @@ private fun StaleDeliveryKeyBanner(
 private fun ConversationTimeline(
     state: ConversationUiState,
     onAction: (ConversationUiAction) -> Unit,
+    imeVisible: Boolean,
     modifier: Modifier,
 ) {
     val listState = rememberLazyListState()
-    LaunchedEffect(state.messages.size, state.composerText) {
+    LaunchedEffect(state.messages.size, imeVisible) {
         if (state.messages.isNotEmpty()) {
             listState.animateScrollToItem(state.messages.size)
         }
@@ -671,7 +677,7 @@ private fun MessageBubble(
                 color = bubbleColor,
                 contentColor = contentColor,
             ) {
-                Column(Modifier.padding(start = 14.dp, top = 9.dp, end = 14.dp, bottom = 7.dp)) {
+                Column(Modifier.padding(start = 14.dp, top = 9.dp, end = 14.dp, bottom = 4.dp)) {
                     val reply = state.messages.firstOrNull { it.id == message.replyToId }
                     if (reply != null) {
                         QuotedReply(reply, state.contact?.displayName.orEmpty())
@@ -687,7 +693,7 @@ private fun MessageBubble(
                         )
                     }
                     Row(
-                        modifier = Modifier.align(Alignment.End).padding(top = 2.dp),
+                        modifier = Modifier.align(Alignment.End),
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -809,7 +815,7 @@ private fun AttachmentCard(message: Message) {
         }
         Column {
             Text(
-                text = message.body ?: "attachment",
+                text = message.body ?: stringResource(R.string.conversation_icon_attachment),
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -865,6 +871,7 @@ private fun StatusIcon(status: MessageStatus) {
 private fun Composer(
     state: ConversationUiState,
     onAction: (ConversationUiAction) -> Unit,
+    imeVisible: Boolean,
 ) {
     val textState = rememberTextFieldState(state.composerText)
     LaunchedEffect(state.composerText) {
@@ -880,7 +887,7 @@ private fun Composer(
     Column(
         Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
+            .then(if (imeVisible) Modifier else Modifier.navigationBarsPadding())
             .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         AnimatedVisibility(
@@ -930,7 +937,7 @@ private fun Composer(
             }
         }
         Surface(
-            modifier = Modifier.fillMaxWidth().height(60.dp),
+            modifier = Modifier.fillMaxWidth().height(60.dp).testTag("conversation-composer"),
             shape = RoundedCornerShape(50),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {

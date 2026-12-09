@@ -103,8 +103,8 @@ fun SettingsScreen(
             SnackbarHost(snackbarHostState) { snackbarData ->
                 Snackbar(
                     snackbarData = snackbarData,
-                    containerColor = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
             }
         },
@@ -866,70 +866,119 @@ private fun LicensesSheet() {
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(start = 22.dp, end = 22.dp, bottom = 30.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(stringResource(R.string.settings_licenses_sheet_title), style = MaterialTheme.typography.headlineSmall)
-        LicenseSection(
-            R.string.settings_license_section_valence,
-            listOf(R.string.settings_license_valence_title to R.string.settings_license_valence_body),
-        )
-        LicenseSection(
-            R.string.settings_license_section_libsignal,
-            listOf(R.string.settings_license_libsignal_title to R.string.settings_license_libsignal_body),
-        )
-        LicenseSection(
-            R.string.settings_license_section_sqlcipher,
-            listOf(R.string.settings_license_sqlcipher_title to R.string.settings_license_sqlcipher_body),
-        )
-        LicenseSection(
-            R.string.settings_license_section_desugar,
-            listOf(R.string.settings_license_desugar_title to R.string.settings_license_desugar_body),
-        )
-        LicenseSection(
-            R.string.settings_license_section_camera,
-            listOf(
-                R.string.settings_license_camerax_title to R.string.settings_license_camerax_body,
-                R.string.settings_license_libyuv_title to R.string.settings_license_libyuv_body,
-            ),
-        )
-        LicenseSection(
-            R.string.settings_license_section_apache,
-            listOf(
-                R.string.settings_license_workmanager_title to R.string.settings_license_workmanager_body,
-                R.string.settings_license_biometric_title to R.string.settings_license_biometric_body,
-                R.string.settings_license_material3_title to R.string.settings_license_material3_body,
-                R.string.settings_license_material_symbols_title to R.string.settings_license_material_symbols_body,
-                R.string.settings_license_third_party_title to R.string.settings_license_third_party_body,
-            ),
-        )
+        licenseEntries.forEach { entry ->
+            LicenseCard(entry.title, entry.license, entry.body)
+        }
     }
 }
 
+private data class LicenseEntry(
+    val title: Int,
+    val license: Int,
+    val body: Int,
+)
+
+private val licenseEntries =
+    listOf(
+        LicenseEntry(
+            R.string.settings_license_valence_title,
+            R.string.settings_license_agpl_badge,
+            R.string.settings_license_valence_body,
+        ),
+        LicenseEntry(
+            R.string.settings_license_libsignal_title,
+            R.string.settings_license_agpl_badge,
+            R.string.settings_license_libsignal_body,
+        ),
+        LicenseEntry(
+            R.string.settings_license_sqlcipher_title,
+            R.string.settings_license_bsd_badge,
+            R.string.settings_license_sqlcipher_body,
+        ),
+        LicenseEntry(
+            R.string.settings_license_desugar_title,
+            R.string.settings_license_gpl_classpath_badge,
+            R.string.settings_license_desugar_body,
+        ),
+        LicenseEntry(
+            R.string.settings_license_camerax_title,
+            R.string.settings_license_apache_badge,
+            R.string.settings_license_camerax_body,
+        ),
+        LicenseEntry(
+            R.string.settings_license_libyuv_title,
+            R.string.settings_license_bsd_badge,
+            R.string.settings_license_libyuv_body,
+        ),
+        LicenseEntry(
+            R.string.settings_license_workmanager_title,
+            R.string.settings_license_apache_badge,
+            R.string.settings_license_workmanager_body,
+        ),
+        LicenseEntry(
+            R.string.settings_license_biometric_title,
+            R.string.settings_license_apache_badge,
+            R.string.settings_license_biometric_body,
+        ),
+        LicenseEntry(
+            R.string.settings_license_material3_title,
+            R.string.settings_license_apache_badge,
+            R.string.settings_license_material3_body,
+        ),
+        LicenseEntry(
+            R.string.settings_license_material_symbols_title,
+            R.string.settings_license_apache_badge,
+            R.string.settings_license_material_symbols_body,
+        ),
+        LicenseEntry(
+            R.string.settings_license_third_party_title,
+            R.string.settings_license_apache_badge,
+            R.string.settings_license_third_party_body,
+        ),
+    )
+
 @Composable
-private fun LicenseSection(
+private fun LicenseCard(
     title: Int,
-    entries: List<Pair<Int, Int>>,
+    license: Int,
+    body: Int,
 ) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Column(
             Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(stringResource(title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            entries.forEachIndexed { index, (entryTitle, entryBody) ->
-                if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(title),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                ) {
                     Text(
-                        stringResource(entryTitle),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        text = stringResource(license),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(stringResource(entryBody), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            Text(stringResource(body), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

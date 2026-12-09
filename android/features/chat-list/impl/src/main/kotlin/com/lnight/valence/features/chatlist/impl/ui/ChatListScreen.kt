@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -790,11 +791,22 @@ private fun LoadingIndicator(
 ) {
     val hasConversations = state.pinnedConversations.isNotEmpty() || state.recentConversations.isNotEmpty()
     if (state.isLoading && !hasConversations) {
-        Text(
-            text = stringResource(R.string.chat_list_loading),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Column(
             modifier = modifier,
-        )
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(40.dp),
+                color = MaterialTheme.colorScheme.primary,
+                strokeWidth = 3.dp,
+            )
+            Text(
+                text = stringResource(R.string.chat_list_loading),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
     }
 }
 
