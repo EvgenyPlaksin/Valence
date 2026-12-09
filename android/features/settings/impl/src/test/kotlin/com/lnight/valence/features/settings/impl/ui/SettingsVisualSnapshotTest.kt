@@ -140,6 +140,16 @@ class SettingsVisualSnapshotTest {
         )
     }
 
+    @Test
+    fun blockedContactsSheetRendersInDarkTheme() {
+        captureSettings(
+            darkTheme = true,
+            preferences = AppPreferences(dynamicColor = false, accentKey = AccentKey.Teal),
+            fileName = "settings/blocked-contacts_dark.png",
+            blockedContactsVisible = true,
+        )
+    }
+
     private fun captureSettings(
         darkTheme: Boolean,
         preferences: AppPreferences,
