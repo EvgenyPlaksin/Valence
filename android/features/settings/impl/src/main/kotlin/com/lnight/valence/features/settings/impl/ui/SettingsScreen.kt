@@ -2,6 +2,7 @@
 
 package com.lnight.valence.features.settings.impl.ui
 
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,6 +38,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -70,6 +72,9 @@ import com.lnight.valence.core.model.AppPreferences
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.ThemeMode
 import com.lnight.valence.core.uitheme.ValenceAccent
+import com.lnight.valence.core.uitheme.components.ValenceAvatar
+import com.lnight.valence.core.uitheme.components.ValenceAvatarShape
+import com.lnight.valence.core.uitheme.components.ValencePastel
 import com.lnight.valence.features.settings.impl.R
 import com.lnight.valence.features.settings.impl.presentation.SettingsError
 import com.lnight.valence.features.settings.impl.presentation.SettingsUiAction
@@ -92,7 +97,15 @@ fun SettingsScreen(
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(snackbarHostState) { snackbarData ->
+                Snackbar(
+                    snackbarData = snackbarData,
+                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                )
+            }
+        },
         containerColor = MaterialTheme.colorScheme.background,
     ) { contentPadding ->
         SettingsPage(
@@ -256,20 +269,39 @@ private fun BlockedContactsSheet(
                 )
             } else {
                 state.blockedContacts.forEach { contact ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                        colors =
+                            CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            ),
                     ) {
-                        Text(
-                            contact.displayName,
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                        TextButton(onClick = { onAction(SettingsUiAction.UnblockContact(contact.id)) }) {
-                            Text(stringResource(R.string.settings_unblock))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            val avatarDescription =
+                                stringResource(R.string.settings_blocked_contact_avatar, contact.displayName)
+                            ValenceAvatar(
+                                initials = contact.displayName.take(1).uppercase(),
+                                modifier = Modifier.semantics { contentDescription = avatarDescription },
+                                shape = ValenceAvatarShape.Cookie,
+                                pastel = ValencePastel.Lavender,
+                                size = 42.dp,
+                            )
+                            Text(
+                                contact.displayName,
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            TextButton(onClick = { onAction(SettingsUiAction.UnblockContact(contact.id)) }) {
+                                Text(stringResource(R.string.settings_unblock))
+                            }
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
         }
@@ -455,12 +487,13 @@ private fun DynamicColorSetting(
     preferences: AppPreferences,
     onAction: (SettingsUiAction) -> Unit,
 ) {
+    val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val subtitle =
         stringResource(
-            if (preferences.dynamicColor) {
-                R.string.settings_dynamic_color_on
-            } else {
-                R.string.settings_dynamic_color_off
+            when {
+                !supportsDynamicColor -> R.string.settings_dynamic_color_requires_android_12
+                preferences.dynamicColor -> R.string.settings_dynamic_color_on
+                else -> R.string.settings_dynamic_color_off
             },
         )
     SettingRow(
@@ -470,6 +503,7 @@ private fun DynamicColorSetting(
         Switch(
             checked = preferences.dynamicColor,
             onCheckedChange = { onAction(SettingsUiAction.SetDynamicColor(it)) },
+            enabled = supportsDynamicColor,
         )
     }
 }
@@ -833,31 +867,68 @@ private fun LicensesSheet() {
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(stringResource(R.string.settings_licenses_sheet_title), style = MaterialTheme.typography.headlineSmall)
-        LicenseEntry(R.string.settings_license_valence_title, R.string.settings_license_valence_body)
-        LicenseEntry(R.string.settings_license_libsignal_title, R.string.settings_license_libsignal_body)
-        LicenseEntry(R.string.settings_license_sqlcipher_title, R.string.settings_license_sqlcipher_body)
-        LicenseEntry(R.string.settings_license_libyuv_title, R.string.settings_license_libyuv_body)
-        LicenseEntry(R.string.settings_license_desugar_title, R.string.settings_license_desugar_body)
-        LicenseEntry(R.string.settings_license_camerax_title, R.string.settings_license_camerax_body)
-        LicenseEntry(R.string.settings_license_workmanager_title, R.string.settings_license_workmanager_body)
-        LicenseEntry(R.string.settings_license_biometric_title, R.string.settings_license_biometric_body)
-        LicenseEntry(R.string.settings_license_material3_title, R.string.settings_license_material3_body)
-        LicenseEntry(
-            R.string.settings_license_material_symbols_title,
-            R.string.settings_license_material_symbols_body,
+        LicenseSection(
+            R.string.settings_license_section_valence,
+            listOf(R.string.settings_license_valence_title to R.string.settings_license_valence_body),
         )
-        LicenseEntry(R.string.settings_license_third_party_title, R.string.settings_license_third_party_body)
+        LicenseSection(
+            R.string.settings_license_section_libsignal,
+            listOf(R.string.settings_license_libsignal_title to R.string.settings_license_libsignal_body),
+        )
+        LicenseSection(
+            R.string.settings_license_section_sqlcipher,
+            listOf(R.string.settings_license_sqlcipher_title to R.string.settings_license_sqlcipher_body),
+        )
+        LicenseSection(
+            R.string.settings_license_section_desugar,
+            listOf(R.string.settings_license_desugar_title to R.string.settings_license_desugar_body),
+        )
+        LicenseSection(
+            R.string.settings_license_section_camera,
+            listOf(
+                R.string.settings_license_camerax_title to R.string.settings_license_camerax_body,
+                R.string.settings_license_libyuv_title to R.string.settings_license_libyuv_body,
+            ),
+        )
+        LicenseSection(
+            R.string.settings_license_section_apache,
+            listOf(
+                R.string.settings_license_workmanager_title to R.string.settings_license_workmanager_body,
+                R.string.settings_license_biometric_title to R.string.settings_license_biometric_body,
+                R.string.settings_license_material3_title to R.string.settings_license_material3_body,
+                R.string.settings_license_material_symbols_title to R.string.settings_license_material_symbols_body,
+                R.string.settings_license_third_party_title to R.string.settings_license_third_party_body,
+            ),
+        )
     }
 }
 
 @Composable
-private fun LicenseEntry(
+private fun LicenseSection(
     title: Int,
-    body: Int,
+    entries: List<Pair<Int, Int>>,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(stringResource(title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Text(stringResource(body), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        shape = RoundedCornerShape(20.dp),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(stringResource(title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            entries.forEachIndexed { index, (entryTitle, entryBody) ->
+                if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        stringResource(entryTitle),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(stringResource(entryBody), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
     }
 }
 

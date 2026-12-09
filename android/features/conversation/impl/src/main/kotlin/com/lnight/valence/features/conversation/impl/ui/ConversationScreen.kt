@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -43,6 +44,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -80,9 +83,7 @@ import com.lnight.valence.features.conversation.impl.presentation.ConversationEr
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
 import kotlinx.coroutines.delay
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 @Composable
 @Suppress("LongMethod")
@@ -210,6 +211,10 @@ fun ConversationScreen(
                                 onAction(ConversationUiAction.DismissOverflowMenu)
                                 onAction(ConversationUiAction.OpenAddContact)
                             },
+                        )
+                        OverflowMenuItem(
+                            label = stringResource(R.string.conversation_menu_rename),
+                            onClick = { onAction(ConversationUiAction.RequestRename) },
                         )
                         OverflowMenuItem(
                             label =
@@ -440,9 +445,9 @@ private fun ConversationTimeline(
     modifier: Modifier,
 ) {
     val listState = rememberLazyListState()
-    LaunchedEffect(state.messages.size) {
+    LaunchedEffect(state.messages.size, state.composerText) {
         if (state.messages.isNotEmpty()) {
-            listState.animateScrollToItem(state.messages.lastIndex)
+            listState.animateScrollToItem(state.messages.size)
         }
     }
     val contact = state.contact
@@ -581,6 +586,7 @@ private fun MessageBubble(
     state: ConversationUiState,
     onAction: (ConversationUiAction) -> Unit,
 ) {
+    val context = LocalContext.current
     var drag by remember { mutableFloatStateOf(0f) }
     var resetDragAfterReply by remember { mutableStateOf(false) }
     val displayedDrag by
@@ -684,7 +690,7 @@ private fun MessageBubble(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = formatTime(message.sentAtMillis),
+                            text = formatTime(context, message.sentAtMillis),
                             fontSize = 11.sp,
                             lineHeight = 13.sp,
                             color = contentColor.copy(alpha = 0.75f),
@@ -737,31 +743,40 @@ private fun MessageBubble(
 @Composable
 private fun QuotedReply(reply: Message) {
     Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.18f),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.07f),
         shape = RoundedCornerShape(10.dp),
         modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
     ) {
-        Column(
-            Modifier
-                .border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp))
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+        Row(
+            modifier = Modifier.padding(vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text =
-                    if (reply.direction == MessageDirection.Outbound) {
-                        stringResource(R.string.conversation_you)
-                    } else {
-                        stringResource(R.string.conversation_bond_contact, "")
-                    },
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
+            Box(
+                Modifier
+                    .width(3.dp)
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MaterialTheme.colorScheme.primary),
             )
-            Text(
-                text = reply.body.orEmpty(),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                fontSize = 13.sp,
-            )
+            Column(Modifier.weight(1f).padding(end = 9.dp)) {
+                Text(
+                    text =
+                        if (reply.direction == MessageDirection.Outbound) {
+                            stringResource(R.string.conversation_you)
+                        } else {
+                            stringResource(R.string.conversation_bond_contact, "")
+                        },
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = reply.body.orEmpty(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontSize = 13.sp,
+                )
+            }
         }
     }
 }
@@ -1027,6 +1042,7 @@ private fun BlockedConversationBar(
 }
 
 @Composable
+@Suppress("LongMethod")
 private fun ConversationActionDialogs(
     state: ConversationUiState,
     onAction: (ConversationUiAction) -> Unit,
@@ -1082,6 +1098,33 @@ private fun ConversationActionDialogs(
             },
             dismissButton = {
                 TextButton(onClick = { onAction(ConversationUiAction.DismissDeleteConfirmation) }) {
+                    Text(stringResource(R.string.conversation_cancel))
+                }
+            },
+        )
+    }
+    if (state.isRenameDialogVisible) {
+        AlertDialog(
+            onDismissRequest = { onAction(ConversationUiAction.DismissRename) },
+            title = { Text(stringResource(R.string.conversation_rename_title)) },
+            text = {
+                OutlinedTextField(
+                    value = state.renameDisplayName,
+                    onValueChange = { onAction(ConversationUiAction.UpdateRenameDisplayName(it)) },
+                    label = { Text(stringResource(R.string.conversation_rename_name_label)) },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { onAction(ConversationUiAction.ConfirmRename) },
+                    enabled = state.renameDisplayName.isNotBlank(),
+                ) {
+                    Text(stringResource(R.string.conversation_rename_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { onAction(ConversationUiAction.DismissRename) }) {
                     Text(stringResource(R.string.conversation_cancel))
                 }
             },
@@ -1197,8 +1240,13 @@ internal fun avatarPastel(key: String?): ValencePastel =
         else -> ValencePastel.Lavender
     }
 
-private fun formatTime(sentAtMillis: Long): String =
-    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(sentAtMillis))
+private fun formatTime(
+    context: android.content.Context,
+    sentAtMillis: Long,
+): String =
+    android.text.format.DateFormat
+        .getTimeFormat(context)
+        .format(Date(sentAtMillis))
 
 private fun Modifier.clickableNoIndication(onClick: () -> Unit): Modifier =
     clickable(

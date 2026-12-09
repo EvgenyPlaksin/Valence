@@ -63,6 +63,20 @@ class ContactRepositoryImplTest {
         }
 
     @Test
+    fun `blank invite nickname falls back to short mailbox id`() =
+        runBlocking {
+            val harness = harness()
+
+            val result =
+                harness.repository.importInvite(
+                    "valence://invite/v1?m=$mailboxId&d=$encodedDeliveryKey&n=%20%20",
+                )
+
+            assertTrue(result is ContactImportResult.Added)
+            assertEquals(mailboxId.takeLast(6), harness.insertedContact?.displayName)
+        }
+
+    @Test
     fun `invite preview returns sanitized details without importing contact`() =
         runBlocking {
             val harness = harness()
