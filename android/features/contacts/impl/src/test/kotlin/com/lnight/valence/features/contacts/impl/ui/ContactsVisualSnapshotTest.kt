@@ -44,11 +44,36 @@ class ContactsVisualSnapshotTest {
 
     @Test
     fun contactsEmptyRendersInLightTheme() =
-        captureContacts(ContactsUiState(isLoading = false), false, "contacts/empty_light.png")
+        captureContacts(ContactsUiState(isLoading = false), false, "contacts/empty_light.png", animationTimeMillis = 0L)
 
     @Test
     fun contactsEmptyRendersInDarkTheme() =
-        captureContacts(ContactsUiState(isLoading = false), true, "contacts/empty_dark.png")
+        captureContacts(ContactsUiState(isLoading = false), true, "contacts/empty_dark.png", animationTimeMillis = 0L)
+
+    @Test
+    fun contactsEmptyWithBlockedContactRendersInDarkTheme() =
+        captureContacts(
+            ContactsUiState(blockedContacts = listOf(blockedContact()), isLoading = false),
+            true,
+            "contacts/empty_blocked_dark.png",
+            animationTimeMillis = 0L,
+        )
+
+    @Test
+    fun blockedContactsSheetRendersBlockedContactInDarkTheme() {
+        captureContacts(
+            ContactsUiState(
+                blockedContacts = listOf(blockedContact()),
+                blockedSheetVisible = true,
+                isLoading = false,
+            ),
+            true,
+            "contacts/blocked_sheet_dark.png",
+            animationTimeMillis = 900L,
+        )
+        composeRule.onNodeWithText("Kai Turner").assertIsDisplayed()
+        composeRule.onNodeWithText("Unblock").assertIsDisplayed()
+    }
 
     @Test
     fun contactsPopulatedRendersInLightTheme() =
@@ -149,6 +174,16 @@ class ContactsVisualSnapshotTest {
         )
     }
 
+    private fun blockedContact() =
+        Contact(
+            id = ContactId("blocked-1"),
+            mailboxId = MailboxId("mbx_blocked_1"),
+            displayName = "Kai Turner",
+            createdAtMillis = 1,
+            trustState = ContactTrustState.VERIFIED,
+            blocked = true,
+        )
+
     private fun entry(
         id: String,
         name: String,
@@ -172,7 +207,11 @@ class ContactsVisualSnapshotTest {
         state: ContactsUiState,
         darkTheme: Boolean,
         fileName: String,
+        animationTimeMillis: Long? = null,
     ) {
+        if (animationTimeMillis != null) {
+            composeRule.mainClock.autoAdvance = false
+        }
         composeRule.setContent {
             ValenceTheme(darkTheme = darkTheme, dynamicColor = false) {
                 ContactsScreen(
@@ -185,6 +224,7 @@ class ContactsVisualSnapshotTest {
                 )
             }
         }
+        animationTimeMillis?.let(composeRule.mainClock::advanceTimeBy)
         composeRule.onRoot().captureRoboImage(snapshotPath(fileName))
     }
 

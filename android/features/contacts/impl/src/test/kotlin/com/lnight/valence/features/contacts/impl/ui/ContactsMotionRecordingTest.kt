@@ -70,19 +70,23 @@ class ContactsMotionRecordingTest {
         }
         composeRule.waitForIdle()
 
+        val rail =
+            composeRule.onNodeWithContentDescription(
+                context.getString(R.string.contacts_fast_scroll_description),
+            )
         composeRule.onRoot().recordRoboVideo(
             composeRule = composeRule,
             filePath = gif.toAbsolutePath().toString(),
             videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
         ) {
-            composeRule
-                .onNodeWithContentDescription(context.getString(R.string.contacts_fast_scroll_description))
-                .performTouchInput {
-                    down(Offset(center.x, 1f))
-                    moveBy(Offset(0f, 20f), delayMillis = 150)
-                    moveBy(Offset(0f, 160f), delayMillis = 700)
-                    up()
-                }
+            rail.performTouchInput { down(Offset(center.x, 1f)) }
+            delay(500L)
+            repeat(8) {
+                rail.performTouchInput { moveBy(Offset(0f, 18f)) }
+                delay(70L)
+            }
+            delay(350L)
+            rail.performTouchInput { up() }
             delay(600L)
         }
         assertTrue("Contacts fast-scroll GIF was not recorded at ${gif.toAbsolutePath()}", gif.toFile().isFile)

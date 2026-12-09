@@ -13,7 +13,7 @@
     <string name="contacts_fast_scroll_description">Contact sections</string>
     <string name="contacts_fast_scroll_active_letter">%1$s</string>
     <string name="contacts_empty_title">No contacts yet</string>
-    <string name="contacts_empty_subtitle">Add someone to start a private conversation.</string>
+    <string name="contacts_empty_subtitle">Scan a friend\'s QR code or paste an invite link to add your first contact.</string>
     <string name="contacts_empty_add">Add Contact</string>
     <string name="contacts_blocked_count">Blocked contacts (%1$d)</string>
     <string name="contacts_blocked_empty">You have no blocked contacts.</string>
@@ -41,4 +41,5 @@
     <string name="contacts_avatar_description">Avatar for %1$s</string>
     <string name="contacts_nav_contacts">Contacts</string>
     <string name="contacts_blocked_sheet_title">Blocked contacts</string>
+    <string name="contacts_blocked_sheet_description">Blocked contacts can\'t message you and are hidden from your chats and contacts.</string>
 </resources>

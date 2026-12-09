@@ -16,6 +16,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -1102,6 +1103,7 @@ private fun Composer(
         if (value != state.composerText) onAction(ConversationUiAction.UpdateComposerText(value))
     }
     val composerDescription = stringResource(R.string.conversation_compose_message)
+    val replyBarEnterOffsetPx = with(LocalDensity.current) { 24.dp.roundToPx() }
     Column(
         Modifier
             .fillMaxWidth()
@@ -1110,7 +1112,15 @@ private fun Composer(
     ) {
         AnimatedVisibility(
             visible = state.replyTo != null,
-            enter = slideInVertically(tween(200)) { it } + fadeIn(tween(200)),
+            enter =
+                slideInVertically(
+                    animationSpec = spring(dampingRatio = 0.55f, stiffness = 520f),
+                ) { replyBarEnterOffsetPx } +
+                    scaleIn(
+                        initialScale = 0.95f,
+                        animationSpec = spring(dampingRatio = 0.55f, stiffness = 520f),
+                    ) +
+                    fadeIn(tween(120)),
             exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(200)),
         ) {
             state.replyTo?.let { reply ->
