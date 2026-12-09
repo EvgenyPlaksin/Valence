@@ -82,6 +82,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.inspect.outputs.head_sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Merge latest base branch
@@ -125,6 +126,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.inspect.outputs.head_ref }}
+          fetch-depth: 0
 
       - name: Merge latest base branch
         env:
