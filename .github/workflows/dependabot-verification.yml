@@ -47,7 +47,7 @@ jobs:
           has_server=false
           while IFS= read -r path; do
             case "$path" in
-              android/build.gradle|android/build.gradle.kts|android/gradle/libs.versions.toml|android/build-logic/build.gradle|android/build-logic/build.gradle.kts)
+              android/build.gradle|android/build.gradle.kts|android/gradle/libs.versions.toml|android/gradle/verification-metadata.xml|android/build-logic/build.gradle|android/build-logic/build.gradle.kts)
                 ;;
               protocol/build.gradle|protocol/build.gradle.kts|protocol/gradle/libs.versions.toml)
                 has_protocol=true
