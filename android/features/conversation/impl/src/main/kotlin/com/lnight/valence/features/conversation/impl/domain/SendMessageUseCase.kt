@@ -33,6 +33,7 @@ class SendMessageUseCase
                 return AppResult.Failure(AppError.Validation(ValidationFailure.BlankMessageText))
             }
 
+            val normalizedText = text.trim()
             val nowMillis = clock.nowMillis()
             val message =
                 Message(
@@ -41,7 +42,7 @@ class SendMessageUseCase
                     direction = MessageDirection.Outbound,
                     status = MessageStatus.Pending,
                     kind = MessageKind.Text,
-                    body = text,
+                    body = normalizedText,
                     replyToId = replyToId,
                     sentAtMillis = nowMillis,
                     serverSeq = null,

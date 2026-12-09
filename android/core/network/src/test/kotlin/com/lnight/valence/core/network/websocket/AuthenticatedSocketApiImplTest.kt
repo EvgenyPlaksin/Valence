@@ -46,7 +46,7 @@ class AuthenticatedSocketApiImplTest {
                                     webSocket: WebSocket,
                                     text: String,
                                 ) {
-                                    if (text.contains("\"type\":\"sync.resume\"")) {
+                                    if (text.contains(""""type":"sync.resume"""")) {
                                         resumeFrames.incrementAndGet()
                                         resumeText.set(text)
                                         receivedResume.countDown()

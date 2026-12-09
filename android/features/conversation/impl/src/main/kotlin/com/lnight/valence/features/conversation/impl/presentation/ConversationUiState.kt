@@ -23,6 +23,8 @@ data class ConversationUiState(
     val isSafetyNumberVisible: Boolean = false,
     val isBlockConfirmationVisible: Boolean = false,
     val isDeleteConfirmationVisible: Boolean = false,
+    val isRenameDialogVisible: Boolean = false,
+    val renameDisplayName: String = "",
     val removeContactOnDelete: Boolean = false,
     val safetyNumber: SafetyNumberUiState = SafetyNumberUiState(),
     val error: ConversationError? = null,
@@ -80,6 +82,16 @@ sealed interface ConversationUiAction {
     data object DismissOverflowMenu : ConversationUiAction
 
     data object ToggleMuted : ConversationUiAction
+
+    data object RequestRename : ConversationUiAction
+
+    data class UpdateRenameDisplayName(
+        val value: String,
+    ) : ConversationUiAction
+
+    data object DismissRename : ConversationUiAction
+
+    data object ConfirmRename : ConversationUiAction
 
     data object RequestBlock : ConversationUiAction
 

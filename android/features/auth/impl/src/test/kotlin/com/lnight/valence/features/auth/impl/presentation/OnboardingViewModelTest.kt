@@ -1,15 +1,20 @@
 package com.lnight.valence.features.auth.impl.presentation
 
 import androidx.lifecycle.ViewModelStore
+import com.lnight.valence.core.model.AppPreferences
+import com.lnight.valence.core.model.PreferencesUpdateResult
 import com.lnight.valence.core.model.auth.AuthAccountState
 import com.lnight.valence.core.model.auth.AuthOperationResult
 import com.lnight.valence.core.model.repository.AuthRepository
+import com.lnight.valence.core.model.repository.PreferencesRepository
 import com.lnight.valence.features.auth.impl.domain.RegisterAccountUseCase
+import com.lnight.valence.features.auth.impl.domain.SaveOnboardingNicknameUseCase
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -46,16 +51,33 @@ class OnboardingViewModelTest {
     fun `nickname is capped in state and trimmed when registration begins`() =
         runTest(dispatcher) {
             val repository = FakeAuthRepository()
-            val viewModel = viewModel(repository)
+            val preferencesRepository = FakePreferencesRepository()
+            val viewModel = viewModel(repository, preferencesRepository)
+            viewModelStore.put("onboarding", viewModel)
+            val nickname = "M".repeat(40)
+            viewModel.onAction(OnboardingUiAction.UpdateNickname(nickname))
+
+            assertEquals("M".repeat(32), viewModel.uiState.value.nickname)
+
+            viewModel.onAction(OnboardingUiAction.CreateMailboxClicked)
+            advanceUntilIdle()
+
+            assertEquals("M".repeat(32), preferencesRepository.preferences.value.nickname)
+            assertEquals(OnboardingPhase.Success, viewModel.uiState.value.phase)
+        }
+
+    @Test
+    fun `successful registration saves trimmed nickname to preferences`() =
+        runTest(dispatcher) {
+            val preferencesRepository = FakePreferencesRepository()
+            val viewModel = viewModel(FakeAuthRepository(), preferencesRepository)
             viewModelStore.put("onboarding", viewModel)
 
-            viewModel.onAction(OnboardingUiAction.UpdateNickname("  ${"a".repeat(40)}  "))
-
-            assertEquals(32, viewModel.uiState.value.nickname.length)
+            viewModel.onAction(OnboardingUiAction.UpdateNickname(" Maya "))
             viewModel.onAction(OnboardingUiAction.CreateMailboxClicked)
+            advanceUntilIdle()
 
-            assertEquals("a".repeat(30), viewModel.uiState.value.nickname)
-            assertTrue(viewModel.uiState.value.isRegistering)
+            assertEquals("Maya", preferencesRepository.preferences.value.nickname)
         }
 
     @Test
@@ -63,10 +85,12 @@ class OnboardingViewModelTest {
         runTest(dispatcher) {
             val completion = CompletableDeferred<AuthOperationResult>()
             val repository = FakeAuthRepository { completion.await() }
-            val viewModel = viewModel(repository)
+            val preferencesRepository = FakePreferencesRepository()
+            val viewModel = viewModel(repository, preferencesRepository)
             viewModelStore.put("onboarding", viewModel)
             val event = async { viewModel.events.first() }
 
+            viewModel.onAction(OnboardingUiAction.UpdateNickname("Alex"))
             viewModel.onAction(OnboardingUiAction.CreateMailboxClicked)
             viewModel.onAction(OnboardingUiAction.CreateMailboxClicked)
 
@@ -79,6 +103,7 @@ class OnboardingViewModelTest {
             assertEquals(OnboardingPhase.Success, viewModel.uiState.value.phase)
             assertEquals(OnboardingUiEvent.NavigateToChatList, event.await())
             assertEquals(1, repository.registerCalls)
+            assertEquals("Alex", preferencesRepository.preferences.value.nickname)
         }
 
     @Test
@@ -86,7 +111,7 @@ class OnboardingViewModelTest {
         runTest(dispatcher) {
             val completion = CompletableDeferred<AuthOperationResult>()
             val repository = FakeAuthRepository { completion.await() }
-            val viewModel = viewModel(repository)
+            val viewModel = viewModel(repository, FakePreferencesRepository())
             viewModelStore.put("onboarding", viewModel)
             viewModel.onAction(OnboardingUiAction.UpdateNickname("  Alex  "))
             viewModel.onAction(OnboardingUiAction.CreateMailboxClicked)
@@ -107,7 +132,24 @@ class OnboardingViewModelTest {
             assertNull(viewModel.uiState.value.failure)
         }
 
-    private fun viewModel(repository: FakeAuthRepository) = OnboardingViewModel(RegisterAccountUseCase(repository))
+    private fun viewModel(
+        repository: FakeAuthRepository,
+        preferencesRepository: FakePreferencesRepository,
+    ) = OnboardingViewModel(
+        RegisterAccountUseCase(repository),
+        SaveOnboardingNicknameUseCase(preferencesRepository),
+    )
+
+    private class FakePreferencesRepository : PreferencesRepository {
+        val preferences = MutableStateFlow(AppPreferences())
+
+        override fun observe(): Flow<AppPreferences> = preferences
+
+        override suspend fun update(transform: (AppPreferences) -> AppPreferences): PreferencesUpdateResult {
+            preferences.value = transform(preferences.value)
+            return PreferencesUpdateResult.Saved
+        }
+    }
 
     private class FakeAuthRepository(
         private val registration: suspend () -> AuthOperationResult = { AuthOperationResult.Completed },

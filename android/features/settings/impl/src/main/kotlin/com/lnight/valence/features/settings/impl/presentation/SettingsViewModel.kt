@@ -62,15 +62,15 @@ class SettingsViewModel
                             )
                         loadInvite(preferences.nickname)
                     }
-                viewModelScope.launch {
-                    observeBlockedContacts()
-                        .catch {
-                            mutableUiState.value =
-                                mutableUiState.value.copy(error = SettingsError.LoadFailed)
-                        }.collect { contacts ->
-                            mutableUiState.value = mutableUiState.value.copy(blockedContacts = contacts)
-                        }
-                }
+            }
+            viewModelScope.launch {
+                observeBlockedContacts()
+                    .catch {
+                        mutableUiState.value =
+                            mutableUiState.value.copy(error = SettingsError.LoadFailed)
+                    }.collect { contacts ->
+                        mutableUiState.value = mutableUiState.value.copy(blockedContacts = contacts)
+                    }
             }
         }
 
