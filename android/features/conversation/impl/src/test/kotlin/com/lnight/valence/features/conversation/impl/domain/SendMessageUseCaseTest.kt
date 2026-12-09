@@ -82,9 +82,9 @@ class SendMessageUseCaseTest {
             runSuspending {
                 useCase(
                     ContactId("contact-1"),
-                    """  Hello
-
-""",
+                    """
+                    |  Hello
+                    """.trimMargin() + '\n',
                 )
             }
 
