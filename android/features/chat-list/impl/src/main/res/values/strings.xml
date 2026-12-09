@@ -53,7 +53,7 @@
     <string name="chat_list_delete_remove_contact">Also remove contact &amp; safety verification</string>
     <string name="chat_list_cancel">Cancel</string>
     <string name="chat_list_start_conversation">Start a conversation</string>
-    <string name="chat_list_loading">Loading conversations</string>
+    <string name="chat_list_loading">Loading chats</string>
     <string name="chat_list_conversation_description">%1$s. %2$s</string>
     <string name="add_contact_title">Add Contact</string>
     <string name="add_contact_back">Back</string>

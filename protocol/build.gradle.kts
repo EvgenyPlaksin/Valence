@@ -17,7 +17,7 @@ dependencies {
     api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
 
     testImplementation(kotlin("test"))
-    testImplementation(testFixtures(project))
+    testImplementation(testFixtures(project(":")))
     testImplementation("com.lemonappdev:konsist:0.18.1")
 }
 

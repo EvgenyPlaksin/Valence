@@ -72,6 +72,10 @@
     <string name="settings_license_section_desugar">desugar_jdk_libs</string>
     <string name="settings_license_section_camera">CameraX · libyuv</string>
     <string name="settings_license_section_apache">Apache-2.0 libraries</string>
+    <string name="settings_license_agpl_badge">AGPL-3.0</string>
+    <string name="settings_license_bsd_badge">BSD-3-Clause</string>
+    <string name="settings_license_gpl_classpath_badge">GPL-2.0 + Classpath Exception</string>
+    <string name="settings_license_apache_badge">Apache-2.0</string>
     <string name="settings_license_valence_title">Valence</string>
     <string name="settings_license_valence_body">Valence is licensed under the GNU Affero General Public License, version 3.0 (AGPL-3.0).</string>
     <string name="settings_license_libsignal_title">libsignal</string>

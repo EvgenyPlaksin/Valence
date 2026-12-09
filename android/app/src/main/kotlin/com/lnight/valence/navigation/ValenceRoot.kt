@@ -1,5 +1,6 @@
 package com.lnight.valence.navigation
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -174,14 +175,18 @@ internal fun LoadingSurface() {
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Surface(
-                modifier = Modifier.size(156.dp).clip(ValenceScallop9Shape),
-                shape = ValenceScallop9Shape,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            Box(
+                modifier = Modifier.size(156.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    ValenceLogo(Modifier.size(112.dp).graphicsLayer { rotationZ = rotation })
-                }
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { rotationZ = rotation }
+                        .clip(ValenceScallop9Shape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                )
+                LoadingLogo()
             }
             Text(
                 stringResource(R.string.app_loading),
@@ -190,6 +195,45 @@ internal fun LoadingSurface() {
             )
         }
     }
+}
+
+@Composable
+@Suppress("MagicNumber")
+private fun LoadingLogo() {
+    val transition = rememberInfiniteTransition(label = "loading-logo-breath")
+    val floatY by
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = -2.5f,
+            animationSpec =
+                infiniteRepeatable(
+                    animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+            label = "loading-logo-float-y",
+        )
+    val breathScale by
+        transition.animateFloat(
+            initialValue = 1f,
+            targetValue = 1.025f,
+            animationSpec =
+                infiniteRepeatable(
+                    animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+            label = "loading-logo-breath-scale",
+        )
+    ValenceLogo(
+        modifier =
+            Modifier
+                .size(112.dp)
+                .graphicsLayer {
+                    translationY = floatY.dp.toPx()
+                    scaleX = breathScale
+                    scaleY = breathScale
+                    transformOrigin = TransformOrigin(0.5f, 0.9f)
+                },
+    )
 }
 
 @Composable

@@ -3,8 +3,11 @@ package com.lnight.valence.features.settings.impl.ui
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -20,6 +23,7 @@ import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.uitheme.ValenceAccent
 import com.lnight.valence.core.uitheme.ValenceTheme
+import com.lnight.valence.features.settings.impl.R
 import com.lnight.valence.features.settings.impl.presentation.SettingsUiState
 import org.junit.Rule
 import org.junit.Test
@@ -131,6 +135,26 @@ class SettingsVisualSnapshotTest {
     }
 
     @Test
+    fun lightSnackbarRendersWithTonalColors() {
+        captureSettings(
+            darkTheme = false,
+            preferences = AppPreferences(),
+            fileName = "settings/snackbar_light.png",
+            showSnackbar = true,
+        )
+    }
+
+    @Test
+    fun darkSnackbarRendersWithTonalColors() {
+        captureSettings(
+            darkTheme = true,
+            preferences = AppPreferences(dynamicColor = false, accentKey = AccentKey.Teal),
+            fileName = "settings/snackbar_dark.png",
+            showSnackbar = true,
+        )
+    }
+
+    @Test
     fun blockedContactsSheetRendersInLightTheme() {
         captureSettings(
             darkTheme = false,
@@ -157,9 +181,15 @@ class SettingsVisualSnapshotTest {
         scrollToText: String? = null,
         aboutVisible: Boolean = false,
         blockedContactsVisible: Boolean = false,
+        showSnackbar: Boolean = false,
     ) {
         composeRule.setContent {
             val density = LocalDensity.current
+            val snackbarHostState = remember { SnackbarHostState() }
+            val snackbarMessage = stringResource(R.string.settings_invite_copied)
+            LaunchedEffect(showSnackbar) {
+                if (showSnackbar) snackbarHostState.showSnackbar(snackbarMessage)
+            }
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f)) {
                 ValenceTheme(
                     darkTheme = darkTheme,
@@ -193,7 +223,7 @@ class SettingsVisualSnapshotTest {
                             ),
                         versionName = "0.1.0",
                         versionCode = 1,
-                        snackbarHostState = SnackbarHostState(),
+                        snackbarHostState = snackbarHostState,
                         onAction = {},
                         onBack = {},
                         onCopyMailboxId = {},
