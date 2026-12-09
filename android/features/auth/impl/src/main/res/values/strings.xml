@@ -11,4 +11,5 @@
     <string name="onboarding_error_verification">We could not verify your mailbox. Please try again.</string>
     <string name="onboarding_error_connection">Could not connect. Check your connection and try again.</string>
     <string name="onboarding_error_registration">Could not create your mailbox. Please try again.</string>
+    <string name="onboarding_error_preferences">Your mailbox was created, but your nickname could not be saved. Try creating the mailbox again.</string>
 </resources>
