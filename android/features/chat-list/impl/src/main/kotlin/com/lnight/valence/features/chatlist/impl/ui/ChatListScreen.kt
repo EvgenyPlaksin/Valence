@@ -132,13 +132,6 @@ fun ChatListScreen(
     )
     Box(modifier.fillMaxSize().background(colors.background)) {
         ChatListBody(state, onAction)
-        ChatListFabScrim(scrimAlpha, onAction)
-        ChatListFloatingActions(
-            expanded = state.isFabExpanded,
-            description = fabDescription,
-            onAction = onAction,
-            modifier = Modifier.align(Alignment.BottomEnd),
-        )
         LoadingIndicator(state, modifier = Modifier.align(Alignment.Center))
         ChatListActionOverlays(state, onAction)
     }

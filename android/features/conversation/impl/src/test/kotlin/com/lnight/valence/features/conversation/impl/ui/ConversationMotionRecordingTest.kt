@@ -38,6 +38,7 @@ import com.lnight.valence.features.conversation.impl.presentation.ConversationUi
 import com.lnight.valence.features.conversation.impl.presentation.SafetyNumberUiState
 import kotlinx.coroutines.delay
 import org.junit.After
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
@@ -46,6 +47,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.nio.file.Files
+import java.nio.file.Paths
 import java.util.TimeZone
 
 @OptIn(ExperimentalRoborazziApi::class)
@@ -105,6 +108,45 @@ class ConversationMotionRecordingTest {
             message.performTouchInput { up() }
             delay(700L)
         }
+    }
+
+    @Test
+    fun recordsReplyJumpGifWhenOptedIn() {
+        assumeTrue(java.lang.Boolean.getBoolean("valence.animation.record"))
+        val gif = Paths.get("build/outputs/roborazzi/conversation_reply_jump.gif")
+        Files.createDirectories(gif.parent)
+        Files.deleteIfExists(gif)
+        val state = mutableStateOf(motionReplyJumpState())
+        composeRule.setContent {
+            ConversationMotionTheme {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = { action ->
+                        if (action is ConversationUiAction.JumpToReply) {
+                            state.value =
+                                state.value.copy(
+                                    jumpRequestMessageId = action.messageId,
+                                    highlightedMessageId = action.messageId,
+                                )
+                        }
+                    },
+                    modifier = Modifier,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onRoot().recordRoboVideo(
+            composeRule = composeRule,
+            filePath = gif.toAbsolutePath().toString(),
+            videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
+        ) {
+            composeRule
+                .onNodeWithText("Morning! Did you get a chance to look at the relay design?")
+                .performClick()
+            delay(900L)
+        }
+        assertTrue("Conversation reply-jump GIF was not recorded at ${gif.toAbsolutePath()}", gif.toFile().isFile)
     }
 
     @Test
@@ -402,6 +444,45 @@ private fun motionRestingState(): ConversationUiState =
         contact = motionContact(ContactTrustState.VERIFIED),
         messages = motionMessages(),
     )
+
+private fun motionReplyJumpState(): ConversationUiState {
+    val original = motionMessages().first()
+    val reply = motionMessages().last()
+    val messages =
+        buildList {
+            add(original)
+            repeat(14) { index ->
+                add(
+                    original.copy(
+                        id = MessageId("middle-$index"),
+                        direction = MessageDirection.Outbound,
+                        status = MessageStatus.Sent,
+                        body = "Message ${index + 2}",
+                        sentAtMillis = (index + 2) * 1_000L,
+                        serverSeq = null,
+                        serverTsMillis = null,
+                        receivedAtMillis = null,
+                        createdAtMillis = (index + 2) * 1_000L,
+                    ),
+                )
+            }
+            add(
+                reply.copy(
+                    id = MessageId("reply"),
+                    status = MessageStatus.Sent,
+                    body = "A reply to the first message",
+                    replyToId = original.id,
+                    sentAtMillis = 20_000L,
+                    createdAtMillis = 20_000L,
+                ),
+            )
+        }
+    return ConversationUiState(
+        contactId = ContactId("maya"),
+        contact = motionContact(ContactTrustState.VERIFIED),
+        messages = messages,
+    )
+}
 
 private fun motionSafetyState(trustState: ContactTrustState): ConversationUiState =
     ConversationUiState(

@@ -17,4 +17,12 @@
     <string name="app_preferences_error_title">Unable to load preferences</string>
     <string name="app_preferences_error_description">Valence cannot safely determine whether the app is locked. Try loading your preferences again.</string>
     <string name="app_preferences_retry">Retry</string>
+    <string name="app_nav_chats">Chats</string>
+    <string name="app_nav_contacts">Contacts</string>
+    <string name="app_nav_unread">Unread chats: %1$d</string>
+    <string name="app_nav_add_contact">Add contact</string>
+    <string name="app_nav_scan_qr">Scan Invite QR</string>
+    <string name="app_nav_paste_link">Paste Invite Link</string>
+    <string name="app_nav_speed_dial_open">Open add contact options</string>
+    <string name="app_nav_speed_dial_close">Close add contact options</string>
 </resources>

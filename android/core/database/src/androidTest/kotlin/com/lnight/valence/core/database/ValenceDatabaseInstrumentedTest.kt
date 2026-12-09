@@ -427,6 +427,14 @@ class ValenceDatabaseInstrumentedTest {
                     assertEquals(0, cursor.getInt(0))
                 }
             versionEight.close()
+            val versionNine = helper.runMigrationsAndValidate(name, 9, true, MIGRATION_8_9)
+            versionNine
+                .query("SELECT favorite FROM contact WHERE contact_id = 'c1'")
+                .use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(0, cursor.getInt(0))
+                }
+            versionNine.close()
             context.deleteDatabase(name)
         }
 

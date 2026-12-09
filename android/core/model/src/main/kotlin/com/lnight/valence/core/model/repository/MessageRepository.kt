@@ -16,7 +16,15 @@ interface MessageRepository {
 
     suspend fun findMessage(messageId: MessageId): Message?
 
+    suspend fun deleteMessageLocally(messageId: MessageId): MessageDeletionResult = MessageDeletionResult.NotFound
+
     suspend fun retryMessage(messageId: MessageId): MessageRetryResult = MessageRetryResult.NotFound
+}
+
+sealed interface MessageDeletionResult {
+    data object Deleted : MessageDeletionResult
+
+    data object NotFound : MessageDeletionResult
 }
 
 sealed interface MessageRetryResult {

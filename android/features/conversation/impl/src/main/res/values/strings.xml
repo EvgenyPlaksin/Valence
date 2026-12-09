@@ -94,4 +94,15 @@
     <string name="conversation_no_messages">Say hello whenever you’re ready. Your messages stay private to you both.</string>
     <string name="conversation_empty_title">Encrypted chat with %1$s</string>
     <string name="conversation_empty_security">End-to-end encrypted · PQXDH + Sealed Sender</string>
+    <string name="conversation_message_reply">Reply</string>
+    <string name="conversation_message_copy">Copy</string>
+    <string name="conversation_message_delete">Delete for me</string>
+    <string name="conversation_message_delete_title">Delete message for me?</string>
+    <string name="conversation_message_delete_body">This removes the message only from this device.</string>
+    <string name="conversation_message_delete_confirm">Delete</string>
+    <string name="conversation_message_deleted">Message deleted</string>
+    <string name="conversation_message_delete_failed">Message could not be deleted.</string>
+    <string name="conversation_message_copied">Message copied</string>
+    <string name="conversation_original_deleted">Original message deleted</string>
+    <string name="conversation_original_not_found">Original message not found</string>
 </resources>

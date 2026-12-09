@@ -77,6 +77,7 @@ internal data class ContactEntity(
     @ColumnInfo(name = "created_at") val createdAtMillis: Long,
     @ColumnInfo(name = "delivery_key_revision", defaultValue = "0") val deliveryKeyRevision: Long = 0,
     @ColumnInfo(name = "blocked", defaultValue = "0") val blocked: Int = 0,
+    @ColumnInfo(name = "favorite", defaultValue = "0") val favorite: Int = 0,
 )
 
 @Entity(

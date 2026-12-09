@@ -52,4 +52,25 @@ class DatabaseMigrationsTest {
         assertTrue(statements[0].contains("DEFAULT 'system'"))
         assertTrue(statements[1].contains("VALUES (1, NULL, 1, 'electric', 'system', 0, 0)"))
     }
+
+    @Test
+    fun `version nine migration adds a nonfavorite default to contacts`() {
+        val statements = mutableListOf<String>()
+        val database =
+            Proxy
+                .newProxyInstance(
+                    SupportSQLiteDatabase::class.java.classLoader,
+                    arrayOf(SupportSQLiteDatabase::class.java),
+                ) { _, method, arguments ->
+                    if (method.name == "execSQL") {
+                        statements += arguments?.get(0) as String
+                    }
+                    null
+                } as SupportSQLiteDatabase
+
+        MIGRATION_8_9.migrate(database)
+
+        assertEquals(1, statements.size)
+        assertTrue(statements.single().contains("favorite INTEGER NOT NULL DEFAULT 0"))
+    }
 }

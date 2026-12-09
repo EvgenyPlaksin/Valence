@@ -8,6 +8,7 @@ import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageId
+import com.lnight.valence.core.model.repository.MessageDeletionResult
 import com.lnight.valence.core.model.repository.MessageEnqueueResult
 import com.lnight.valence.core.model.repository.MessageRepository
 import com.lnight.valence.core.model.repository.MessageRetryResult
@@ -48,6 +49,11 @@ internal class MessageRepositoryImpl
         override suspend fun findMessage(messageId: MessageId): Message? =
             withContext(dispatchers.io) {
                 openDatabase().messageStore.getMessage(messageId)
+            }
+
+        override suspend fun deleteMessageLocally(messageId: MessageId): MessageDeletionResult =
+            withContext(dispatchers.io) {
+                openDatabase().messageStore.deleteMessageLocally(messageId)
             }
 
         override suspend fun retryMessage(messageId: MessageId): MessageRetryResult =

@@ -25,6 +25,7 @@ import com.lnight.valence.core.model.repository.MessageRetryResult
 import com.lnight.valence.core.model.repository.SessionRepository
 import com.lnight.valence.features.conversation.impl.domain.AcceptChangedIdentityUseCase
 import com.lnight.valence.features.conversation.impl.domain.DeleteConversationUseCase
+import com.lnight.valence.features.conversation.impl.domain.DeleteMessageLocallyUseCase
 import com.lnight.valence.features.conversation.impl.domain.LoadSafetyNumberUseCase
 import com.lnight.valence.features.conversation.impl.domain.MarkConversationReadUseCase
 import com.lnight.valence.features.conversation.impl.domain.ObserveConversationDetailUseCase
@@ -233,6 +234,7 @@ class ConversationViewModelTest {
             SetConversationBlockedUseCase(contactRepository),
             DeleteConversationUseCase(conversationRepository, contactRepository),
             RenameContactUseCase(contactRepository),
+            DeleteMessageLocallyUseCase(messageRepository),
         )
     }
 }

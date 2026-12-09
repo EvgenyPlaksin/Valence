@@ -1,6 +1,7 @@
 package com.lnight.valence.core.database
 
 import com.lnight.valence.core.model.Contact
+import com.lnight.valence.core.model.ContactDirectoryEntry
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.Conversation
@@ -10,6 +11,8 @@ import kotlinx.coroutines.flow.map
 @Suppress("TooManyFunctions")
 interface LocalContactStore {
     fun observeContacts(): Flow<List<Contact>>
+
+    fun observeDirectory(): Flow<List<ContactDirectoryEntry>> = kotlinx.coroutines.flow.flowOf(emptyList())
 
     fun observeBlockedContacts(): Flow<List<Contact>> =
         observeContacts().map { contacts -> contacts.filter(Contact::blocked) }
@@ -75,6 +78,11 @@ interface LocalContactStore {
     suspend fun setBlocked(
         contactId: ContactId,
         blocked: Boolean,
+    ): ContactStoreMutationResult = ContactStoreMutationResult.NotFound
+
+    suspend fun setFavorite(
+        contactId: ContactId,
+        favorite: Boolean,
     ): ContactStoreMutationResult = ContactStoreMutationResult.NotFound
 
     suspend fun deleteContact(contactId: ContactId): ContactStoreMutationResult = ContactStoreMutationResult.NotFound

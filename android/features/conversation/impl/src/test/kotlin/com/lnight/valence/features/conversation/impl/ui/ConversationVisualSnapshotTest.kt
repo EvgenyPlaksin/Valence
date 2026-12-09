@@ -165,6 +165,36 @@ class ConversationVisualSnapshotTest {
         captureConversation(quotedMessageState(), true, "conversation/quote_dark.png")
 
     @Test
+    fun messageActionsMenuRendersInLightTheme() =
+        captureConversation(
+            restingState().copy(
+                selectedMessageId = MessageId("message-1"),
+                isMessageActionsVisible = true,
+            ),
+            false,
+            "conversation/message-actions_light.png",
+        )
+
+    @Test
+    fun deleteMessageConfirmationRendersInLightTheme() =
+        captureConversation(
+            restingState().copy(
+                selectedMessageId = MessageId("message-1"),
+                isDeleteMessageConfirmationVisible = true,
+            ),
+            false,
+            "conversation/delete-message-confirmation_light.png",
+        )
+
+    @Test
+    fun jumpedToMessageRendersHighlightedInLightTheme() =
+        captureConversation(
+            restingState().copy(highlightedMessageId = MessageId("message-1")),
+            false,
+            "conversation/reply-jump-highlight_light.png",
+        )
+
+    @Test
     fun quotedMessageDisplaysContactName() {
         composeRule.setContent {
             SnapshotTheme(false) {
@@ -258,10 +288,10 @@ class ConversationVisualSnapshotTest {
                 .onNodeWithTag("conversation-header")
                 .fetchSemanticsNode()
                 .boundsInRoot.bottom
-        val dayChip = composeRule.onNodeWithText("Today · End-to-end encrypted").fetchSemanticsNode()
+        val dayChip = composeRule.onNodeWithTag("conversation-day-chip").fetchSemanticsNode()
         val firstMessage =
             composeRule
-                .onAllNodesWithTag("conversation-message-bubble")
+                .onAllNodesWithTag("conversation-message-bubble", useUnmergedTree = true)
                 .fetchSemanticsNodes()
                 .first()
         val expectedSpacing = with(composeRule.density) { 14.dp.toPx() }
@@ -401,17 +431,17 @@ class ConversationVisualSnapshotTest {
                 .boundsInRoot.bottom
         val dayChipTop =
             composeRule
-                .onNodeWithText("Today · End-to-end encrypted")
+                .onNodeWithTag("conversation-day-chip")
                 .fetchSemanticsNode()
                 .boundsInRoot.top
         val firstMessage =
             composeRule
-                .onAllNodesWithTag("conversation-message-bubble")
+                .onAllNodesWithTag("conversation-message-bubble", useUnmergedTree = true)
                 .fetchSemanticsNodes()
                 .first()
         val dayChipBottom =
             composeRule
-                .onNodeWithText("Today · End-to-end encrypted")
+                .onNodeWithTag("conversation-day-chip")
                 .fetchSemanticsNode()
                 .boundsInRoot.bottom
 

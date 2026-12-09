@@ -14,6 +14,11 @@ internal interface MessageDao {
     @Query("SELECT * FROM message WHERE message_id = :messageId")
     suspend fun getMessage(messageId: String): MessageEntity?
 
+    @Query(
+        "SELECT * FROM message WHERE conversation_id = :conversationId ORDER BY sent_at DESC, message_id DESC LIMIT 1",
+    )
+    suspend fun getLatestMessage(conversationId: String): MessageEntity?
+
     @Query("SELECT * FROM message WHERE server_seq = :serverSeq")
     suspend fun getMessageByServerSeq(serverSeq: Long): MessageEntity?
 

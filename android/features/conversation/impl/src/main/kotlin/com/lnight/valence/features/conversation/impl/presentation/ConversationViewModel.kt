@@ -11,6 +11,7 @@ import com.lnight.valence.core.model.repository.MessageRetryResult
 import com.lnight.valence.features.conversation.impl.domain.AcceptChangedIdentityResult
 import com.lnight.valence.features.conversation.impl.domain.AcceptChangedIdentityUseCase
 import com.lnight.valence.features.conversation.impl.domain.DeleteConversationUseCase
+import com.lnight.valence.features.conversation.impl.domain.DeleteMessageLocallyUseCase
 import com.lnight.valence.features.conversation.impl.domain.LoadSafetyNumberUseCase
 import com.lnight.valence.features.conversation.impl.domain.MarkConversationReadUseCase
 import com.lnight.valence.features.conversation.impl.domain.ObserveConversationDetailUseCase
@@ -46,6 +47,7 @@ class ConversationViewModel
         private val setConversationBlocked: SetConversationBlockedUseCase,
         private val deleteConversation: DeleteConversationUseCase,
         private val renameContact: RenameContactUseCase,
+        private val deleteMessageLocally: DeleteMessageLocallyUseCase,
     ) : ViewModel() {
         private val mutableUiState = MutableStateFlow(ConversationUiState())
         val uiState = mutableUiState.asStateFlow()
@@ -205,6 +207,67 @@ class ConversationViewModel
 
                 ConversationUiAction.ClearReply -> {
                     mutableUiState.value = mutableUiState.value.copy(replyTo = null)
+                }
+
+                is ConversationUiAction.ShowMessageActions -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            selectedMessageId = action.messageId,
+                            isMessageActionsVisible = true,
+                        )
+                }
+
+                ConversationUiAction.DismissMessageActions -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(isMessageActionsVisible = false)
+                }
+
+                ConversationUiAction.StartReplyFromMenu -> {
+                    mutableUiState.value.selectedMessageId?.let { messageId ->
+                        startReply(messageId)
+                        mutableUiState.value =
+                            mutableUiState.value.copy(isMessageActionsVisible = false)
+                    }
+                }
+
+                ConversationUiAction.CopySelectedMessage -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(isMessageActionsVisible = false)
+                    mutableUiState.value.selectedMessageId?.let { messageId ->
+                        mutableUiState.value.messages
+                            .firstOrNull { it.id == messageId }
+                            ?.body
+                            ?.let { emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.MessageCopied)) }
+                    }
+                }
+
+                ConversationUiAction.RequestDeleteSelectedMessage -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            isMessageActionsVisible = false,
+                            isDeleteMessageConfirmationVisible = true,
+                        )
+                }
+
+                ConversationUiAction.DismissDeleteSelectedMessage -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(isDeleteMessageConfirmationVisible = false)
+                }
+
+                ConversationUiAction.ConfirmDeleteSelectedMessage -> {
+                    deleteSelectedMessage()
+                }
+
+                is ConversationUiAction.JumpToReply -> {
+                    jumpToReply(action.messageId)
+                }
+
+                ConversationUiAction.ClearMessageHighlight -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            highlightedMessageId = null,
+                            jumpRequestMessageId = null,
+                        )
                 }
 
                 is ConversationUiAction.RetryMessage -> {
@@ -396,6 +459,40 @@ class ConversationViewModel
                         emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.MessageRetryFailed))
                     }
                 }
+            }
+        }
+
+        private fun deleteSelectedMessage() {
+            val messageId = mutableUiState.value.selectedMessageId ?: return
+            viewModelScope.launch {
+                if (deleteMessageLocally(messageId)) {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            isDeleteMessageConfirmationVisible = false,
+                            selectedMessageId = null,
+                        )
+                    emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.MessageDeleted))
+                } else {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            isDeleteMessageConfirmationVisible = false,
+                            selectedMessageId = null,
+                        )
+                    emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.MessageDeleteFailed))
+                }
+            }
+        }
+
+        private fun jumpToReply(messageId: MessageId) {
+            val exists = mutableUiState.value.messages.any { it.id == messageId }
+            if (exists) {
+                mutableUiState.value =
+                    mutableUiState.value.copy(
+                        jumpRequestMessageId = messageId,
+                        highlightedMessageId = messageId,
+                    )
+            } else {
+                emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.OriginalMessageNotFound))
             }
         }
 

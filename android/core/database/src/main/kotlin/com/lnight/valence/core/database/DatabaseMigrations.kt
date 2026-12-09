@@ -229,3 +229,10 @@ internal val MIGRATION_7_8 =
             db.execSQL("ALTER TABLE contact ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0")
         }
     }
+
+internal val MIGRATION_8_9 =
+    object : Migration(8, 9) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE contact ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0")
+        }
+    }

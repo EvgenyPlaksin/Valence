@@ -42,6 +42,52 @@ class ConversationSummaryInstrumentedTest {
         }
 
     @Test
+    fun deletingUnreadInboundRecalculatesSummaryAndUnreadCount() =
+        runBlocking {
+            withDatabase { database ->
+                val contactId = ContactId("delete-contact")
+                val conversationId = ConversationId("delete-conversation")
+                seedContact(database, contactId)
+                seedConversation(database, contactId, conversationId)
+                val databaseRows = (database as ValenceDatabaseImpl).roomDatabase
+                databaseRows.conversationDao().clearUnreadCount(conversationId.value)
+                val inboundId = MessageId("delete-inbound")
+                databaseRows.messageDao().insertMessage(
+                    MessageEntity(
+                        messageId = inboundId.value,
+                        conversationId = conversationId.value,
+                        direction = MessageDirection.Inbound.ordinal,
+                        status = MessageStatus.Pending.ordinal,
+                        kind = MessageKind.Text.ordinal,
+                        body = "Unread",
+                        replyToId = null,
+                        sentAtMillis = 2_000L,
+                        serverSeq = 1,
+                        serverTsMillis = 2_000L,
+                        receivedAtMillis = 2_000L,
+                        createdAtMillis = 2_000L,
+                    ),
+                )
+                databaseRows.conversationDao().updateSummary(
+                    conversationId.value,
+                    inboundId.value,
+                    2_000L,
+                    1,
+                )
+
+                val result = database.messageStore.deleteMessageLocally(inboundId)
+
+                assertTrue(result is com.lnight.valence.core.model.repository.MessageDeletionResult.Deleted)
+                val conversation = databaseRows.conversationDao().getConversation(conversationId.value)
+                assertEquals(MessageId("summary-message"), conversation?.lastMessageId?.let(::MessageId))
+                assertEquals(1_000L, conversation?.lastMessageAtMillis)
+                assertEquals(0, conversation?.unreadCount)
+                assertEquals(null, databaseRows.messageDao().getMessage(inboundId.value))
+                assertTrue(databaseRows.sessionDao().getSession(contactId.value) == null)
+            }
+        }
+
+    @Test
     fun detailEmitsContactAndEmptyMessagesWithoutConversationRow() =
         runBlocking {
             withDatabase { database ->
