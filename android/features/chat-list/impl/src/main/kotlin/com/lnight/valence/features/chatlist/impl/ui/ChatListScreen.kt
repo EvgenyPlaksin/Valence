@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -122,6 +123,7 @@ fun ChatListScreen(
     state: ChatListUiState,
     onAction: (ChatListUiAction) -> Unit,
     modifier: Modifier = Modifier,
+    scrollToTopRequest: Int = 0,
 ) {
     val colors = MaterialTheme.colorScheme
     val fabDescription = stringResource(R.string.chat_list_new_contact)
@@ -131,7 +133,7 @@ fun ChatListScreen(
         label = "chat-list-fab-scrim",
     )
     Box(modifier.fillMaxSize().background(colors.background)) {
-        ChatListBody(state, onAction)
+        ChatListBody(state, onAction, scrollToTopRequest)
         LoadingIndicator(state, modifier = Modifier.align(Alignment.Center))
         ChatListActionOverlays(state, onAction)
     }
@@ -288,6 +290,7 @@ private fun ActionSheetItem(
 private fun ChatListBody(
     state: ChatListUiState,
     onAction: (ChatListUiAction) -> Unit,
+    scrollToTopRequest: Int,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize()) {
@@ -312,7 +315,7 @@ private fun ChatListBody(
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
             )
         }
-        ConversationList(state, onAction, Modifier.weight(1f))
+        ConversationList(state, onAction, scrollToTopRequest, Modifier.weight(1f))
     }
 }
 
@@ -416,9 +419,16 @@ private fun ChatListHeader(
 private fun ConversationList(
     state: ChatListUiState,
     onAction: (ChatListUiAction) -> Unit,
+    scrollToTopRequest: Int,
     modifier: Modifier = Modifier,
 ) {
     val hasConversations = state.pinnedConversations.isNotEmpty() || state.recentConversations.isNotEmpty()
+    val listState = rememberLazyListState()
+    LaunchedEffect(scrollToTopRequest, hasConversations) {
+        if (scrollToTopRequest > 0 && hasConversations) {
+            listState.animateScrollToItem(0)
+        }
+    }
     if (!hasConversations) {
         when {
             state.isLoading || state.error != null -> {
@@ -439,6 +449,7 @@ private fun ConversationList(
         return
     }
     LazyColumn(
+        state = listState,
         modifier = modifier,
         contentPadding =
             androidx.compose.foundation.layout.PaddingValues(

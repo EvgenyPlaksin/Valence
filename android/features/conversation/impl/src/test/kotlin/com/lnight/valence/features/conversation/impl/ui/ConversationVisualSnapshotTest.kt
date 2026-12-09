@@ -34,6 +34,7 @@ import com.lnight.valence.features.conversation.impl.presentation.ConversationUi
 import com.lnight.valence.features.conversation.impl.presentation.SafetyNumberUiState
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -176,6 +177,14 @@ class ConversationVisualSnapshotTest {
         )
 
     @Test
+    fun conversationOverflowMenuRendersWithIcons() =
+        captureConversation(
+            restingState().copy(isOverflowMenuVisible = true),
+            false,
+            "conversation/overflow-menu_light.png",
+        )
+
+    @Test
     fun deleteMessageConfirmationRendersInLightTheme() =
         captureConversation(
             restingState().copy(
@@ -193,6 +202,26 @@ class ConversationVisualSnapshotTest {
             false,
             "conversation/reply-jump-highlight_light.png",
         )
+
+    @Test
+    fun touchingTimelineClearsMessageHighlight() {
+        val actions = mutableListOf<ConversationUiAction>()
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = restingState().copy(highlightedMessageId = MessageId("message-1")),
+                    onAction = actions::add,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithText("Morning! Did you get a chance to look at the relay design?")
+            .performClick()
+
+        assertTrue(actions.contains(ConversationUiAction.ClearMessageHighlight))
+    }
 
     @Test
     fun quotedMessageDisplaysContactName() {
@@ -328,7 +357,7 @@ class ConversationVisualSnapshotTest {
         composeRule.onNodeWithText("Verify safety number").assertExists()
         composeRule.onNodeWithText("Update Invite").assertExists()
         composeRule.onNodeWithText("Mute").assertExists()
-        composeRule.onNodeWithText("Block").assertExists()
+        composeRule.onNodeWithText("Block contact").assertExists()
         composeRule.onNodeWithText("Delete chat").assertExists()
         composeRule.onRoot().captureRoboImage(snapshotPath("conversation/overflow_light.png"))
 

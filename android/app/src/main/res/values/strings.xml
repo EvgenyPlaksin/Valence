@@ -20,6 +20,7 @@
     <string name="app_nav_chats">Chats</string>
     <string name="app_nav_contacts">Contacts</string>
     <string name="app_nav_unread">Unread chats: %1$d</string>
+    <string name="app_nav_unread_overflow">99+</string>
     <string name="app_nav_add_contact">Add contact</string>
     <string name="app_nav_scan_qr">Scan Invite QR</string>
     <string name="app_nav_paste_link">Paste Invite Link</string>

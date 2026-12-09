@@ -17,6 +17,7 @@ fun ChatListRoute(
     viewModel: ChatListViewModel,
     chatListNavigator: ChatListNavigator,
     conversationNavigator: ConversationNavigator,
+    scrollToTopRequest: Int = 0,
 ) {
     val state = viewModel.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(viewModel, chatListNavigator, conversationNavigator) {
@@ -38,7 +39,7 @@ fun ChatListRoute(
             }
         }
     }
-    ChatListScreen(state.value, viewModel::onAction)
+    ChatListScreen(state.value, viewModel::onAction, scrollToTopRequest = scrollToTopRequest)
 }
 
 private fun AddContactDestination.toChatListDestination(): ChatListDestination =

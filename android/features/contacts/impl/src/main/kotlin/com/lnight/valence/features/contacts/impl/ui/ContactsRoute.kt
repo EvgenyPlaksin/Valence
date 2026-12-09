@@ -14,6 +14,7 @@ fun ContactsRoute(
     viewModel: ContactsViewModel,
     navigator: ContactsNavigator,
     onAddContact: () -> Unit,
+    scrollToTopRequest: Int = 0,
 ) {
     val state = viewModel.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(viewModel, navigator) {
@@ -31,5 +32,6 @@ fun ContactsRoute(
         onAddContact = onAddContact,
         onSettings = viewModel::openSettings,
         onOpenContact = { contactId -> navigator.openConversation(contactId) },
+        scrollToTopRequest = scrollToTopRequest,
     )
 }

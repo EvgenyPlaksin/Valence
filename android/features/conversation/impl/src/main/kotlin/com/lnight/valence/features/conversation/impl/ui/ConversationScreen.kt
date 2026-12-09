@@ -23,6 +23,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +54,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -66,13 +69,16 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
@@ -83,6 +89,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -113,7 +120,22 @@ fun ConversationScreen(
 ) {
     val contact = state.contact
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    Box(modifier.fillMaxSize().imePadding().background(MaterialTheme.colorScheme.surface)) {
+    val currentHighlightedMessageId by rememberUpdatedState(state.highlightedMessageId)
+    val currentOnAction by rememberUpdatedState(onAction)
+    Box(
+        modifier
+            .fillMaxSize()
+            .imePadding()
+            .background(MaterialTheme.colorScheme.surface)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(pass = PointerEventPass.Initial)
+                    if (currentHighlightedMessageId != null) {
+                        currentOnAction(ConversationUiAction.ClearMessageHighlight)
+                    }
+                }
+            },
+    ) {
         Column(Modifier.fillMaxSize()) {
             ConversationHeader(state, onAction)
             if (state.error == ConversationError.ActionFailed) {
@@ -220,6 +242,7 @@ fun ConversationScreen(
                 ) {
                     Column(Modifier.widthIn(min = 220.dp).padding(8.dp)) {
                         OverflowMenuItem(
+                            icon = ConversationIcon.QrCode2,
                             label = stringResource(R.string.conversation_menu_verify),
                             onClick = {
                                 onAction(ConversationUiAction.DismissOverflowMenu)
@@ -227,6 +250,7 @@ fun ConversationScreen(
                             },
                         )
                         OverflowMenuItem(
+                            icon = ConversationIcon.Link,
                             label = stringResource(R.string.conversation_update_invite),
                             onClick = {
                                 onAction(ConversationUiAction.DismissOverflowMenu)
@@ -234,10 +258,17 @@ fun ConversationScreen(
                             },
                         )
                         OverflowMenuItem(
+                            icon = ConversationIcon.Edit,
                             label = stringResource(R.string.conversation_menu_rename),
                             onClick = { onAction(ConversationUiAction.RequestRename) },
                         )
                         OverflowMenuItem(
+                            icon =
+                                if (state.isMuted) {
+                                    ConversationIcon.NotificationsActive
+                                } else {
+                                    ConversationIcon.NotificationsOff
+                                },
                             label =
                                 stringResource(
                                     if (state.isMuted) {
@@ -248,13 +279,15 @@ fun ConversationScreen(
                                 ),
                             onClick = { onAction(ConversationUiAction.ToggleMuted) },
                         )
+                        HorizontalDivider(Modifier.padding(vertical = 6.dp))
                         OverflowMenuItem(
+                            icon = ConversationIcon.Block,
                             label =
                                 stringResource(
                                     if (contact?.blocked == true) {
-                                        R.string.conversation_menu_unblock
+                                        R.string.conversation_menu_unblock_contact
                                     } else {
-                                        R.string.conversation_menu_block
+                                        R.string.conversation_menu_block_contact
                                     },
                                 ),
                             onClick = {
@@ -268,6 +301,7 @@ fun ConversationScreen(
                             },
                         )
                         OverflowMenuItem(
+                            icon = ConversationIcon.Delete,
                             label = stringResource(R.string.conversation_menu_delete),
                             color = MaterialTheme.colorScheme.error,
                             onClick = { onAction(ConversationUiAction.RequestDelete) },
@@ -468,43 +502,43 @@ private fun ConversationTimeline(
     modifier: Modifier,
 ) {
     val listState = rememberLazyListState()
+    var isProgrammaticScroll by remember { mutableStateOf(false) }
     LaunchedEffect(state.messages.size, imeVisible, state.jumpRequestMessageId) {
         if (state.messages.isNotEmpty() && state.jumpRequestMessageId == null) {
-            listState.animateScrollToItem(state.messages.size)
+            isProgrammaticScroll = true
+            try {
+                listState.animateScrollToItem(state.messages.size)
+            } finally {
+                isProgrammaticScroll = false
+            }
         }
     }
     LaunchedEffect(state.jumpRequestMessageId) {
         val targetId = state.jumpRequestMessageId ?: return@LaunchedEffect
         val targetIndex = state.messages.indexOfFirst { it.id == targetId }
         if (targetIndex >= 0) {
-            listState.animateScrollToItem(targetIndex + 1)
+            isProgrammaticScroll = true
+            try {
+                listState.animateScrollToItem(targetIndex + 1)
+            } finally {
+                isProgrammaticScroll = false
+            }
         }
     }
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress && state.highlightedMessageId != null) {
-            delay(500)
-            if (listState.isScrollInProgress) {
-                onAction(ConversationUiAction.ClearMessageHighlight)
-            }
+    LaunchedEffect(listState.isScrollInProgress, state.highlightedMessageId, isProgrammaticScroll) {
+        if (listState.isScrollInProgress && state.highlightedMessageId != null && !isProgrammaticScroll) {
+            onAction(ConversationUiAction.ClearMessageHighlight)
         }
     }
     val contact = state.contact
     val dayChipBottomPadding = if (contact?.trustState == ContactTrustState.CHANGED) 8.dp else 4.dp
     if (state.shouldShowEmptyConversationIntro() && contact != null) {
-        Column(modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-            Box(
-                Modifier.fillMaxWidth().padding(top = 8.dp, bottom = dayChipBottomPadding + 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                EncryptedDayChip()
-            }
-            Box(
-                Modifier.weight(1f).fillMaxWidth().padding(bottom = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                EmptyConversationIntro(contact.displayName, contact.id.value)
-            }
-        }
+        EmptyConversationTimelineIntro(
+            modifier,
+            dayChipBottomPadding,
+            contact.displayName,
+            contact.id.value,
+        )
         return
     }
     LazyColumn(
@@ -527,6 +561,29 @@ private fun ConversationTimeline(
 }
 
 @Composable
+private fun EmptyConversationTimelineIntro(
+    modifier: Modifier,
+    dayChipBottomPadding: androidx.compose.ui.unit.Dp,
+    contactName: String,
+    contactId: String,
+) {
+    Column(modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        Box(
+            Modifier.fillMaxWidth().padding(top = 8.dp, bottom = dayChipBottomPadding + 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            EncryptedDayChip()
+        }
+        Box(
+            Modifier.weight(1f).fillMaxWidth().padding(bottom = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            EmptyConversationIntro(contactName, contactId)
+        }
+    }
+}
+
+@Composable
 private fun MessageActionOverlays(
     state: ConversationUiState,
     onAction: (ConversationUiAction) -> Unit,
@@ -542,10 +599,10 @@ private fun MessageActionOverlays(
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
-                MessageActionItem(R.string.conversation_message_reply) {
+                MessageActionItem(ConversationIcon.Reply, R.string.conversation_message_reply) {
                     onAction(ConversationUiAction.StartReplyFromMenu)
                 }
-                MessageActionItem(R.string.conversation_message_copy) {
+                MessageActionItem(ConversationIcon.ContentCopy, R.string.conversation_message_copy) {
                     selectedMessage.body?.let { body ->
                         coroutineScope.launch {
                             clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(null, body)))
@@ -553,7 +610,11 @@ private fun MessageActionOverlays(
                     }
                     onAction(ConversationUiAction.CopySelectedMessage)
                 }
-                MessageActionItem(R.string.conversation_message_delete) {
+                MessageActionItem(
+                    ConversationIcon.Delete,
+                    R.string.conversation_message_delete,
+                    MaterialTheme.colorScheme.error,
+                ) {
                     onAction(ConversationUiAction.RequestDeleteSelectedMessage)
                 }
             }
@@ -580,18 +641,23 @@ private fun MessageActionOverlays(
 
 @Composable
 private fun MessageActionItem(
+    icon: ConversationIcon,
     labelResource: Int,
+    color: Color = MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit,
 ) {
-    Text(
-        stringResource(labelResource),
+    Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(14.dp),
-        style = MaterialTheme.typography.bodyLarge,
-    )
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        ConversationIcon(icon, color, Modifier.size(22.dp))
+        Text(stringResource(labelResource), style = MaterialTheme.typography.bodyLarge, color = color)
+    }
 }
 
 private fun ConversationUiState.shouldShowEmptyConversationIntro(): Boolean =
@@ -721,6 +787,16 @@ private fun MessageBubble(
         } else {
             MaterialTheme.colorScheme.onSurface
         }
+    val highlightProgress by
+        animateFloatAsState(
+            targetValue = if (state.highlightedMessageId == message.id) 1f else 0f,
+            animationSpec = tween(220),
+            label = "message-highlight",
+        )
+    val highlightedBubbleColor =
+        MaterialTheme.colorScheme.primary
+            .copy(alpha = highlightProgress * 0.26f)
+            .compositeOver(bubbleColor)
     Row(
         modifier =
             Modifier
@@ -767,25 +843,27 @@ private fun MessageBubble(
         ) {
             Surface(
                 modifier =
-                    Modifier.border(
-                        width =
-                            if (message.status == MessageStatus.Failed || state.highlightedMessageId == message.id) {
-                                2.dp
-                            } else {
-                                0.dp
-                            },
-                        color =
-                            if (message.status == MessageStatus.Failed) {
-                                MaterialTheme.colorScheme.error
-                            } else if (state.highlightedMessageId == message.id) {
-                                MaterialTheme.colorScheme.tertiary
-                            } else {
-                                Color.Transparent
-                            },
-                        shape = RoundedCornerShape(20.dp),
-                    ),
+                    Modifier
+                        .graphicsLayer {
+                            scaleX = 1f + 0.03f * highlightProgress
+                            scaleY = 1f + 0.03f * highlightProgress
+                        }.border(
+                            width =
+                                if (message.status == MessageStatus.Failed) {
+                                    2.dp
+                                } else {
+                                    2.dp * highlightProgress
+                                },
+                            color =
+                                if (message.status == MessageStatus.Failed) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = highlightProgress)
+                                },
+                            shape = RoundedCornerShape(20.dp),
+                        ),
                 shape = RoundedCornerShape(20.dp),
-                color = bubbleColor,
+                color = highlightedBubbleColor,
                 contentColor = contentColor,
             ) {
                 Column(Modifier.padding(start = 14.dp, top = 9.dp, end = 14.dp, bottom = 4.dp)) {
@@ -925,6 +1003,7 @@ private fun DeletedQuotedReply(onAction: (ConversationUiAction) -> Unit) {
             stringResource(R.string.conversation_original_deleted),
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             style = MaterialTheme.typography.bodySmall,
+            fontStyle = FontStyle.Italic,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = FontWeight.SemiBold,
         )
@@ -1155,18 +1234,22 @@ private fun Composer(
 
 @Composable
 private fun OverflowMenuItem(
+    icon: ConversationIcon,
     label: String,
     color: Color = MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit,
 ) {
-    androidx.compose.foundation.layout.Box(
+    Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .clickableNoIndication(onClick)
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        ConversationIcon(icon, color, Modifier.size(20.dp))
         Text(label, color = color)
     }
 }

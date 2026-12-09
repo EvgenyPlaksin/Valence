@@ -117,6 +117,8 @@ fun AppNavHost(
     val summaries by conversationRepository.observeSummaries().collectAsState(initial = emptyList())
     val unreadCount = summaries.sumOf { it.unreadCount }.coerceAtLeast(0)
     var addContactExpanded by remember { mutableStateOf(false) }
+    val chatListScrollToTopRequest = remember { mutableIntStateOf(0) }
+    val contactsScrollToTopRequest = remember { mutableIntStateOf(0) }
     ObserveAuthNavigation(authState, navController)
     LaunchedEffect(pendingConversation, navController) {
         val destination = pendingConversation ?: return@LaunchedEffect
@@ -139,8 +141,8 @@ fun AppNavHost(
             popExitTransition = { valencePopExitTransition(slideOffsetPx) },
         ) {
             addOnboardingDestination(activity, navController)
-            addChatListDestination(activity, chatListNavigator, conversationNavigator)
-            addContactsDestination(activity, contactsNavigator)
+            addChatListDestination(activity, chatListNavigator, conversationNavigator, chatListScrollToTopRequest)
+            addContactsDestination(activity, contactsNavigator, contactsScrollToTopRequest)
             addConversationDestination(activity, addContactNavigator, navController)
             addContactDestination(activity, addContactNavigator, conversationNavigator)
             addSettingsDestination(activity, authState, versionName, versionCode, navController)
@@ -152,14 +154,18 @@ fun AppNavHost(
                 expanded = addContactExpanded,
                 onChats = {
                     addContactExpanded = false
+                    if (route == AppRoutes.CHAT_LIST) chatListScrollToTopRequest.intValue += 1
                     navController.navigate(AppRoutes.CHAT_LIST) {
+                        popUpTo(AppRoutes.CHAT_LIST) { saveState = true }
                         launchSingleTop = true
                         restoreState = true
                     }
                 },
                 onContacts = {
                     addContactExpanded = false
+                    if (route == AppRoutes.CONTACTS) contactsScrollToTopRequest.intValue += 1
                     navController.navigate(AppRoutes.CONTACTS) {
+                        popUpTo(AppRoutes.CHAT_LIST) { saveState = true }
                         launchSingleTop = true
                         restoreState = true
                     }
@@ -286,12 +292,14 @@ private fun NavGraphBuilder.addChatListDestination(
     activity: ComponentActivity,
     chatListNavigator: ChatListNavigator,
     conversationNavigator: ConversationNavigator,
+    scrollToTopRequest: androidx.compose.runtime.MutableIntState,
 ) {
     composable(AppRoutes.CHAT_LIST) { entry ->
         ChatListRoute(
             viewModel = entry.featureViewModel(activity),
             chatListNavigator = chatListNavigator,
             conversationNavigator = conversationNavigator,
+            scrollToTopRequest = scrollToTopRequest.intValue,
         )
     }
 }
@@ -314,12 +322,14 @@ private fun contactsNavigator(navController: NavHostController): ContactsNavigat
 private fun NavGraphBuilder.addContactsDestination(
     activity: ComponentActivity,
     navigator: ContactsNavigator,
+    scrollToTopRequest: androidx.compose.runtime.MutableIntState,
 ) {
     composable(AppRoutes.CONTACTS) { entry ->
         ContactsRoute(
             viewModel = entry.featureViewModel(activity),
             navigator = navigator,
             onAddContact = { navigator.openAddContact() },
+            scrollToTopRequest = scrollToTopRequest.intValue,
         )
     }
 }
@@ -419,6 +429,48 @@ internal fun HomeBottomNavigation(
 ) {
     val colors = androidx.compose.material3.MaterialTheme.colorScheme
     Box(modifier = Modifier.fillMaxSize()) {
+        NavigationBar(
+            modifier = Modifier.align(Alignment.BottomCenter).height(72.dp),
+        ) {
+            NavigationBarItem(
+                selected = selectedChats,
+                onClick = onChats,
+                icon = {
+                    BadgedBox(
+                        badge = {
+                            if (unreadCount > 0) {
+                                Badge {
+                                    Text(
+                                        if (unreadCount > MAX_UNREAD_BADGE_COUNT) {
+                                            stringResource(R.string.app_nav_unread_overflow)
+                                        } else {
+                                            unreadCount.toString()
+                                        },
+                                    )
+                                }
+                            }
+                        },
+                    ) {
+                        Icon(
+                            painter = painterResource(com.lnight.valence.core.uitheme.R.drawable.ic_symbol_chat),
+                            contentDescription = stringResource(R.string.app_nav_chats),
+                        )
+                    }
+                },
+                label = { Text(stringResource(R.string.app_nav_chats)) },
+            )
+            NavigationBarItem(
+                selected = !selectedChats,
+                onClick = onContacts,
+                icon = {
+                    Icon(
+                        painter = painterResource(com.lnight.valence.core.uitheme.R.drawable.ic_symbol_person_add),
+                        contentDescription = stringResource(R.string.app_nav_contacts),
+                    )
+                },
+                label = { Text(stringResource(R.string.app_nav_contacts)) },
+            )
+        }
         if (expanded) {
             Box(
                 Modifier
@@ -446,9 +498,12 @@ internal fun HomeBottomNavigation(
             }
         }
         Surface(
-            Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 96.dp).size(84.dp).clickable(
-                onClick = onToggleFab,
-            ),
+            Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 96.dp)
+                .size(84.dp)
+                .clip(com.lnight.valence.core.uitheme.ValenceCookieShape)
+                .clickable(onClick = onToggleFab),
             shape = com.lnight.valence.core.uitheme.ValenceCookieShape,
             color = colors.primary,
         ) {
@@ -463,42 +518,6 @@ internal fun HomeBottomNavigation(
                     tint = colors.onPrimary,
                 )
             }
-        }
-        NavigationBar(
-            modifier = Modifier.align(Alignment.BottomCenter).height(72.dp),
-        ) {
-            NavigationBarItem(
-                selected = selectedChats,
-                onClick = onChats,
-                icon = {
-                    BadgedBox(
-                        badge = {
-                            if (unreadCount > 0) {
-                                Badge {
-                                    Text(unreadCount.toString())
-                                }
-                            }
-                        },
-                    ) {
-                        Icon(
-                            painter = painterResource(com.lnight.valence.core.uitheme.R.drawable.ic_symbol_description),
-                            contentDescription = stringResource(R.string.app_nav_chats),
-                        )
-                    }
-                },
-                label = { Text(stringResource(R.string.app_nav_chats)) },
-            )
-            NavigationBarItem(
-                selected = !selectedChats,
-                onClick = onContacts,
-                icon = {
-                    Icon(
-                        painter = painterResource(com.lnight.valence.core.uitheme.R.drawable.ic_symbol_person_add),
-                        contentDescription = stringResource(R.string.app_nav_contacts),
-                    )
-                },
-                label = { Text(stringResource(R.string.app_nav_contacts)) },
-            )
         }
     }
 }
@@ -601,6 +620,7 @@ private fun DrawScope.drawConversationMorph(
 }
 
 private val SCREEN_TRANSITION_OFFSET = 40.dp
+private const val MAX_UNREAD_BADGE_COUNT = 99
 private const val CONVERSATION_MORPH_DURATION = 270
 private const val CONVERSATION_MORPH_FADE_DURATION = 60
 private val CONVERSATION_MORPH_EASING = CubicBezierEasing(0.2f, 0f, 0f, 1f)

@@ -69,6 +69,8 @@
     <string name="conversation_menu_unmute">Unmute</string>
     <string name="conversation_menu_block">Block</string>
     <string name="conversation_menu_unblock">Unblock</string>
+    <string name="conversation_menu_block_contact">Block contact</string>
+    <string name="conversation_menu_unblock_contact">Unblock contact</string>
     <string name="conversation_menu_delete">Delete chat</string>
     <string name="conversation_blocked_bar">You blocked %1$s</string>
     <string name="conversation_block_title">Block %1$s?</string>

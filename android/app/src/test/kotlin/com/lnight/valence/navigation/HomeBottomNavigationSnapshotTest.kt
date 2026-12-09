@@ -1,7 +1,9 @@
 package com.lnight.valence.navigation
 
 import android.app.Application
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.RoborazziRule
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -34,6 +36,27 @@ class HomeBottomNavigationSnapshotTest {
 
     @Test
     fun contactsBottomNavigationRendersInDarkTheme() = captureNavigation(false, true, "home-contacts_dark.png")
+
+    @Test
+    fun unreadBadgeCapsAtNinetyNinePlus() {
+        composeRule.setContent {
+            ValenceTheme(darkTheme = false, dynamicColor = false) {
+                HomeBottomNavigation(
+                    selectedChats = true,
+                    unreadCount = 101,
+                    expanded = false,
+                    onChats = {},
+                    onContacts = {},
+                    onToggleFab = {},
+                    onScan = {},
+                    onPaste = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("99+", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onRoot().captureRoboImage("src/test/snapshots/images/navigation/home-chats-overflow_light.png")
+    }
 
     private fun captureNavigation(
         selectedChats: Boolean,

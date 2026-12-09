@@ -2,12 +2,16 @@ package com.lnight.valence.features.contacts.impl.ui
 
 import android.content.Context
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.RoborazziRule
@@ -91,6 +95,37 @@ class ContactsVisualSnapshotTest {
         composeRule.onNodeWithTag("contacts-fast-scroll-active-letter").assertExists()
         composeRule.onRoot().captureRoboImage(snapshotPath("contacts/fast-scroll-active_light.png"))
         rail.performTouchInput { up() }
+    }
+
+    @Test
+    fun activeContactsTabRequestScrollsToTop() {
+        val entries = ('A'..'Z').mapIndexed { index, letter -> entry("scroll-$index", "Contact $letter", false) }
+        val state =
+            ContactsUiState(
+                directory = entries,
+                sections =
+                    entries.mapIndexed { index, contact ->
+                        ContactSection(('A'..'Z').elementAt(index), listOf(contact))
+                    },
+                isLoading = false,
+            )
+        val scrollRequest = mutableIntStateOf(0)
+        composeRule.setContent {
+            ValenceTheme(darkTheme = false, dynamicColor = false) {
+                ContactsScreen(
+                    state = state,
+                    onAction = {},
+                    onAddContact = {},
+                    onSettings = {},
+                    onOpenContact = {},
+                    scrollToTopRequest = scrollRequest.intValue,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("contacts-directory-list").performScrollToIndex(20)
+        composeRule.runOnIdle { scrollRequest.intValue += 1 }
+        composeRule.onNodeWithTag("contacts-section-header-A").assertIsDisplayed()
     }
 
     private fun populatedState(): ContactsUiState {

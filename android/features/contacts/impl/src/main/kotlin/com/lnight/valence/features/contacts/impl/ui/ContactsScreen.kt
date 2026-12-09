@@ -3,6 +3,10 @@
 package com.lnight.valence.features.contacts.impl.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,7 +18,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,7 +37,9 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -46,12 +51,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -81,9 +86,13 @@ import com.lnight.valence.features.contacts.impl.domain.ContactSection
 import com.lnight.valence.features.contacts.impl.presentation.ContactsError
 import com.lnight.valence.features.contacts.impl.presentation.ContactsUiAction
 import com.lnight.valence.features.contacts.impl.presentation.ContactsUiState
-import kotlinx.coroutines.launch
 import com.lnight.valence.core.uitheme.R as ThemeR
 import com.lnight.valence.core.uitheme.components.ValenceTrustState as ThemeTrustState
+
+private val FAST_SCROLL_BUBBLE_OFFSET_X = (-64).dp
+private val FAST_SCROLL_BUBBLE_RADIUS = 28.dp
+private val FAST_SCROLL_BUBBLE_SIZE = 56.dp
+private const val FAST_SCROLL_EMPTY_LETTER_ALPHA = 0.35f
 
 @Composable
 fun ContactsScreen(
@@ -93,8 +102,12 @@ fun ContactsScreen(
     onSettings: () -> Unit,
     onOpenContact: (ContactId) -> Unit,
     modifier: Modifier = Modifier,
+    scrollToTopRequest: Int = 0,
 ) {
     val listState = rememberLazyListState()
+    LaunchedEffect(scrollToTopRequest) {
+        if (scrollToTopRequest > 0) listState.animateScrollToItem(0)
+    }
     val visibleFavorites = state.favorites.takeIf { state.searchQuery.isBlank() && !state.searchOpen }.orEmpty()
     val blockedLabel = stringResource(R.string.contacts_blocked_count, state.blockedContacts.size)
     Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -164,12 +177,13 @@ private fun ContactsTopBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (state.searchOpen) {
-            Icon(
-                painterResource(ThemeR.drawable.ic_symbol_arrow_back),
-                stringResource(R.string.contacts_close_search),
-                Modifier.size(24.dp).clickable { onAction(ContactsUiAction.CloseSearch) },
-                tint = MaterialTheme.colorScheme.onSurface,
-            )
+            IconButton(onClick = { onAction(ContactsUiAction.CloseSearch) }) {
+                Icon(
+                    painterResource(ThemeR.drawable.ic_symbol_arrow_back),
+                    stringResource(R.string.contacts_close_search),
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
+            }
             Surface(
                 Modifier.weight(1f).height(48.dp),
                 shape = CircleShape,
@@ -205,14 +219,13 @@ private fun ContactsTopBar(
                         },
                     )
                     if (state.searchQuery.isNotEmpty()) {
-                        Icon(
-                            painterResource(ThemeR.drawable.ic_symbol_close),
-                            stringResource(R.string.contacts_clear_search),
-                            Modifier.size(20.dp).clickable {
-                                onAction(ContactsUiAction.UpdateSearch(""))
-                            },
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        IconButton(onClick = { onAction(ContactsUiAction.UpdateSearch("")) }) {
+                            Icon(
+                                painterResource(ThemeR.drawable.ic_symbol_close),
+                                stringResource(R.string.contacts_clear_search),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -221,22 +234,23 @@ private fun ContactsTopBar(
                 stringResource(R.string.contacts_title),
                 Modifier.weight(1f),
                 style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Icon(
-                painterResource(ThemeR.drawable.ic_symbol_search),
-                stringResource(R.string.contacts_search),
-                Modifier.size(24.dp).clickable { onAction(ContactsUiAction.ToggleSearch) },
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.width(10.dp))
-            Icon(
-                painterResource(ThemeR.drawable.ic_symbol_settings),
-                stringResource(R.string.contacts_settings),
-                Modifier.size(24.dp).clickable(onClick = onSettings),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            IconButton(onClick = { onAction(ContactsUiAction.ToggleSearch) }) {
+                Icon(
+                    painterResource(ThemeR.drawable.ic_symbol_search),
+                    stringResource(R.string.contacts_search),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onSettings) {
+                Icon(
+                    painterResource(ThemeR.drawable.ic_symbol_settings),
+                    stringResource(R.string.contacts_settings),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -254,7 +268,7 @@ private fun ContactsList(
     val hasContacts = state.sections.isNotEmpty()
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().testTag("contacts-directory-list"),
         contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 38.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -265,19 +279,34 @@ private fun ContactsList(
         }
         if (!hasContacts && !state.isLoading) {
             item(key = "contacts-empty") {
-                if (state.searchQuery.isNotBlank()) {
-                    EmptySearchResult()
-                } else {
-                    EmptyContacts(onAddContact)
+                Column(Modifier.fillParentMaxSize()) {
+                    Box(
+                        Modifier.weight(1f).fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (state.searchQuery.isNotBlank()) {
+                            EmptySearchResult()
+                        } else {
+                            EmptyContacts(onAddContact)
+                        }
+                    }
+                    if (state.blockedContacts.isNotEmpty()) {
+                        BlockedContactsCard(blockedLabel) {
+                            onAction(ContactsUiAction.ShowBlockedContacts)
+                        }
+                    }
                 }
             }
         }
         state.sections.forEach { section ->
+            item(key = "contacts-section-header-${section.letter}") {
+                ContactSectionHeader(section.letter)
+            }
             item(key = "contacts-section-${section.letter}") {
                 ContactSectionCard(section, onAction, onOpenContact)
             }
         }
-        if (state.blockedContacts.isNotEmpty()) {
+        if (hasContacts && state.blockedContacts.isNotEmpty()) {
             item(key = "contacts-blocked") {
                 BlockedContactsCard(blockedLabel) {
                     onAction(ContactsUiAction.ShowBlockedContacts)
@@ -294,12 +323,20 @@ private fun FavoritesStrip(
     onOpenContact: (ContactId) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            stringResource(R.string.contacts_favorites),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(
+                painterResource(ThemeR.drawable.ic_symbol_star),
+                null,
+                Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                stringResource(R.string.contacts_favorites),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
         androidx.compose.foundation.lazy.LazyRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(bottom = 2.dp),
@@ -310,22 +347,22 @@ private fun FavoritesStrip(
                         onClick = { onOpenContact(entry.contact.id) },
                         onLongClick = { onAction(ContactsUiAction.ShowContactActions(entry)) },
                     ),
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     Column(
                         Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        ContactAvatar(entry, 64.dp)
+                        ContactAvatar(entry, 60.dp)
                         Text(
                             entry.contact.displayName,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
                 }
@@ -335,25 +372,35 @@ private fun FavoritesStrip(
 }
 
 @Composable
+private fun ContactSectionHeader(letter: Char) {
+    Text(
+        letter.toString(),
+        Modifier.padding(start = 4.dp, top = 2.dp, bottom = 0.dp).testTag("contacts-section-header-$letter"),
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary,
+    )
+}
+
+@Composable
 private fun ContactSectionCard(
     section: ContactSection,
     onAction: (ContactsUiAction) -> Unit,
     onOpenContact: (ContactId) -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column {
-            Text(
-                section.letter.toString(),
-                Modifier.padding(start = 16.dp, top = 10.dp, bottom = 4.dp),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            section.entries.forEach { entry ->
+            section.entries.forEachIndexed { index, entry ->
                 ContactRow(entry, onAction, onOpenContact)
+                if (index < section.entries.lastIndex) {
+                    HorizontalDivider(
+                        Modifier.padding(start = 72.dp, end = 12.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    )
+                }
             }
         }
     }
@@ -368,6 +415,7 @@ private fun ContactRow(
     Row(
         Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
             .combinedClickable(
                 onClick = { onOpenContact(entry.contact.id) },
                 onLongClick = { onAction(ContactsUiAction.ShowContactActions(entry)) },
@@ -385,34 +433,66 @@ private fun ContactRow(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                ValenceTrustPill(entry.contact.trustState.toThemeState())
-                if (entry.mutedUntilMillis != null) {
-                    Text(
-                        stringResource(R.string.contacts_muted_status),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+            ContactRowStatus(entry)
         }
         if (entry.favorite) {
-            Text(
-                stringResource(R.string.contacts_favorite_symbol),
-                color = MaterialTheme.colorScheme.primary,
-                fontSize = 16.sp,
+            Icon(
+                painterResource(ThemeR.drawable.ic_symbol_star),
+                stringResource(R.string.contacts_favorite_accessibility),
+                Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.primary,
             )
         }
-        Icon(
-            painterResource(ThemeR.drawable.ic_symbol_more_vert),
-            stringResource(R.string.contacts_open_chat),
-            Modifier.size(22.dp).clickable {
-                onAction(ContactsUiAction.ShowContactActions(entry))
-            },
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        IconButton(onClick = { onAction(ContactsUiAction.ShowContactActions(entry)) }) {
+            Icon(
+                painterResource(ThemeR.drawable.ic_symbol_more_vert),
+                stringResource(R.string.contacts_more_actions, entry.contact.displayName),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContactRowStatus(entry: ContactDirectoryEntry) {
+    if (entry.contact.trustState == ContactTrustState.CHANGED) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painterResource(ThemeR.drawable.ic_symbol_warning),
+                null,
+                Modifier.size(14.dp),
+                tint = MaterialTheme.colorScheme.tertiary,
+            )
+            Text(
+                stringResource(R.string.contacts_identity_changed),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.tertiary,
+            )
+        }
+    } else if (entry.mutedUntilMillis != null) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painterResource(ThemeR.drawable.ic_symbol_notifications_off),
+                null,
+                Modifier.size(14.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                stringResource(R.string.contacts_muted_status),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -453,42 +533,36 @@ private fun ContactAvatar(
 @Composable
 private fun EmptyContacts(onAddContact: () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().padding(vertical = 56.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = ValenceCookieShape,
+            color = MaterialTheme.colorScheme.primaryContainer,
         ) {
-            Column(
-                Modifier.padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Surface(
-                    Modifier.size(64.dp),
-                    shape = ValenceCookieShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            painterResource(ThemeR.drawable.ic_symbol_person_add),
-                            null,
-                            Modifier.size(30.dp),
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                    }
-                }
-                Text(
-                    stringResource(R.string.contacts_empty_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
+            Box(Modifier.size(80.dp), contentAlignment = Alignment.Center) {
+                Icon(
+                    painterResource(ThemeR.drawable.ic_symbol_person_add),
+                    null,
+                    Modifier.size(36.dp),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
-                FilledTonalButton(onClick = onAddContact) {
-                    Text(stringResource(R.string.contacts_empty_add))
-                }
             }
+        }
+        Text(
+            stringResource(R.string.contacts_empty_title),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            stringResource(R.string.contacts_empty_subtitle),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FilledTonalButton(onClick = onAddContact) {
+            Text(stringResource(R.string.contacts_empty_add))
         }
     }
 }
@@ -510,13 +584,20 @@ private fun BlockedContactsCard(
 ) {
     Surface(
         Modifier.fillMaxWidth().clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Row(
             Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            Icon(
+                painterResource(ThemeR.drawable.ic_symbol_block),
+                null,
+                Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Text(
                 label,
                 Modifier.weight(1f),
@@ -524,7 +605,7 @@ private fun BlockedContactsCard(
                 fontWeight = FontWeight.SemiBold,
             )
             Icon(
-                painterResource(ThemeR.drawable.ic_symbol_arrow_back),
+                painterResource(ThemeR.drawable.ic_symbol_chevron_right),
                 null,
                 Modifier.size(18.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -534,15 +615,12 @@ private fun BlockedContactsCard(
 }
 
 @Composable
-@Suppress("LongMethod")
 private fun ContactsFastScroller(
     sections: List<ContactSection>,
     listState: LazyListState,
     favoriteItemVisible: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val scope = rememberCoroutineScope()
-    val haptics = LocalHapticFeedback.current
     val sectionLetters = sections.map(ContactSection::letter)
     val availableLetters = ('A'..'Z').toList() + '#'
     val fastScrollDescription = stringResource(R.string.contacts_fast_scroll_description)
@@ -550,99 +628,167 @@ private fun ContactsFastScroller(
     var activeLetter by remember { mutableStateOf<Char?>(null) }
     var previousLetter by remember { mutableStateOf<Char?>(null) }
     var activeSectionIndex by remember { mutableIntStateOf(-1) }
+    val density = LocalDensity.current
     val activeLetterOffsetY =
         activeLetter?.let { letter ->
             val letterIndex = availableLetters.indexOf(letter)
-            val position = letterIndex.toFloat() / (availableLetters.size - 1) - 0.5f
-            with(LocalDensity.current) { (railSize.height * position).toDp() }
+            val letterPosition = letterIndex.toFloat() / (availableLetters.size - 1)
+            val targetOffset = railSize.height * (letterPosition - 0.5f)
+            val bubbleRadius = with(density) { FAST_SCROLL_BUBBLE_RADIUS.toPx() }
+            val maxOffset = (railSize.height / 2f - bubbleRadius).coerceAtLeast(0f)
+            with(density) { targetOffset.coerceIn(-maxOffset, maxOffset).toDp() }
         } ?: 0.dp
-    val sectionItemOffset = if (favoriteItemVisible) 1 else 0
+    val firstSectionItem = if (favoriteItemVisible) 1 else 0
     Box(
         modifier
             .fillMaxHeight()
             .padding(top = 8.dp, bottom = 104.dp, end = 3.dp)
-            .width(22.dp)
+            .width(24.dp)
             .onSizeChanged { railSize = it }
             .semantics { contentDescription = fastScrollDescription }
-            .pointerInput(sectionLetters, railSize) {
-                detectDragGestures(
-                    onDragStart = { offset ->
-                        activeLetter = letterAt(offset.y, railSize.height, availableLetters)
-                    },
-                    onDragEnd = { activeLetter = null },
-                    onDragCancel = { activeLetter = null },
-                    onDrag = { change, _ ->
-                        activeLetter = letterAt(change.position.y, railSize.height, availableLetters)
-                    },
-                )
-            }.pointerInput(sectionLetters, railSize) {
-                detectTapGestures(
-                    onPress = { offset ->
-                        activeLetter = letterAt(offset.y, railSize.height, availableLetters)
-                        tryAwaitRelease()
-                        activeLetter = null
-                    },
-                )
+            .contactFastScrollerInput(sectionLetters, railSize, availableLetters) {
+                activeLetter = it
             },
         contentAlignment = Alignment.Center,
     ) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceEvenly) {
-            availableLetters.forEach { letter ->
-                val enabled = letter in sectionLetters
-                Text(
-                    letter.toString(),
-                    Modifier.weight(1f).fillMaxWidth().clickable(enabled = enabled) {
-                        activeLetter = letter
+        FastScrollerRailLetters(availableLetters, sectionLetters, activeLetter) { activeLetter = it }
+        ScrollToContactLetter(
+            activeLetter,
+            sectionLetters,
+            previousLetter,
+            firstSectionItem,
+            listState,
+            onPreviousLetterChange = { previousLetter = it },
+            onSectionIndexChange = { activeSectionIndex = it },
+        )
+        FastScrollerLetterBubble(
+            activeLetter,
+            activeSectionIndex,
+            Modifier.align(Alignment.CenterStart).offset(x = FAST_SCROLL_BUBBLE_OFFSET_X, y = activeLetterOffsetY),
+        )
+    }
+}
+
+@Composable
+private fun FastScrollerRailLetters(
+    availableLetters: List<Char>,
+    sectionLetters: List<Char>,
+    activeLetter: Char?,
+    onLetterSelected: (Char) -> Unit,
+) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceEvenly) {
+        availableLetters.forEach { letter ->
+            val enabled = letter in sectionLetters
+            val isActive = activeLetter == letter
+            val letterScale by animateFloatAsState(
+                targetValue = if (isActive) 1.25f else 1f,
+                animationSpec = spring(stiffness = 520f),
+                label = "contacts-fast-scroll-letter-scale",
+            )
+            Text(
+                letter.toString(),
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .alpha(if (enabled) 1f else FAST_SCROLL_EMPTY_LETTER_ALPHA)
+                    .scale(letterScale)
+                    .clickable(enabled = enabled) { onLetterSelected(letter) },
+                fontSize = 9.sp,
+                lineHeight = 10.sp,
+                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                color =
+                    if (isActive) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    fontSize = 9.sp,
-                    lineHeight = 10.sp,
-                    fontWeight = if (activeLetter == letter) FontWeight.Bold else FontWeight.Medium,
-                    color =
-                        if (activeLetter ==
-                            letter
-                        ) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                )
-            }
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
         }
-        LaunchedEffect(activeLetter, sectionLetters) {
-            val letter = activeLetter ?: return@LaunchedEffect
-            val sectionIndex = sectionLetters.indexOf(letter)
-            if (sectionIndex >= 0) {
-                if (previousLetter != letter) {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    previousLetter = letter
-                }
-                activeSectionIndex = sectionIndex
-                scope.launch { listState.animateScrollToItem(sectionItemOffset + sectionIndex) }
+    }
+}
+
+@Composable
+private fun ScrollToContactLetter(
+    activeLetter: Char?,
+    sectionLetters: List<Char>,
+    previousLetter: Char?,
+    firstSectionItem: Int,
+    listState: LazyListState,
+    onPreviousLetterChange: (Char) -> Unit,
+    onSectionIndexChange: (Int) -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(activeLetter, sectionLetters) {
+        val letter = activeLetter ?: return@LaunchedEffect
+        val sectionIndex = sectionLetters.indexOf(letter)
+        if (sectionIndex >= 0) {
+            if (previousLetter != letter) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onPreviousLetterChange(letter)
             }
+            onSectionIndexChange(sectionIndex)
+            listState.animateScrollToItem(firstSectionItem + sectionIndex * 2)
         }
-        AnimatedVisibility(
-            visible = activeLetter != null && activeSectionIndex >= 0,
-            modifier = Modifier.align(Alignment.CenterStart).offset(x = (-64).dp, y = activeLetterOffsetY),
+    }
+}
+
+@Composable
+private fun FastScrollerLetterBubble(
+    activeLetter: Char?,
+    activeSectionIndex: Int,
+    modifier: Modifier,
+) {
+    AnimatedVisibility(
+        visible = activeLetter != null && activeSectionIndex >= 0,
+        enter = scaleIn(animationSpec = spring(dampingRatio = 0.55f, stiffness = 520f)),
+        exit = scaleOut(animationSpec = spring(dampingRatio = 0.7f, stiffness = 520f)),
+        modifier = modifier,
+    ) {
+        Surface(
+            Modifier.size(FAST_SCROLL_BUBBLE_SIZE).testTag("contacts-fast-scroll-active-letter"),
+            shape = ValenceCookieShape,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shadowElevation = 4.dp,
         ) {
-            Surface(
-                Modifier.size(56.dp).testTag("contacts-fast-scroll-active-letter"),
-                shape = ValenceCookieShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shadowElevation = 4.dp,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        stringResource(R.string.contacts_fast_scroll_active_letter, activeLetter?.toString().orEmpty()),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                }
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    stringResource(R.string.contacts_fast_scroll_active_letter, activeLetter?.toString().orEmpty()),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
             }
         }
     }
 }
+
+private fun Modifier.contactFastScrollerInput(
+    sectionLetters: List<Char>,
+    railSize: IntSize,
+    availableLetters: List<Char>,
+    onActiveLetterChange: (Char?) -> Unit,
+): Modifier =
+    pointerInput(sectionLetters, railSize) {
+        detectDragGestures(
+            onDragStart = { offset ->
+                onActiveLetterChange(letterAt(offset.y, railSize.height, availableLetters))
+            },
+            onDragEnd = { onActiveLetterChange(null) },
+            onDragCancel = { onActiveLetterChange(null) },
+            onDrag = { change, _ ->
+                onActiveLetterChange(letterAt(change.position.y, railSize.height, availableLetters))
+            },
+        )
+    }.pointerInput(sectionLetters, railSize) {
+        detectTapGestures(
+            onPress = { offset ->
+                onActiveLetterChange(letterAt(offset.y, railSize.height, availableLetters))
+                tryAwaitRelease()
+                onActiveLetterChange(null)
+            },
+        )
+    }
 
 private fun letterAt(
     y: Float,
@@ -675,13 +821,40 @@ private fun ContactActionOverlays(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                ContactAction(R.string.contacts_open_chat) { onAction(ContactsUiAction.OpenSelectedContact) }
-                ContactAction(if (selected.favorite) R.string.contacts_unfavorite else R.string.contacts_favorite) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    ContactAvatar(selected, 52.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            selected.contact.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        ValenceTrustPill(selected.contact.trustState.toThemeState())
+                    }
+                }
+                ContactAction(ThemeR.drawable.ic_symbol_chat, R.string.contacts_open_chat) {
+                    onAction(ContactsUiAction.OpenSelectedContact)
+                }
+                ContactAction(
+                    ThemeR.drawable.ic_symbol_star,
+                    if (selected.favorite) R.string.contacts_unfavorite else R.string.contacts_favorite,
+                ) {
                     onAction(ContactsUiAction.ToggleFavorite)
                 }
-                ContactAction(R.string.contacts_rename) { onAction(ContactsUiAction.RequestRename) }
+                ContactAction(ThemeR.drawable.ic_symbol_edit, R.string.contacts_rename) {
+                    onAction(ContactsUiAction.RequestRename)
+                }
                 if (selected.conversationId != null) {
                     ContactAction(
+                        if (selected.mutedUntilMillis == null) {
+                            ThemeR.drawable.ic_symbol_notifications_active
+                        } else {
+                            ThemeR.drawable.ic_symbol_notifications_off
+                        },
                         if (selected.mutedUntilMillis ==
                             null
                         ) {
@@ -693,8 +866,17 @@ private fun ContactActionOverlays(
                         onAction(ContactsUiAction.ToggleMute)
                     }
                 }
-                ContactAction(R.string.contacts_block) { onAction(ContactsUiAction.RequestBlock) }
-                ContactAction(R.string.contacts_delete) { onAction(ContactsUiAction.RequestDelete) }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                ContactAction(ThemeR.drawable.ic_symbol_block, R.string.contacts_block) {
+                    onAction(ContactsUiAction.RequestBlock)
+                }
+                ContactAction(
+                    ThemeR.drawable.ic_symbol_delete,
+                    R.string.contacts_delete,
+                    MaterialTheme.colorScheme.error,
+                ) {
+                    onAction(ContactsUiAction.RequestDelete)
+                }
             }
         }
     }
@@ -785,16 +967,30 @@ private fun ContactActionOverlays(
 
 @Composable
 private fun ContactAction(
+    iconResource: Int,
     labelResource: Int,
+    color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit,
 ) {
-    Text(
-        stringResource(labelResource),
+    Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(14.dp),
-        style = MaterialTheme.typography.bodyLarge,
-    )
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Icon(
+            painterResource(iconResource),
+            null,
+            Modifier.size(22.dp),
+            tint = color,
+        )
+        Text(
+            stringResource(labelResource),
+            style = MaterialTheme.typography.bodyLarge,
+            color = color,
+        )
+    }
 }
