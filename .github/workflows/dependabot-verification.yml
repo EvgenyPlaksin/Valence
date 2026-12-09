@@ -1,0 +1,218 @@
+name: Dependabot verification metadata
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Dependabot pull request number
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  inspect:
+    if: github.event_name == 'workflow_dispatch' || github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    outputs:
+      number: ${{ steps.pr.outputs.number }}
+      head_ref: ${{ steps.pr.outputs.head_ref }}
+      head_sha: ${{ steps.pr.outputs.head_sha }}
+      has_protocol: ${{ steps.pr.outputs.has_protocol }}
+      has_server: ${{ steps.pr.outputs.has_server }}
+    steps:
+      - name: Validate Dependabot pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pull_request }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]
+          pull_request="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
+          jq -e --arg repository "$GITHUB_REPOSITORY" '
+            .user.login == "dependabot[bot]" and
+            .base.ref == "main" and
+            .head.repo.full_name == $repository and
+            (.head.ref | test("^dependabot/[A-Za-z0-9._/-]+$"))
+          ' <<< "$pull_request" >/dev/null
+          head_ref="$(jq -r '.head.ref' <<< "$pull_request")"
+          head_sha="$(jq -r '.head.sha' <<< "$pull_request")"
+          has_protocol=false
+          has_server=false
+          while IFS= read -r path; do
+            case "$path" in
+              android/build.gradle|android/build.gradle.kts|android/gradle/libs.versions.toml|android/build-logic/build.gradle|android/build-logic/build.gradle.kts)
+                ;;
+              protocol/build.gradle|protocol/build.gradle.kts|protocol/gradle/libs.versions.toml)
+                has_protocol=true
+                ;;
+              server/build.gradle|server/build.gradle.kts|server/gradle/libs.versions.toml)
+                has_server=true
+                ;;
+              *)
+                echo "Unsupported Dependabot change: $path" >&2
+                exit 1
+                ;;
+            esac
+          done < <(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[].filename')
+          {
+            echo "number=$PR_NUMBER"
+            echo "head_ref=$head_ref"
+            echo "head_sha=$head_sha"
+            echo "has_protocol=$has_protocol"
+            echo "has_server=$has_server"
+          } >> "$GITHUB_OUTPUT"
+
+  generate:
+    needs: inspect
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: android
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.inspect.outputs.head_sha }}
+          persist-credentials: false
+
+      - name: Merge latest base branch
+        env:
+          EXPECTED_SHA: ${{ needs.inspect.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main --no-tags
+          git merge --no-edit FETCH_HEAD
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Android SDK platform
+        run: $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --sdk_root="$ANDROID_HOME" --install "platforms;android-37.2"
+
+      - name: Generate SHA-256 verification metadata
+        run: ./gradlew --write-verification-metadata sha256 test :app:assembleDebug
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: verification-metadata-${{ github.run_id }}-${{ github.run_attempt }}
+          path: android/gradle/verification-metadata.xml
+          if-no-files-found: error
+
+  update:
+    needs: [inspect, generate]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: write
+    outputs:
+      updated: ${{ steps.update.outputs.updated }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.inspect.outputs.head_ref }}
+
+      - name: Merge latest base branch
+        env:
+          EXPECTED_SHA: ${{ needs.inspect.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main --no-tags
+          git merge --no-edit FETCH_HEAD
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: verification-metadata-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/generated-metadata
+
+      - name: Update verification metadata
+        id: update
+        env:
+          EXPECTED_SHA: ${{ needs.inspect.outputs.head_sha }}
+          BASE_FILE: android/gradle/verification-metadata.xml
+          GENERATED_FILE: ${{ runner.temp }}/generated-metadata/verification-metadata.xml
+        run: |
+          set -euo pipefail
+          python3 - "$BASE_FILE" "$GENERATED_FILE" <<'PY'
+          import re
+          import sys
+          import xml.etree.ElementTree as ET
+
+          base = ET.parse(sys.argv[1]).getroot()
+          generated = ET.parse(sys.argv[2]).getroot()
+
+          if base.tag != generated.tag or base.attrib != generated.attrib:
+              raise SystemExit("Generated verification metadata changed its root configuration")
+
+          namespace = "{https://schema.gradle.org/dependency-verification}"
+          if ET.tostring(base.find(f"{namespace}configuration")) != ET.tostring(generated.find(f"{namespace}configuration")):
+              raise SystemExit("Generated verification metadata changed its verification policy")
+
+          def checksums(root):
+              values = {}
+              for component in root.findall(f"{namespace}components/{namespace}component"):
+                  component_key = (component.get("group"), component.get("name"), component.get("version"))
+                  for artifact in component.findall(f"{namespace}artifact"):
+                      artifact_key = (*component_key, artifact.get("name"))
+                      for checksum in artifact:
+                          value = checksum.get("value", "")
+                          if checksum.tag.endswith("sha256") and not re.fullmatch(r"[a-f0-9]{64}", value):
+                              raise SystemExit("Generated SHA-256 checksum is malformed")
+                          values.setdefault((*artifact_key, checksum.tag), set()).add(value)
+              return values
+
+          base_checksums = checksums(base)
+          generated_checksums = checksums(generated)
+          for key, values in base_checksums.items():
+              if not values.issubset(generated_checksums.get(key, set())):
+                  raise SystemExit("Generated metadata removed or changed a trusted checksum")
+          PY
+          cp "$GENERATED_FILE" android/gradle/verification-metadata.xml
+          if git diff --quiet -- android/gradle/verification-metadata.xml; then
+            if [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]; then
+              echo "updated=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            changed_files="$(git status --short --untracked-files=no | awk '{print $2}')"
+            [[ "$changed_files" == "android/gradle/verification-metadata.xml" ]]
+            git add android/gradle/verification-metadata.xml
+            git commit -m "build(deps): refresh Gradle verification metadata"
+          fi
+          git push origin "HEAD:refs/heads/${{ needs.inspect.outputs.head_ref }}"
+          echo "updated=true" >> "$GITHUB_OUTPUT"
+
+      - name: Dispatch dependency checks
+        if: steps.update.outputs.updated == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ needs.inspect.outputs.head_ref }}
+          HAS_PROTOCOL: ${{ needs.inspect.outputs.has_protocol }}
+          HAS_SERVER: ${{ needs.inspect.outputs.has_server }}
+        run: |
+          set -euo pipefail
+          gh workflow run android.yml --ref "$HEAD_REF"
+          if [[ "$HAS_PROTOCOL" == "true" ]]; then
+            gh workflow run protocol.yml --ref "$HEAD_REF"
+          fi
+          if [[ "$HAS_SERVER" == "true" ]]; then
+            gh workflow run server.yml --ref "$HEAD_REF"
+            gh workflow run server-image.yml --ref "$HEAD_REF"
+          fi
