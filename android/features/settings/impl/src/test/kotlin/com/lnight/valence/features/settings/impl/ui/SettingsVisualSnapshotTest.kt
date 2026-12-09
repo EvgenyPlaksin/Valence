@@ -145,6 +145,16 @@ class SettingsVisualSnapshotTest {
     }
 
     @Test
+    fun darkSnackbarRendersWithTonalColors() {
+        captureSettings(
+            darkTheme = true,
+            preferences = AppPreferences(dynamicColor = false, accentKey = AccentKey.Teal),
+            fileName = "settings/snackbar_dark.png",
+            showSnackbar = true,
+        )
+    }
+
+    @Test
     fun blockedContactsSheetRendersInLightTheme() {
         captureSettings(
             darkTheme = false,
