@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -162,6 +163,43 @@ class ConversationVisualSnapshotTest {
     @Test
     fun quotedMessageBubbleRendersInDarkTheme() =
         captureConversation(quotedMessageState(), true, "conversation/quote_dark.png")
+
+    @Test
+    fun quotedMessageDisplaysContactName() {
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = quotedMessageState(),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("Maya Chen").assertCountEquals(2)
+    }
+
+    @Test
+    fun renameContactDialogRendersInLightTheme() {
+        composeRule.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(LocalInspectionMode provides true) {
+                SnapshotTheme(false) {
+                    ConversationScreen(
+                        state =
+                            restingState().copy(
+                                messages = restingState().messages.filterNot { it.status == MessageStatus.Failed },
+                                isRenameDialogVisible = true,
+                                renameDisplayName = "Maya Chen",
+                            ),
+                        onAction = {},
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage(snapshotPath("conversation/rename-contact_light.png"))
+    }
 
     @Test
     fun pendingOutboundMessageShowsPendingStatusIcon() {

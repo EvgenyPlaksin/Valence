@@ -4,6 +4,7 @@ package com.lnight.valence.features.settings.impl.ui
 
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -460,7 +462,7 @@ private fun InviteActions(
             enabled = inviteLink != null,
             modifier = Modifier.weight(1f),
         ) {
-            SettingsGlyph(SettingsGlyphKind.Share, Modifier.size(18.dp))
+            ShareGlyph(Modifier.size(18.dp), MaterialTheme.colorScheme.onPrimary)
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.settings_share))
         }
@@ -1008,6 +1010,24 @@ private fun SettingsGlyph(
     }
 }
 
+@Composable
+private fun ShareGlyph(
+    modifier: Modifier,
+    color: Color,
+) {
+    Canvas(modifier) {
+        val strokeWidth = size.minDimension * 0.1f
+        val left = Offset(size.width * 0.3f, size.height * 0.5f)
+        val upper = Offset(size.width * 0.72f, size.height * 0.26f)
+        val lower = Offset(size.width * 0.72f, size.height * 0.74f)
+        drawLine(color, left, upper, strokeWidth, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        drawLine(color, left, lower, strokeWidth, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        drawCircle(color, strokeWidth * 1.5f, left)
+        drawCircle(color, strokeWidth * 1.5f, upper)
+        drawCircle(color, strokeWidth * 1.5f, lower)
+    }
+}
+
 private val MaterialSymbolsRounded = FontFamily(Font(R.font.material_symbols_rounded))
 
 private enum class SettingsGlyphKind(
@@ -1016,7 +1036,6 @@ private enum class SettingsGlyphKind(
     Back("arrow_back"),
     Forward("chevron_right"),
     Copy("content_copy"),
-    Share("share"),
     Identity("badge"),
     Palette("palette"),
     Security("shield_lock"),

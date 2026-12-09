@@ -58,10 +58,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -672,7 +674,7 @@ private fun MessageBubble(
                 Column(Modifier.padding(start = 14.dp, top = 9.dp, end = 14.dp, bottom = 7.dp)) {
                     val reply = state.messages.firstOrNull { it.id == message.replyToId }
                     if (reply != null) {
-                        QuotedReply(reply)
+                        QuotedReply(reply, state.contact?.displayName.orEmpty())
                     }
                     if (message.kind == MessageKind.Attachment) {
                         AttachmentCard(message)
@@ -741,7 +743,10 @@ private fun MessageBubble(
 }
 
 @Composable
-private fun QuotedReply(reply: Message) {
+private fun QuotedReply(
+    reply: Message,
+    contactDisplayName: String,
+) {
     Surface(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.07f),
         shape = RoundedCornerShape(10.dp),
@@ -765,7 +770,7 @@ private fun QuotedReply(reply: Message) {
                         if (reply.direction == MessageDirection.Outbound) {
                             stringResource(R.string.conversation_you)
                         } else {
-                            stringResource(R.string.conversation_bond_contact, "")
+                            stringResource(R.string.conversation_bond_contact, contactDisplayName)
                         },
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -1104,31 +1109,70 @@ private fun ConversationActionDialogs(
         )
     }
     if (state.isRenameDialogVisible) {
-        AlertDialog(
-            onDismissRequest = { onAction(ConversationUiAction.DismissRename) },
-            title = { Text(stringResource(R.string.conversation_rename_title)) },
-            text = {
-                OutlinedTextField(
-                    value = state.renameDisplayName,
-                    onValueChange = { onAction(ConversationUiAction.UpdateRenameDisplayName(it)) },
-                    label = { Text(stringResource(R.string.conversation_rename_name_label)) },
-                    singleLine = true,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { onAction(ConversationUiAction.ConfirmRename) },
-                    enabled = state.renameDisplayName.isNotBlank(),
+        val isInspectionMode = LocalInspectionMode.current
+        val nameField: @Composable () -> Unit = {
+            OutlinedTextField(
+                value = state.renameDisplayName,
+                onValueChange = { onAction(ConversationUiAction.UpdateRenameDisplayName(it)) },
+                modifier = Modifier.focusProperties { canFocus = !isInspectionMode },
+                label = { Text(stringResource(R.string.conversation_rename_name_label)) },
+                singleLine = true,
+                readOnly = isInspectionMode,
+            )
+        }
+        val actions: @Composable RowScope.() -> Unit = {
+            TextButton(onClick = { onAction(ConversationUiAction.DismissRename) }) {
+                Text(stringResource(R.string.conversation_cancel))
+            }
+            TextButton(
+                onClick = { onAction(ConversationUiAction.ConfirmRename) },
+                enabled = state.renameDisplayName.isNotBlank(),
+            ) {
+                Text(stringResource(R.string.conversation_rename_save))
+            }
+        }
+        if (isInspectionMode) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)))
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 40.dp).widthIn(max = 560.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    tonalElevation = 6.dp,
                 ) {
-                    Text(stringResource(R.string.conversation_rename_save))
+                    Column(Modifier.padding(24.dp)) {
+                        Text(
+                            text = stringResource(R.string.conversation_rename_title),
+                            style = MaterialTheme.typography.headlineSmall,
+                        )
+                        Box(Modifier.padding(top = 16.dp)) { nameField() }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
+                            horizontalArrangement = Arrangement.End,
+                            content = actions,
+                        )
+                    }
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { onAction(ConversationUiAction.DismissRename) }) {
-                    Text(stringResource(R.string.conversation_cancel))
-                }
-            },
-        )
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { onAction(ConversationUiAction.DismissRename) },
+                title = { Text(stringResource(R.string.conversation_rename_title)) },
+                text = { nameField() },
+                confirmButton = {
+                    TextButton(
+                        onClick = { onAction(ConversationUiAction.ConfirmRename) },
+                        enabled = state.renameDisplayName.isNotBlank(),
+                    ) {
+                        Text(stringResource(R.string.conversation_rename_save))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { onAction(ConversationUiAction.DismissRename) }) {
+                        Text(stringResource(R.string.conversation_cancel))
+                    }
+                },
+            )
+        }
     }
 }
 
