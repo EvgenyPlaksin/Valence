@@ -411,6 +411,7 @@ private fun OnboardingError(
             OnboardingFailure.VerificationFailed -> stringResource(R.string.onboarding_error_verification)
             OnboardingFailure.ConnectionFailed -> stringResource(R.string.onboarding_error_connection)
             OnboardingFailure.RegistrationFailed -> stringResource(R.string.onboarding_error_registration)
+            OnboardingFailure.PreferencesSaveFailed -> stringResource(R.string.onboarding_error_preferences)
         }
     Row(
         modifier =

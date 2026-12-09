@@ -38,6 +38,16 @@ class OwnInviteRepositoryImplTest {
             )
         }
 
+    @Test
+    fun nicknameIsPercentEncodedInInvite() =
+        runBlocking {
+            val result = repository().getOwnInvite("Alice & Bob")
+
+            assertTrue(
+                (result as OwnInviteResult.Available).invite.endsWith("&n=Alice%20%26%20Bob"),
+            )
+        }
+
     private fun repository(): OwnInviteRepositoryImpl {
         val keyStore =
             Proxy.newProxyInstance(

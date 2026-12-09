@@ -61,6 +61,10 @@
     <string name="conversation_trust_accepted">New identity accepted without verification.</string>
     <string name="conversation_trust_update_failed">Identity could not be updated.</string>
     <string name="conversation_menu_verify">Verify safety number</string>
+    <string name="conversation_menu_rename">Rename contact</string>
+    <string name="conversation_rename_title">Rename contact</string>
+    <string name="conversation_rename_name_label">Contact name</string>
+    <string name="conversation_rename_save">Save</string>
     <string name="conversation_menu_mute">Mute</string>
     <string name="conversation_menu_unmute">Unmute</string>
     <string name="conversation_menu_block">Block</string>

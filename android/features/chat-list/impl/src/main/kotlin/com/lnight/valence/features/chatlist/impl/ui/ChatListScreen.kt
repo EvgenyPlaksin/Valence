@@ -2,6 +2,7 @@
 
 package com.lnight.valence.features.chatlist.impl.ui
 
+import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -75,6 +76,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -106,7 +108,6 @@ import com.lnight.valence.features.chatlist.impl.presentation.ChatListError
 import com.lnight.valence.features.chatlist.impl.presentation.ChatListUiAction
 import com.lnight.valence.features.chatlist.impl.presentation.ChatListUiState
 import com.lnight.valence.features.conversation.api.ConversationTransitionOrigin
-import java.text.DateFormat
 import java.util.Date
 import kotlin.math.PI
 import kotlin.math.cos
@@ -1143,6 +1144,7 @@ private fun ConversationRowContent(
 @Composable
 private fun ConversationHeading(conversation: ConversationSummary) {
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1159,7 +1161,7 @@ private fun ConversationHeading(conversation: ConversationSummary) {
         )
         conversation.lastMessageAtMillis?.let { timestamp ->
             Text(
-                text = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(timestamp)),
+                text = DateFormat.getTimeFormat(context).format(Date(timestamp)),
                 color = if (conversation.unreadCount > 0) colors.primary else colors.onSurfaceVariant,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = if (conversation.unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal,
