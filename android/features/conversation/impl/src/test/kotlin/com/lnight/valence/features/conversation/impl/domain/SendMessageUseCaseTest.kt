@@ -80,7 +80,12 @@ class SendMessageUseCaseTest {
 
         val result =
             runSuspending {
-                useCase(ContactId("contact-1"), "\n  Hello\n\n")
+                useCase(
+                    ContactId("contact-1"),
+                    """
+                    |  Hello
+                    """.trimMargin() + '\n',
+                )
             }
 
         assertEquals("Hello", (result as AppResult.Success).value.body)
