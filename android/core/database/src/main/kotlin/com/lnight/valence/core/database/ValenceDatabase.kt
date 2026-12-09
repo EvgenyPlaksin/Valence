@@ -652,11 +652,24 @@ internal class ContactStoreImpl(
     override fun observeContacts(): Flow<List<Contact>> =
         dao.observeContacts().map { list -> list.map { mapper.toDomain(it) } }
 
+    override fun observeBlockedContacts(): Flow<List<Contact>> =
+        dao.observeBlockedContacts().map { list -> list.map { mapper.toDomain(it) } }
+
     override fun observeContact(contactId: ContactId): Flow<Contact?> =
         dao.observeContact(contactId.value).map { it?.let(mapper::toDomain) }
 
     override suspend fun getContact(contactId: ContactId): Contact? =
         dao.getContact(contactId.value)?.let { mapper.toDomain(it) }
+
+    override suspend fun updateDisplayName(
+        contactId: ContactId,
+        newName: String,
+    ): ContactStoreMutationResult =
+        if (dao.updateDisplayName(contactId.value, newName) == 1) {
+            ContactStoreMutationResult.Updated
+        } else {
+            ContactStoreMutationResult.NotFound
+        }
 
     override suspend fun getSecurityByMailboxId(mailboxId: String): ContactSecurityStorage? {
         val entity = dao.getContactByMailboxId(mailboxId) ?: return null

@@ -1161,6 +1161,48 @@ class ValenceDatabaseInstrumentedTest {
         }
 
     @Test
+    fun blockedContactsQueryAndDisplayNameUpdateUsePersistedContactRows() =
+        runBlocking {
+            val database = openInMemory(ConstantPassphrase(ByteArray(32) { 1 }))
+            val ordinaryContact =
+                Contact(
+                    id = ContactId("ordinary"),
+                    mailboxId = MailboxId("mbx_ordinary"),
+                    displayName = "Ordinary",
+                    createdAtMillis = 1L,
+                )
+            val blockedContact =
+                Contact(
+                    id = ContactId("blocked"),
+                    mailboxId = MailboxId("mbx_blocked"),
+                    displayName = "Blocked",
+                    createdAtMillis = 2L,
+                    blocked = true,
+                )
+            try {
+                database.contactStore.putContact(
+                    ordinaryContact,
+                    ContactKeyStorage("ordinary", ImmutableBytes(byteArrayOf(1)), ImmutableBytes(byteArrayOf(2)), null),
+                )
+                database.contactStore.putContact(
+                    blockedContact,
+                    ContactKeyStorage("blocked", ImmutableBytes(byteArrayOf(3)), ImmutableBytes(byteArrayOf(4)), null),
+                )
+
+                val blockedContacts = database.contactStore.observeBlockedContacts().first()
+
+                assertEquals(listOf(ContactId("blocked")), blockedContacts.map(Contact::id))
+                assertEquals(
+                    ContactStoreMutationResult.Updated,
+                    database.contactStore.updateDisplayName(ContactId("blocked"), "Renamed"),
+                )
+                assertEquals("Renamed", database.contactStore.getContact(ContactId("blocked"))?.displayName)
+            } finally {
+                database.close()
+            }
+        }
+
+    @Test
     fun blockingFailsAndRemovesQueuedOutboxWithoutDeletingConversation() =
         runBlocking {
             val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))

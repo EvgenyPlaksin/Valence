@@ -97,6 +97,21 @@ class SettingsViewModelTest {
         }
 
     @Test
+    fun `saved nickname is used to assemble invite on initial load`() =
+        runTest(dispatcher) {
+            val preferencesRepository =
+                FakePreferencesRepository(AppPreferences(nickname = "Alice"))
+            val ownInviteRepository = FakeOwnInviteRepository()
+            val viewModel = viewModel(preferencesRepository, ownInviteRepository)
+            viewModelStore.put("settings", viewModel)
+
+            advanceUntilIdle()
+
+            assertEquals("Alice", ownInviteRepository.lastNickname)
+            assertEquals("valence://invite/v1?n=Alice", viewModel.uiState.value.inviteLink)
+        }
+
+    @Test
     fun `nickname is capped at 32 characters and clearing it removes it from the invite`() =
         runTest(dispatcher) {
             val preferencesRepository = FakePreferencesRepository()
@@ -226,6 +241,28 @@ class SettingsViewModelTest {
                 viewModel.uiState.value.blockedContacts
                     .isEmpty(),
             )
+        }
+
+    @Test
+    fun `blocked contacts are observed when Settings opens`() =
+        runTest(dispatcher) {
+            val blockedContact =
+                Contact(
+                    id = ContactId("blocked-contact"),
+                    mailboxId =
+                        com.lnight.valence.core.model
+                            .MailboxId("mailbox"),
+                    displayName = "Maya",
+                    createdAtMillis = 1L,
+                    trustState = ContactTrustState.TOFU,
+                    blocked = true,
+                )
+            val viewModel = viewModel(contacts = FakeContactRepository(listOf(blockedContact)))
+            viewModelStore.put("settings", viewModel)
+
+            advanceUntilIdle()
+
+            assertEquals(listOf(blockedContact), viewModel.uiState.value.blockedContacts)
         }
 
     private fun viewModel(
