@@ -60,12 +60,44 @@ internal class ContactRepositoryImpl
                 }
             }
 
+        override fun observeBlockedContacts(): Flow<List<Contact>> =
+            flow {
+                when (val result = databaseProvider.open()) {
+                    is DatabaseOpenResult.Opened -> emitAll(result.database.contactStore.observeBlockedContacts())
+                    is DatabaseOpenResult.OpenFailed -> throw result.cause
+                    DatabaseOpenResult.PassphraseUnavailable -> error("Database passphrase unavailable")
+                }
+            }
+
         override suspend fun findContact(contactId: ContactId): Contact? =
             withContext(dispatchers.io) {
                 when (val result = databaseProvider.open()) {
                     is DatabaseOpenResult.Opened -> result.database.contactStore.getContact(contactId)
                     is DatabaseOpenResult.OpenFailed -> throw result.cause
                     DatabaseOpenResult.PassphraseUnavailable -> error("Database passphrase unavailable")
+                }
+            }
+
+        override suspend fun updateDisplayName(
+            contactId: ContactId,
+            newName: String,
+        ): ContactMutationResult =
+            withContext(dispatchers.io) {
+                when (val result = databaseProvider.open()) {
+                    is DatabaseOpenResult.Opened -> {
+                        when (result.database.contactStore.updateDisplayName(contactId, newName.trim())) {
+                            ContactStoreMutationResult.Updated -> ContactMutationResult.Updated
+                            ContactStoreMutationResult.NotFound -> ContactMutationResult.UnknownContact
+                        }
+                    }
+
+                    is DatabaseOpenResult.OpenFailed -> {
+                        throw result.cause
+                    }
+
+                    DatabaseOpenResult.PassphraseUnavailable -> {
+                        error("Database passphrase unavailable")
+                    }
                 }
             }
 
