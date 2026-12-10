@@ -1264,10 +1264,11 @@ private fun Composer(
                             .drawBehind {
                                 val borderWidth = 4.dp.toPx()
                                 val cornerRadius = 20.dp.toPx().coerceAtMost(size.height / 2f)
-                                val innerRadius = (cornerRadius - borderWidth).coerceAtLeast(0f)
+                                val innerRadiusX = (cornerRadius - borderWidth).coerceAtLeast(0f)
                                 val curveControlFactor = 0.5523f
                                 val outerCurveControl = cornerRadius * curveControlFactor
-                                val innerCurveControl = innerRadius * curveControlFactor
+                                val innerCurveControlX = innerRadiusX * curveControlFactor
+                                val innerCurveControlY = cornerRadius * curveControlFactor
                                 val accentPath =
                                     Path().apply {
                                         moveTo(cornerRadius, 0f)
@@ -1288,23 +1289,22 @@ private fun Composer(
                                             cornerRadius,
                                             size.height,
                                         )
-                                        lineTo(cornerRadius, size.height - borderWidth)
                                         cubicTo(
-                                            cornerRadius - innerCurveControl,
-                                            size.height - borderWidth,
+                                            cornerRadius - innerCurveControlX,
+                                            size.height,
                                             borderWidth,
-                                            size.height - cornerRadius + innerCurveControl,
+                                            size.height - cornerRadius + innerCurveControlY,
                                             borderWidth,
                                             size.height - cornerRadius,
                                         )
                                         lineTo(borderWidth, cornerRadius)
                                         cubicTo(
                                             borderWidth,
-                                            cornerRadius - innerCurveControl,
-                                            cornerRadius - innerCurveControl,
-                                            borderWidth,
+                                            cornerRadius - innerCurveControlY,
+                                            cornerRadius - innerCurveControlX,
+                                            0f,
                                             cornerRadius,
-                                            borderWidth,
+                                            0f,
                                         )
                                         close()
                                     }
