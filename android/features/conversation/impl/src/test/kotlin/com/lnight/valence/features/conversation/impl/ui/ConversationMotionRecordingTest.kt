@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -101,10 +102,16 @@ class ConversationMotionRecordingTest {
         ) {
             val message = composeRule.onNodeWithText("Morning! Did you get a chance to look at the relay design?")
             message.performTouchInput { down(center) }
-            repeat(6) {
-                message.performTouchInput { moveBy(Offset(12f, 0f), delayMillis = 50) }
-                delay(50L)
+            repeat(2) {
+                message.performTouchInput { moveBy(Offset(12f, 0f), delayMillis = 100) }
+                delay(100L)
             }
+            delay(300L)
+            repeat(4) {
+                message.performTouchInput { moveBy(Offset(12f, 0f), delayMillis = 100) }
+                delay(100L)
+            }
+            delay(250L)
             message.performTouchInput { up() }
             delay(700L)
         }
@@ -142,9 +149,9 @@ class ConversationMotionRecordingTest {
             videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
         ) {
             composeRule
-                .onNodeWithText("Morning! Did you get a chance to look at the relay design?")
+                .onNodeWithTag("conversation-reply-quote")
                 .performClick()
-            delay(900L)
+            delay(1_600L)
         }
         assertTrue("Conversation reply-jump GIF was not recorded at ${gif.toAbsolutePath()}", gif.toFile().isFile)
     }

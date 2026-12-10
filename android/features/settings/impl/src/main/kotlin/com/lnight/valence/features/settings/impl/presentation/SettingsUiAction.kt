@@ -1,7 +1,6 @@
 package com.lnight.valence.features.settings.impl.presentation
 
 import com.lnight.valence.core.model.AccentKey
-import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.ThemeMode
 
@@ -43,14 +42,6 @@ sealed interface SettingsUiAction {
     data object ShowAbout : SettingsUiAction
 
     data object DismissAbout : SettingsUiAction
-
-    data object ShowBlockedContacts : SettingsUiAction
-
-    data object DismissBlockedContacts : SettingsUiAction
-
-    data class UnblockContact(
-        val contactId: ContactId,
-    ) : SettingsUiAction
 
     data object DismissError : SettingsUiAction
 }

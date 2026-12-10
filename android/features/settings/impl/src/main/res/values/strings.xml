@@ -57,11 +57,6 @@
     <string name="settings_rotate_failed">Delivery key could not be rotated. Try again.</string>
     <string name="settings_encryption_status">Encryption Status</string>
     <string name="settings_encryption_active">PQXDH + SPQR Active</string>
-    <string name="settings_blocked_contacts">Blocked contacts</string>
-    <string name="settings_blocked_contacts_empty">You have no blocked contacts.</string>
-    <string name="settings_blocked_contact_avatar">Avatar for %1$s</string>
-    <string name="settings_unblock">Unblock</string>
-    <string name="settings_manage">Manage</string>
     <string name="settings_about_title">About &amp; Open-Source Licenses</string>
     <string name="settings_about_accessibility">About and open-source licenses</string>
     <string name="settings_about_summary">AGPL-3.0 · libsignal · SQLCipher · notices</string>

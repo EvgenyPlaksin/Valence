@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -602,9 +603,10 @@ private fun EmptyContacts(
         )
         Text(
             stringResource(R.string.contacts_empty_subtitle),
-            Modifier.padding(top = 10.dp, bottom = 24.dp),
+            Modifier.widthIn(max = 280.dp).padding(top = 10.dp, bottom = 24.dp),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
         FilledTonalButton(onClick = onAddContact) {
             Row(

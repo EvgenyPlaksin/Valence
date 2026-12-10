@@ -17,9 +17,6 @@ import com.github.takahirom.roborazzi.RoborazziRule
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.lnight.valence.core.model.AccentKey
 import com.lnight.valence.core.model.AppPreferences
-import com.lnight.valence.core.model.Contact
-import com.lnight.valence.core.model.ContactId
-import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.uitheme.ValenceAccent
 import com.lnight.valence.core.uitheme.ValenceTheme
@@ -154,33 +151,12 @@ class SettingsVisualSnapshotTest {
         )
     }
 
-    @Test
-    fun blockedContactsSheetRendersInLightTheme() {
-        captureSettings(
-            darkTheme = false,
-            preferences = AppPreferences(),
-            fileName = "settings/blocked-contacts_light.png",
-            blockedContactsVisible = true,
-        )
-    }
-
-    @Test
-    fun blockedContactsSheetRendersInDarkTheme() {
-        captureSettings(
-            darkTheme = true,
-            preferences = AppPreferences(dynamicColor = false, accentKey = AccentKey.Teal),
-            fileName = "settings/blocked-contacts_dark.png",
-            blockedContactsVisible = true,
-        )
-    }
-
     private fun captureSettings(
         darkTheme: Boolean,
         preferences: AppPreferences,
         fileName: String,
         scrollToText: String? = null,
         aboutVisible: Boolean = false,
-        blockedContactsVisible: Boolean = false,
         showSnackbar: Boolean = false,
     ) {
         composeRule.setContent {
@@ -204,22 +180,6 @@ class SettingsVisualSnapshotTest {
                                 inviteLink = "valence://invite/v1?m=mbx_snapshot&d=sample",
                                 isLoading = false,
                                 isAboutVisible = aboutVisible,
-                                isBlockedContactsVisible = blockedContactsVisible,
-                                blockedContacts =
-                                    if (blockedContactsVisible) {
-                                        listOf(
-                                            Contact(
-                                                id = ContactId("blocked"),
-                                                mailboxId = MailboxId("mbx_blocked"),
-                                                displayName = "Maya Chen",
-                                                createdAtMillis = 1L,
-                                                trustState = ContactTrustState.VERIFIED,
-                                                blocked = true,
-                                            ),
-                                        )
-                                    } else {
-                                        emptyList()
-                                    },
                             ),
                         versionName = "0.1.0",
                         versionCode = 1,
