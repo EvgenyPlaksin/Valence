@@ -63,7 +63,7 @@ class ConversationReplyInteractionTest {
     }
 
     @Test
-    fun jumpHighlightStartsAfterShortSettleDelay() {
+    fun jumpHighlightWaitsForCenteredScrollToSettle() {
         val state = conversationUiState()
         val targetId = state.messages.first().id
         composeRule.mainClock.autoAdvance = false

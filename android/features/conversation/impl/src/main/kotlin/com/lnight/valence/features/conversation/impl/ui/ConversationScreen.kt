@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -575,7 +576,6 @@ private fun rememberConversationTimelineJumpState(
             isProgrammaticScroll = true
             try {
                 listState.animateScrollToCenteredItem(targetIndex + 1)
-                delay(100L)
                 settledJumpMessageId = targetId
             } finally {
                 isProgrammaticScroll = false
@@ -1256,66 +1256,80 @@ private fun Composer(
                                 onAction(ConversationUiAction.JumpToReply(reply.id))
                             },
                     shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    color = MaterialTheme.colorScheme.primary,
                 ) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            Modifier
-                                .width(4.dp)
-                                .height(36.dp)
-                                .background(MaterialTheme.colorScheme.primary),
-                        )
-                        Row(
-                            Modifier
-                                .weight(1f)
-                                .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        Spacer(Modifier.width(4.dp))
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape =
+                                RoundedCornerShape(
+                                    topStart = 16.dp,
+                                    topEnd = 20.dp,
+                                    bottomEnd = 20.dp,
+                                    bottomStart = 16.dp,
+                                ),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text =
-                                        stringResource(
-                                            R.string.conversation_reply_to_contact,
-                                            if (reply.direction == MessageDirection.Outbound) {
-                                                stringResource(R.string.conversation_you)
-                                            } else {
-                                                state.contact?.displayName.orEmpty()
-                                            },
-                                        ),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 12.sp,
-                                )
-                                Text(
-                                    text = reply.body.orEmpty(),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 13.sp,
-                                )
-                            }
-                            val cancelReplyDescription = stringResource(R.string.conversation_cancel_reply)
-                            Box(
+                            Row(
                                 Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .clickable(
-                                        onClick = { onAction(ConversationUiAction.ClearReply) },
-                                        role = Role.Button,
-                                    ).semantics {
-                                        contentDescription = cancelReplyDescription
-                                    },
-                                contentAlignment = Alignment.Center,
+                                    .fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                ConversationIcon(
-                                    ConversationIcon.Close,
-                                    MaterialTheme.colorScheme.onSurface,
-                                    Modifier.size(20.dp),
-                                )
+                                Row(
+                                    Modifier
+                                        .weight(1f)
+                                        .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text =
+                                                stringResource(
+                                                    R.string.conversation_reply_to_contact,
+                                                    if (reply.direction == MessageDirection.Outbound) {
+                                                        stringResource(R.string.conversation_you)
+                                                    } else {
+                                                        state.contact?.displayName.orEmpty()
+                                                    },
+                                                ),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.sp,
+                                        )
+                                        Text(
+                                            text = reply.body.orEmpty(),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 13.sp,
+                                        )
+                                    }
+                                    val cancelReplyDescription =
+                                        stringResource(R.string.conversation_cancel_reply)
+                                    Box(
+                                        Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .clickable(
+                                                onClick = { onAction(ConversationUiAction.ClearReply) },
+                                                role = Role.Button,
+                                            ).semantics {
+                                                contentDescription = cancelReplyDescription
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        ConversationIcon(
+                                            ConversationIcon.Close,
+                                            MaterialTheme.colorScheme.onSurface,
+                                            Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
