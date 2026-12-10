@@ -34,6 +34,7 @@ import com.lnight.valence.features.conversation.impl.presentation.ConversationUi
 import com.lnight.valence.features.conversation.impl.presentation.SafetyNumberUiState
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -165,6 +166,64 @@ class ConversationVisualSnapshotTest {
         captureConversation(quotedMessageState(), true, "conversation/quote_dark.png")
 
     @Test
+    fun messageActionsMenuRendersInLightTheme() =
+        captureConversation(
+            restingState().copy(
+                selectedMessageId = MessageId("message-1"),
+                isMessageActionsVisible = true,
+            ),
+            false,
+            "conversation/message-actions_light.png",
+        )
+
+    @Test
+    fun conversationOverflowMenuRendersWithIcons() =
+        captureConversation(
+            restingState().copy(isOverflowMenuVisible = true),
+            false,
+            "conversation/overflow-menu_light.png",
+        )
+
+    @Test
+    fun deleteMessageConfirmationRendersInLightTheme() =
+        captureConversation(
+            restingState().copy(
+                selectedMessageId = MessageId("message-1"),
+                isDeleteMessageConfirmationVisible = true,
+            ),
+            false,
+            "conversation/delete-message-confirmation_light.png",
+        )
+
+    @Test
+    fun jumpedToMessageRendersHighlightedInLightTheme() =
+        captureConversation(
+            restingState().copy(highlightedMessageId = MessageId("message-1")),
+            false,
+            "conversation/reply-jump-highlight_light.png",
+        )
+
+    @Test
+    fun touchingTimelineClearsMessageHighlight() {
+        val actions = mutableListOf<ConversationUiAction>()
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = restingState().copy(highlightedMessageId = MessageId("message-1")),
+                    onAction = actions::add,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithText("Morning! Did you get a chance to look at the relay design?")
+            .performClick()
+
+        assertTrue(actions.contains(ConversationUiAction.ClearMessageHighlight))
+    }
+
+    @Test
     fun quotedMessageDisplaysContactName() {
         composeRule.setContent {
             SnapshotTheme(false) {
@@ -258,10 +317,10 @@ class ConversationVisualSnapshotTest {
                 .onNodeWithTag("conversation-header")
                 .fetchSemanticsNode()
                 .boundsInRoot.bottom
-        val dayChip = composeRule.onNodeWithText("Today · End-to-end encrypted").fetchSemanticsNode()
+        val dayChip = composeRule.onNodeWithTag("conversation-day-chip").fetchSemanticsNode()
         val firstMessage =
             composeRule
-                .onAllNodesWithTag("conversation-message-bubble")
+                .onAllNodesWithTag("conversation-message-bubble", useUnmergedTree = true)
                 .fetchSemanticsNodes()
                 .first()
         val expectedSpacing = with(composeRule.density) { 14.dp.toPx() }
@@ -298,7 +357,7 @@ class ConversationVisualSnapshotTest {
         composeRule.onNodeWithText("Verify safety number").assertExists()
         composeRule.onNodeWithText("Update Invite").assertExists()
         composeRule.onNodeWithText("Mute").assertExists()
-        composeRule.onNodeWithText("Block").assertExists()
+        composeRule.onNodeWithText("Block contact").assertExists()
         composeRule.onNodeWithText("Delete chat").assertExists()
         composeRule.onRoot().captureRoboImage(snapshotPath("conversation/overflow_light.png"))
 
@@ -401,17 +460,17 @@ class ConversationVisualSnapshotTest {
                 .boundsInRoot.bottom
         val dayChipTop =
             composeRule
-                .onNodeWithText("Today · End-to-end encrypted")
+                .onNodeWithTag("conversation-day-chip")
                 .fetchSemanticsNode()
                 .boundsInRoot.top
         val firstMessage =
             composeRule
-                .onAllNodesWithTag("conversation-message-bubble")
+                .onAllNodesWithTag("conversation-message-bubble", useUnmergedTree = true)
                 .fetchSemanticsNodes()
                 .first()
         val dayChipBottom =
             composeRule
-                .onNodeWithText("Today · End-to-end encrypted")
+                .onNodeWithTag("conversation-day-chip")
                 .fetchSemanticsNode()
                 .boundsInRoot.bottom
 

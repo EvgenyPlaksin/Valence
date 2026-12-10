@@ -39,6 +39,7 @@ import com.lnight.valence.R
 import com.lnight.valence.core.model.AccentKey
 import com.lnight.valence.core.model.AppPreferences
 import com.lnight.valence.core.model.ThemeMode
+import com.lnight.valence.core.model.repository.ConversationRepository
 import com.lnight.valence.core.model.repository.PreferencesRepository
 import com.lnight.valence.core.uitheme.ValenceAccent
 import com.lnight.valence.core.uitheme.ValenceLogo
@@ -52,9 +53,11 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 
 @Composable
+@Suppress("LongMethod")
 fun ValenceRoot(
     authSessionObserver: AuthSessionObserver,
     preferencesRepository: PreferencesRepository,
+    conversationRepository: ConversationRepository,
     appLockCapability: AppLockCapability,
     appLockController: AppLockController,
     activity: FragmentActivity,
@@ -114,6 +117,7 @@ fun ValenceRoot(
                         activity = activity,
                         versionName = BuildConfig.VERSION_NAME,
                         versionCode = BuildConfig.VERSION_CODE,
+                        conversationRepository = conversationRepository,
                     )
                 }
             }

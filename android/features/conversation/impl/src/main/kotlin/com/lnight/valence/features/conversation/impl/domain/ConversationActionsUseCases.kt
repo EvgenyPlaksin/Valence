@@ -2,10 +2,13 @@ package com.lnight.valence.features.conversation.impl.domain
 
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ConversationId
+import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.repository.ContactMutationResult
 import com.lnight.valence.core.model.repository.ContactRepository
 import com.lnight.valence.core.model.repository.ConversationMutationResult
 import com.lnight.valence.core.model.repository.ConversationRepository
+import com.lnight.valence.core.model.repository.MessageDeletionResult
+import com.lnight.valence.core.model.repository.MessageRepository
 import javax.inject.Inject
 
 class MarkConversationReadUseCase
@@ -59,4 +62,13 @@ class DeleteConversationUseCase
             } else {
                 conversations.deleteConversation(conversationId) == ConversationMutationResult.Updated
             }
+    }
+
+class DeleteMessageLocallyUseCase
+    @Inject
+    constructor(
+        private val messages: MessageRepository,
+    ) {
+        suspend operator fun invoke(messageId: MessageId): Boolean =
+            messages.deleteMessageLocally(messageId) == MessageDeletionResult.Deleted
     }

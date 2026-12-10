@@ -135,6 +135,8 @@ dependencies {
     implementation(project(":features:conversation:impl"))
     implementation(project(":features:settings:api"))
     implementation(project(":features:settings:impl"))
+    implementation(project(":features:contacts:api"))
+    implementation(project(":features:contacts:impl"))
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

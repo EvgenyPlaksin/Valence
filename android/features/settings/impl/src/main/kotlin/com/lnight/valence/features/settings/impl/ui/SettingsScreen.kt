@@ -74,9 +74,6 @@ import com.lnight.valence.core.model.AppPreferences
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.ThemeMode
 import com.lnight.valence.core.uitheme.ValenceAccent
-import com.lnight.valence.core.uitheme.components.ValenceAvatar
-import com.lnight.valence.core.uitheme.components.ValenceAvatarShape
-import com.lnight.valence.core.uitheme.components.ValencePastel
 import com.lnight.valence.features.settings.impl.R
 import com.lnight.valence.features.settings.impl.presentation.SettingsError
 import com.lnight.valence.features.settings.impl.presentation.SettingsUiAction
@@ -238,74 +235,6 @@ private fun SettingsOverlays(
                 ),
         ) {
             LicensesSheet()
-        }
-    }
-    if (state.isBlockedContactsVisible) {
-        BlockedContactsSheet(state, onAction)
-    }
-}
-
-@Composable
-@OptIn(ExperimentalMaterial3Api::class)
-private fun BlockedContactsSheet(
-    state: SettingsUiState,
-    onAction: (SettingsUiAction) -> Unit,
-) {
-    ModalBottomSheet(onDismissRequest = { onAction(SettingsUiAction.DismissBlockedContacts) }) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-        ) {
-            Text(
-                stringResource(R.string.settings_blocked_contacts),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
-            if (state.blockedContacts.isEmpty()) {
-                Text(
-                    stringResource(R.string.settings_blocked_contacts_empty),
-                    modifier = Modifier.padding(vertical = 20.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                state.blockedContacts.forEach { contact ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                        colors =
-                            CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            ),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            val avatarDescription =
-                                stringResource(R.string.settings_blocked_contact_avatar, contact.displayName)
-                            ValenceAvatar(
-                                initials = contact.displayName.take(1).uppercase(),
-                                modifier = Modifier.semantics { contentDescription = avatarDescription },
-                                shape = ValenceAvatarShape.Cookie,
-                                pastel = ValencePastel.Lavender,
-                                size = 42.dp,
-                            )
-                            Text(
-                                contact.displayName,
-                                modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            TextButton(onClick = { onAction(SettingsUiAction.UnblockContact(contact.id)) }) {
-                                Text(stringResource(R.string.settings_unblock))
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -669,14 +598,6 @@ private fun SecurityCard(
         DeliveryKeySettings(state.isRotating, onAction)
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         EncryptionStatus()
-        SettingRow(
-            title = stringResource(R.string.settings_blocked_contacts),
-            leading = { SettingsGlyph(SettingsGlyphKind.Security, Modifier.size(22.dp)) },
-        ) {
-            TextButton(onClick = { onAction(SettingsUiAction.ShowBlockedContacts) }) {
-                Text(stringResource(R.string.settings_manage))
-            }
-        }
     }
 }
 

@@ -1,21 +1,33 @@
 @file:Suppress("MagicNumber")
+@file:OptIn(
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+)
 
 package com.lnight.valence.features.conversation.impl.ui
 
+import android.content.ClipData
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +47,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -44,8 +57,11 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,21 +72,32 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,6 +105,7 @@ import androidx.compose.ui.unit.sp
 import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageDirection
+import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.MessageStatus
 import com.lnight.valence.core.uitheme.components.ValenceAvatar
@@ -88,6 +116,7 @@ import com.lnight.valence.features.conversation.impl.presentation.ConversationEr
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Date
 
 @Composable
@@ -99,7 +128,22 @@ fun ConversationScreen(
 ) {
     val contact = state.contact
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    Box(modifier.fillMaxSize().imePadding().background(MaterialTheme.colorScheme.surface)) {
+    val currentHighlightedMessageId by rememberUpdatedState(state.highlightedMessageId)
+    val currentOnAction by rememberUpdatedState(onAction)
+    Box(
+        modifier
+            .fillMaxSize()
+            .imePadding()
+            .background(MaterialTheme.colorScheme.surface)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(pass = PointerEventPass.Initial)
+                    if (currentHighlightedMessageId != null) {
+                        currentOnAction(ConversationUiAction.ClearMessageHighlight)
+                    }
+                }
+            },
+    ) {
         Column(Modifier.fillMaxSize()) {
             ConversationHeader(state, onAction)
             if (state.error == ConversationError.ActionFailed) {
@@ -206,6 +250,7 @@ fun ConversationScreen(
                 ) {
                     Column(Modifier.widthIn(min = 220.dp).padding(8.dp)) {
                         OverflowMenuItem(
+                            icon = ConversationIcon.QrCode2,
                             label = stringResource(R.string.conversation_menu_verify),
                             onClick = {
                                 onAction(ConversationUiAction.DismissOverflowMenu)
@@ -213,6 +258,7 @@ fun ConversationScreen(
                             },
                         )
                         OverflowMenuItem(
+                            icon = ConversationIcon.Link,
                             label = stringResource(R.string.conversation_update_invite),
                             onClick = {
                                 onAction(ConversationUiAction.DismissOverflowMenu)
@@ -220,10 +266,17 @@ fun ConversationScreen(
                             },
                         )
                         OverflowMenuItem(
+                            icon = ConversationIcon.Edit,
                             label = stringResource(R.string.conversation_menu_rename),
                             onClick = { onAction(ConversationUiAction.RequestRename) },
                         )
                         OverflowMenuItem(
+                            icon =
+                                if (state.isMuted) {
+                                    ConversationIcon.NotificationsActive
+                                } else {
+                                    ConversationIcon.NotificationsOff
+                                },
                             label =
                                 stringResource(
                                     if (state.isMuted) {
@@ -234,13 +287,15 @@ fun ConversationScreen(
                                 ),
                             onClick = { onAction(ConversationUiAction.ToggleMuted) },
                         )
+                        HorizontalDivider(Modifier.padding(vertical = 6.dp))
                         OverflowMenuItem(
+                            icon = ConversationIcon.Block,
                             label =
                                 stringResource(
                                     if (contact?.blocked == true) {
-                                        R.string.conversation_menu_unblock
+                                        R.string.conversation_menu_unblock_contact
                                     } else {
-                                        R.string.conversation_menu_block
+                                        R.string.conversation_menu_block_contact
                                     },
                                 ),
                             onClick = {
@@ -254,6 +309,7 @@ fun ConversationScreen(
                             },
                         )
                         OverflowMenuItem(
+                            icon = ConversationIcon.Delete,
                             label = stringResource(R.string.conversation_menu_delete),
                             color = MaterialTheme.colorScheme.error,
                             onClick = { onAction(ConversationUiAction.RequestDelete) },
@@ -263,6 +319,7 @@ fun ConversationScreen(
             }
         }
         ConversationActionDialogs(state, onAction)
+        MessageActionOverlays(state, onAction)
     }
 }
 
@@ -453,28 +510,22 @@ private fun ConversationTimeline(
     modifier: Modifier,
 ) {
     val listState = rememberLazyListState()
-    LaunchedEffect(state.messages.size, imeVisible) {
-        if (state.messages.isNotEmpty()) {
-            listState.animateScrollToItem(state.messages.size)
-        }
-    }
+    val settledJumpMessageId =
+        rememberConversationTimelineJumpState(
+            listState = listState,
+            state = state,
+            imeVisible = imeVisible,
+            onAction = onAction,
+        )
     val contact = state.contact
     val dayChipBottomPadding = if (contact?.trustState == ContactTrustState.CHANGED) 8.dp else 4.dp
     if (state.shouldShowEmptyConversationIntro() && contact != null) {
-        Column(modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-            Box(
-                Modifier.fillMaxWidth().padding(top = 8.dp, bottom = dayChipBottomPadding + 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                EncryptedDayChip()
-            }
-            Box(
-                Modifier.weight(1f).fillMaxWidth().padding(bottom = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                EmptyConversationIntro(contact.displayName, contact.id.value)
-            }
-        }
+        EmptyConversationTimelineIntro(
+            modifier,
+            dayChipBottomPadding,
+            contact.displayName,
+            contact.id.value,
+        )
         return
     }
     LazyColumn(
@@ -491,8 +542,169 @@ private fun ConversationTimeline(
             }
         }
         items(state.messages, key = { it.id.value }) { message ->
-            MessageBubble(message, state, onAction)
+            val isHighlighted =
+                state.highlightedMessageId == message.id &&
+                    (state.jumpRequestMessageId == null || settledJumpMessageId == message.id)
+            MessageBubble(message, state, isHighlighted, onAction)
         }
+    }
+}
+
+@Composable
+private fun rememberConversationTimelineJumpState(
+    listState: LazyListState,
+    state: ConversationUiState,
+    imeVisible: Boolean,
+    onAction: (ConversationUiAction) -> Unit,
+): MessageId? {
+    var isProgrammaticScroll by remember { mutableStateOf(false) }
+    var settledJumpMessageId by remember { mutableStateOf<MessageId?>(null) }
+    LaunchedEffect(state.messages.size, imeVisible) {
+        if (state.messages.isNotEmpty() && state.jumpRequestMessageId == null) {
+            isProgrammaticScroll = true
+            try {
+                listState.animateScrollToItem(state.messages.size)
+            } finally {
+                isProgrammaticScroll = false
+            }
+        }
+    }
+    LaunchedEffect(state.jumpRequestMessageId) {
+        val targetId = state.jumpRequestMessageId ?: return@LaunchedEffect
+        val targetIndex = state.messages.indexOfFirst { it.id == targetId }
+        if (targetIndex >= 0) {
+            settledJumpMessageId = null
+            isProgrammaticScroll = true
+            try {
+                listState.animateScrollToCenteredItem(targetIndex + 1)
+                settledJumpMessageId = targetId
+            } finally {
+                isProgrammaticScroll = false
+            }
+        }
+    }
+    LaunchedEffect(
+        listState.isScrollInProgress,
+        state.highlightedMessageId,
+        state.jumpRequestMessageId,
+        isProgrammaticScroll,
+    ) {
+        val isUserInitiatedScroll = listState.isScrollInProgress && !isProgrammaticScroll
+        val hasDismissibleHighlight =
+            state.highlightedMessageId != null && state.jumpRequestMessageId == null
+        if (isUserInitiatedScroll && hasDismissibleHighlight) {
+            onAction(ConversationUiAction.ClearMessageHighlight)
+        }
+    }
+    return settledJumpMessageId
+}
+
+private suspend fun LazyListState.animateScrollToCenteredItem(itemIndex: Int) {
+    animateScrollToItem(itemIndex)
+    val targetItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == itemIndex } ?: return
+    val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
+    val targetCenter = targetItem.offset + targetItem.size / 2
+    animateScrollBy((targetCenter - viewportCenter).toFloat())
+    withFrameNanos { }
+}
+
+@Composable
+private fun EmptyConversationTimelineIntro(
+    modifier: Modifier,
+    dayChipBottomPadding: androidx.compose.ui.unit.Dp,
+    contactName: String,
+    contactId: String,
+) {
+    Column(modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        Box(
+            Modifier.fillMaxWidth().padding(top = 8.dp, bottom = dayChipBottomPadding + 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            EncryptedDayChip()
+        }
+        Box(
+            Modifier.weight(1f).fillMaxWidth().padding(bottom = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            EmptyConversationIntro(contactName, contactId)
+        }
+    }
+}
+
+@Composable
+private fun MessageActionOverlays(
+    state: ConversationUiState,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    val clipboard = LocalClipboard.current
+    val coroutineScope = rememberCoroutineScope()
+    val selectedMessage =
+        state.selectedMessageId?.let { selectedId ->
+            state.messages.firstOrNull { it.id == selectedId }
+        }
+    if (state.isMessageActionsVisible && selectedMessage != null) {
+        ModalBottomSheet(onDismissRequest = { onAction(ConversationUiAction.DismissMessageActions) }) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                MessageActionItem(ConversationIcon.Reply, R.string.conversation_message_reply) {
+                    onAction(ConversationUiAction.StartReplyFromMenu)
+                }
+                MessageActionItem(ConversationIcon.ContentCopy, R.string.conversation_message_copy) {
+                    selectedMessage.body?.let { body ->
+                        coroutineScope.launch {
+                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(null, body)))
+                        }
+                    }
+                    onAction(ConversationUiAction.CopySelectedMessage)
+                }
+                MessageActionItem(
+                    ConversationIcon.Delete,
+                    R.string.conversation_message_delete,
+                    MaterialTheme.colorScheme.error,
+                ) {
+                    onAction(ConversationUiAction.RequestDeleteSelectedMessage)
+                }
+            }
+        }
+    }
+    if (state.isDeleteMessageConfirmationVisible) {
+        AlertDialog(
+            onDismissRequest = { onAction(ConversationUiAction.DismissDeleteSelectedMessage) },
+            title = { Text(stringResource(R.string.conversation_message_delete_title)) },
+            text = { Text(stringResource(R.string.conversation_message_delete_body)) },
+            confirmButton = {
+                TextButton(onClick = { onAction(ConversationUiAction.ConfirmDeleteSelectedMessage) }) {
+                    Text(stringResource(R.string.conversation_message_delete_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { onAction(ConversationUiAction.DismissDeleteSelectedMessage) }) {
+                    Text(stringResource(R.string.conversation_cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun MessageActionItem(
+    icon: ConversationIcon,
+    labelResource: Int,
+    color: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        ConversationIcon(icon, color, Modifier.size(22.dp))
+        Text(stringResource(labelResource), style = MaterialTheme.typography.bodyLarge, color = color)
     }
 }
 
@@ -519,6 +731,7 @@ private fun EncryptedDayChip() {
             )
             Text(
                 text = stringResource(R.string.conversation_today_encrypted),
+                modifier = Modifier.testTag("conversation-day-chip"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -588,15 +801,17 @@ private fun EmptyConversationIntro(
 }
 
 @Composable
-@Suppress("LongMethod")
+@Suppress("CyclomaticComplexMethod", "LongMethod")
 private fun MessageBubble(
     message: Message,
     state: ConversationUiState,
+    isHighlighted: Boolean,
     onAction: (ConversationUiAction) -> Unit,
 ) {
     val context = LocalContext.current
     var drag by remember { mutableFloatStateOf(0f) }
     var resetDragAfterReply by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
     val displayedDrag by
         animateFloatAsState(
             targetValue = drag,
@@ -622,126 +837,223 @@ private fun MessageBubble(
         } else {
             MaterialTheme.colorScheme.onSurface
         }
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(vertical = 2.dp)
-                .pointerInput(message.id) {
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            resetDragAfterReply = false
-                            drag = 0f
-                        },
-                        onDragEnd = {
-                            if (drag >= 56f) {
-                                onAction(ConversationUiAction.StartReply(message.id))
-                                resetDragAfterReply = true
-                            } else {
-                                drag = 0f
-                            }
-                        },
-                        onDragCancel = {
-                            resetDragAfterReply = false
-                            drag = 0f
-                        },
-                        onHorizontalDrag = { _, delta ->
-                            drag = (drag + delta).coerceIn(0f, 72f)
-                        },
-                    )
+    val replyThresholdReached = drag >= 56f
+    val replyIndicatorColor by
+        androidx.compose.animation.animateColorAsState(
+            targetValue =
+                if (replyThresholdReached) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
                 },
-        horizontalArrangement =
-            if (message.direction == MessageDirection.Outbound) Arrangement.End else Arrangement.Start,
-    ) {
-        Column(
+            animationSpec = tween(180),
+            label = "message-reply-indicator-color",
+        )
+    val replyIconColor by
+        androidx.compose.animation.animateColorAsState(
+            targetValue =
+                if (replyThresholdReached) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+            animationSpec = tween(180),
+            label = "message-reply-icon-color",
+        )
+    val replyProgress = (displayedDrag / 56f).coerceIn(0f, 1f)
+    val highlightProgress by
+        animateFloatAsState(
+            targetValue = if (isHighlighted) 1f else 0f,
+            animationSpec = tween(220),
+            label = "message-highlight",
+        )
+    val highlightScale = remember(message.id) { Animatable(1f) }
+    LaunchedEffect(isHighlighted) {
+        if (isHighlighted) {
+            highlightScale.snapTo(1f)
+            highlightScale.animateTo(
+                targetValue = 1.08f,
+                animationSpec = spring(dampingRatio = 0.48f, stiffness = 520f),
+            )
+            highlightScale.animateTo(
+                targetValue = 1.03f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+            )
+        } else {
+            highlightScale.animateTo(1f, animationSpec = tween(300))
+        }
+    }
+    val highlightedBubbleColor =
+        MaterialTheme.colorScheme.primary
+            .copy(alpha = highlightProgress * 0.26f)
+            .compositeOver(bubbleColor)
+    Box(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Surface(
             modifier =
                 Modifier
-                    .widthIn(max = 300.dp)
-                    .graphicsLayer { translationX = displayedDrag }
-                    .testTag("conversation-message-bubble"),
-            horizontalAlignment = Alignment.End,
+                    .align(Alignment.CenterStart)
+                    .padding(start = 4.dp)
+                    .size(32.dp)
+                    .graphicsLayer {
+                        alpha = replyProgress
+                        scaleX = 0.4f + 0.6f * replyProgress
+                        scaleY = 0.4f + 0.6f * replyProgress
+                    }.testTag("conversation-reply-swipe-indicator"),
+            shape = CircleShape,
+            color = replyIndicatorColor,
         ) {
-            Surface(
-                modifier =
-                    Modifier.border(
-                        width = if (message.status == MessageStatus.Failed) 1.5.dp else 0.dp,
-                        color =
-                            if (message.status == MessageStatus.Failed) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                Color.Transparent
+            Box(contentAlignment = Alignment.Center) {
+                ConversationIcon(
+                    ConversationIcon.Reply,
+                    replyIconColor,
+                    Modifier.size(18.dp),
+                )
+            }
+        }
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = {},
+                        onLongClick = {
+                            onAction(ConversationUiAction.ShowMessageActions(message.id))
+                        },
+                    ).pointerInput(message.id) {
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                resetDragAfterReply = false
+                                drag = 0f
                             },
-                        shape = RoundedCornerShape(20.dp),
-                    ),
-                shape = RoundedCornerShape(20.dp),
-                color = bubbleColor,
-                contentColor = contentColor,
+                            onDragEnd = {
+                                if (drag >= 56f) {
+                                    onAction(ConversationUiAction.StartReply(message.id))
+                                    resetDragAfterReply = true
+                                } else {
+                                    drag = 0f
+                                }
+                            },
+                            onDragCancel = {
+                                resetDragAfterReply = false
+                                drag = 0f
+                            },
+                            onHorizontalDrag = { _, delta ->
+                                drag = (drag + delta).coerceIn(0f, 72f)
+                            },
+                        )
+                    },
+            horizontalArrangement =
+                if (message.direction == MessageDirection.Outbound) Arrangement.End else Arrangement.Start,
+        ) {
+            Column(
+                modifier =
+                    Modifier
+                        .widthIn(max = 300.dp)
+                        .graphicsLayer { translationX = displayedDrag }
+                        .testTag("conversation-message-bubble"),
+                horizontalAlignment = Alignment.End,
             ) {
-                Column(Modifier.padding(start = 14.dp, top = 9.dp, end = 14.dp, bottom = 4.dp)) {
-                    val reply = state.messages.firstOrNull { it.id == message.replyToId }
-                    if (reply != null) {
-                        QuotedReply(reply, state.contact?.displayName.orEmpty())
-                    }
-                    if (message.kind == MessageKind.Attachment) {
-                        AttachmentCard(message)
-                    } else {
-                        Text(
-                            text = message.body.orEmpty(),
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontSize = 15.sp,
-                            lineHeight = 21.sp,
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.align(Alignment.End),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = formatTime(context, message.sentAtMillis),
-                            fontSize = 11.sp,
-                            lineHeight = 13.sp,
-                            color = contentColor.copy(alpha = 0.75f),
-                        )
-                        if (message.direction == MessageDirection.Outbound) {
-                            StatusIcon(message.status)
+                Surface(
+                    modifier =
+                        Modifier
+                            .graphicsLayer {
+                                scaleX = highlightScale.value
+                                scaleY = highlightScale.value
+                            }.border(
+                                width =
+                                    if (message.status == MessageStatus.Failed) {
+                                        2.dp
+                                    } else {
+                                        2.dp * highlightProgress
+                                    },
+                                color =
+                                    if (message.status == MessageStatus.Failed) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = highlightProgress)
+                                    },
+                                shape = RoundedCornerShape(20.dp),
+                            ).then(
+                                if (isHighlighted) {
+                                    Modifier.testTag("conversation-highlighted-message")
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    shape = RoundedCornerShape(20.dp),
+                    color = highlightedBubbleColor,
+                    contentColor = contentColor,
+                ) {
+                    Column(Modifier.padding(start = 14.dp, top = 9.dp, end = 14.dp, bottom = 4.dp)) {
+                        val reply = state.messages.firstOrNull { it.id == message.replyToId }
+                        if (reply != null) {
+                            QuotedReply(reply, state.contact?.displayName.orEmpty(), onAction)
+                        } else if (message.replyToId != null) {
+                            DeletedQuotedReply(onAction)
+                        }
+                        if (message.kind == MessageKind.Attachment) {
+                            AttachmentCard(message)
+                        } else {
+                            Text(
+                                text = message.body.orEmpty(),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontSize = 15.sp,
+                                lineHeight = 21.sp,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.align(Alignment.End),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = formatTime(context, message.sentAtMillis),
+                                fontSize = 11.sp,
+                                lineHeight = 13.sp,
+                                color = contentColor.copy(alpha = 0.75f),
+                            )
+                            if (message.direction == MessageDirection.Outbound) {
+                                StatusIcon(message.status)
+                            }
                         }
                     }
                 }
-            }
-            if (message.status == MessageStatus.Failed) {
-                val failedLabel = stringResource(R.string.conversation_status_failed)
-                val retryLabel = stringResource(R.string.conversation_retry_message)
-                val retryDescription =
-                    stringResource(
-                        R.string.conversation_failed_retry,
-                        failedLabel,
-                        retryLabel,
-                    )
-                Row(
-                    modifier =
-                        Modifier
-                            .padding(top = 4.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickableNoIndication {
-                                onAction(ConversationUiAction.RetryMessage(message.id))
-                            }.semantics { contentDescription = retryDescription }
-                            .testTag("failed-message-retry-${message.id.value}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    ConversationIcon(
-                        icon = ConversationIcon.Refresh,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = retryDescription,
-                        fontSize = 12.sp,
-                        lineHeight = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                if (message.status == MessageStatus.Failed) {
+                    val failedLabel = stringResource(R.string.conversation_status_failed)
+                    val retryLabel = stringResource(R.string.conversation_retry_message)
+                    val retryDescription =
+                        stringResource(
+                            R.string.conversation_failed_retry,
+                            failedLabel,
+                            retryLabel,
+                        )
+                    Row(
+                        modifier =
+                            Modifier
+                                .padding(top = 4.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickableNoIndication {
+                                    onAction(ConversationUiAction.RetryMessage(message.id))
+                                }.semantics { contentDescription = retryDescription }
+                                .testTag("failed-message-retry-${message.id.value}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        ConversationIcon(
+                            icon = ConversationIcon.Refresh,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = retryDescription,
+                            fontSize = 12.sp,
+                            lineHeight = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
             }
         }
@@ -752,11 +1064,17 @@ private fun MessageBubble(
 private fun QuotedReply(
     reply: Message,
     contactDisplayName: String,
+    onAction: (ConversationUiAction) -> Unit,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.07f),
         shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 6.dp)
+                .clickable { onAction(ConversationUiAction.JumpToReply(reply.id)) }
+                .testTag("conversation-reply-quote"),
     ) {
         Row(
             modifier = Modifier.padding(vertical = 5.dp),
@@ -789,6 +1107,28 @@ private fun QuotedReply(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun DeletedQuotedReply(onAction: (ConversationUiAction) -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.07f),
+        shape = RoundedCornerShape(10.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 6.dp)
+                .clickable { onAction(ConversationUiAction.JumpToReply(MessageId("deleted-original"))) },
+    ) {
+        Text(
+            stringResource(R.string.conversation_original_deleted),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            style = MaterialTheme.typography.bodySmall,
+            fontStyle = FontStyle.Italic,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 
@@ -884,6 +1224,7 @@ private fun Composer(
         if (value != state.composerText) onAction(ConversationUiAction.UpdateComposerText(value))
     }
     val composerDescription = stringResource(R.string.conversation_compose_message)
+    val replyBarEnterOffsetPx = with(LocalDensity.current) { 24.dp.roundToPx() }
     Column(
         Modifier
             .fillMaxWidth()
@@ -892,46 +1233,138 @@ private fun Composer(
     ) {
         AnimatedVisibility(
             visible = state.replyTo != null,
-            enter = slideInVertically(tween(200)) { it } + fadeIn(tween(200)),
+            enter =
+                slideInVertically(
+                    animationSpec = spring(dampingRatio = 0.55f, stiffness = 520f),
+                ) { replyBarEnterOffsetPx } +
+                    scaleIn(
+                        initialScale = 0.95f,
+                        animationSpec = spring(dampingRatio = 0.55f, stiffness = 520f),
+                    ) +
+                    fadeIn(tween(120)),
             exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(200)),
         ) {
             state.replyTo?.let { reply ->
                 Surface(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp)
+                            .padding(bottom = 8.dp)
+                            .clickable {
+                                onAction(ConversationUiAction.JumpToReply(reply.id))
+                            },
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
+                    val replyAccentColor = MaterialTheme.colorScheme.primary
                     Row(
-                        Modifier.padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                        Modifier
+                            .fillMaxWidth()
+                            .drawBehind {
+                                val borderWidth = 4.dp.toPx()
+                                val cornerRadius = 20.dp.toPx().coerceAtMost(size.height / 2f)
+                                val innerRadiusX = (cornerRadius - borderWidth).coerceAtLeast(0f)
+                                val curveControlFactor = 0.5523f
+                                val outerCurveControl = cornerRadius * curveControlFactor
+                                val innerCurveControlX = innerRadiusX * curveControlFactor
+                                val innerCurveControlY = cornerRadius * curveControlFactor
+                                val accentPath =
+                                    Path().apply {
+                                        moveTo(cornerRadius, 0f)
+                                        cubicTo(
+                                            cornerRadius - outerCurveControl,
+                                            0f,
+                                            0f,
+                                            outerCurveControl,
+                                            0f,
+                                            cornerRadius,
+                                        )
+                                        lineTo(0f, size.height - cornerRadius)
+                                        cubicTo(
+                                            0f,
+                                            size.height - cornerRadius + outerCurveControl,
+                                            cornerRadius - outerCurveControl,
+                                            size.height,
+                                            cornerRadius,
+                                            size.height,
+                                        )
+                                        cubicTo(
+                                            cornerRadius - innerCurveControlX,
+                                            size.height,
+                                            borderWidth,
+                                            size.height - cornerRadius + innerCurveControlY,
+                                            borderWidth,
+                                            size.height - cornerRadius,
+                                        )
+                                        lineTo(borderWidth, cornerRadius)
+                                        cubicTo(
+                                            borderWidth,
+                                            cornerRadius - innerCurveControlY,
+                                            cornerRadius - innerCurveControlX,
+                                            0f,
+                                            cornerRadius,
+                                            0f,
+                                        )
+                                        close()
+                                    }
+                                drawPath(accentPath, replyAccentColor)
+                            },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text =
-                                    stringResource(
-                                        R.string.conversation_reply_to_contact,
-                                        if (reply.direction == MessageDirection.Outbound) {
-                                            stringResource(R.string.conversation_you)
-                                        } else {
-                                            state.contact?.displayName.orEmpty()
-                                        },
-                                    ),
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp,
-                            )
-                            Text(
-                                text = reply.body.orEmpty(),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontSize = 13.sp,
-                            )
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 18.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text =
+                                        stringResource(
+                                            R.string.conversation_reply_to_contact,
+                                            if (reply.direction == MessageDirection.Outbound) {
+                                                stringResource(R.string.conversation_you)
+                                            } else {
+                                                state.contact?.displayName.orEmpty()
+                                            },
+                                        ),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                )
+                                Text(
+                                    text = reply.body.orEmpty(),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 13.sp,
+                                    lineHeight = 16.sp,
+                                )
+                            }
+                            val cancelReplyDescription =
+                                stringResource(R.string.conversation_cancel_reply)
+                            Box(
+                                Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .clickable(
+                                        onClick = { onAction(ConversationUiAction.ClearReply) },
+                                        role = Role.Button,
+                                    ).semantics {
+                                        contentDescription = cancelReplyDescription
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                ConversationIcon(
+                                    ConversationIcon.Close,
+                                    MaterialTheme.colorScheme.onSurface,
+                                    Modifier.size(20.dp),
+                                )
+                            }
                         }
-                        HeaderIconButton(
-                            icon = ConversationIcon.Close,
-                            description = stringResource(R.string.conversation_cancel_reply),
-                            onClick = { onAction(ConversationUiAction.ClearReply) },
-                        )
                     }
                 }
             }
@@ -1010,18 +1443,22 @@ private fun Composer(
 
 @Composable
 private fun OverflowMenuItem(
+    icon: ConversationIcon,
     label: String,
     color: Color = MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit,
 ) {
-    androidx.compose.foundation.layout.Box(
+    Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .clickableNoIndication(onClick)
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        ConversationIcon(icon, color, Modifier.size(20.dp))
         Text(label, color = color)
     }
 }

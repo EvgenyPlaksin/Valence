@@ -8,22 +8,46 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.lifecycle.ViewModel
@@ -34,10 +58,13 @@ import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.lnight.valence.R
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.MailboxId
+import com.lnight.valence.core.model.repository.ConversationRepository
 import com.lnight.valence.features.auth.api.AuthState
 import com.lnight.valence.features.auth.impl.presentation.OnboardingViewModel
 import com.lnight.valence.features.auth.impl.ui.OnboardingRoute
@@ -50,6 +77,9 @@ import com.lnight.valence.features.chatlist.impl.presentation.AddContactViewMode
 import com.lnight.valence.features.chatlist.impl.presentation.ChatListViewModel
 import com.lnight.valence.features.chatlist.impl.ui.AddContactRoute
 import com.lnight.valence.features.chatlist.impl.ui.ChatListRoute
+import com.lnight.valence.features.contacts.api.ContactsNavigator
+import com.lnight.valence.features.contacts.impl.presentation.ContactsViewModel
+import com.lnight.valence.features.contacts.impl.ui.ContactsRoute
 import com.lnight.valence.features.conversation.api.ConversationDestination
 import com.lnight.valence.features.conversation.api.ConversationNavigator
 import com.lnight.valence.features.conversation.api.ConversationTransitionOrigin
@@ -59,11 +89,13 @@ import com.lnight.valence.features.settings.impl.presentation.SettingsViewModel
 import com.lnight.valence.features.settings.impl.ui.SettingsRoute
 
 @Composable
+@Suppress("LongMethod")
 fun AppNavHost(
     authState: AuthState,
     activity: ComponentActivity,
     versionName: String,
     versionCode: Int,
+    conversationRepository: ConversationRepository,
     modifier: Modifier = Modifier,
 ) {
     val navController = rememberNavController()
@@ -76,6 +108,17 @@ fun AppNavHost(
             conversationNavigator(navController) { pendingConversation = it }
         }
     val addContactNavigator = remember(navController) { addContactNavigator(navController) }
+    val contactsNavigator = remember(navController) { contactsNavigator(navController) }
+    val currentRoute by navController.currentBackStackEntryAsState()
+    val route = currentRoute?.destination?.route
+    val showHomeShell =
+        route == AppRoutes.CHAT_LIST ||
+            route == AppRoutes.CONTACTS
+    val summaries by conversationRepository.observeSummaries().collectAsState(initial = emptyList())
+    val unreadCount = summaries.sumOf { it.unreadCount }.coerceAtLeast(0)
+    var addContactExpanded by remember { mutableStateOf(false) }
+    val chatListScrollToTopRequest = remember { mutableIntStateOf(0) }
+    val contactsScrollToTopRequest = remember { mutableIntStateOf(0) }
     ObserveAuthNavigation(authState, navController)
     LaunchedEffect(pendingConversation, navController) {
         val destination = pendingConversation ?: return@LaunchedEffect
@@ -98,10 +141,49 @@ fun AppNavHost(
             popExitTransition = { valencePopExitTransition(slideOffsetPx) },
         ) {
             addOnboardingDestination(activity, navController)
-            addChatListDestination(activity, chatListNavigator, conversationNavigator)
+            addChatListDestination(activity, chatListNavigator, conversationNavigator, chatListScrollToTopRequest)
+            addContactsDestination(activity, contactsNavigator, contactsScrollToTopRequest)
             addConversationDestination(activity, addContactNavigator, navController)
             addContactDestination(activity, addContactNavigator, conversationNavigator)
             addSettingsDestination(activity, authState, versionName, versionCode, navController)
+        }
+        if (showHomeShell) {
+            HomeBottomNavigation(
+                selectedChats = route == AppRoutes.CHAT_LIST,
+                unreadCount = unreadCount,
+                expanded = addContactExpanded,
+                onChats = {
+                    addContactExpanded = false
+                    if (route == AppRoutes.CHAT_LIST) chatListScrollToTopRequest.intValue += 1
+                    navController.navigate(AppRoutes.CHAT_LIST) {
+                        popUpTo(AppRoutes.CHAT_LIST) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                },
+                onContacts = {
+                    addContactExpanded = false
+                    if (route == AppRoutes.CONTACTS) contactsScrollToTopRequest.intValue += 1
+                    navController.navigate(AppRoutes.CONTACTS) {
+                        popUpTo(AppRoutes.CHAT_LIST) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                },
+                onToggleFab = { addContactExpanded = !addContactExpanded },
+                onScan = {
+                    addContactExpanded = false
+                    navController.navigate(AppRoutes.addContact(AddContactTab.Scan)) {
+                        launchSingleTop = true
+                    }
+                },
+                onPaste = {
+                    addContactExpanded = false
+                    navController.navigate(AppRoutes.addContact(AddContactTab.Paste)) {
+                        launchSingleTop = true
+                    }
+                },
+            )
         }
         ConversationMorphOverlay(
             origin = pendingConversation?.transitionOrigin,
@@ -210,12 +292,44 @@ private fun NavGraphBuilder.addChatListDestination(
     activity: ComponentActivity,
     chatListNavigator: ChatListNavigator,
     conversationNavigator: ConversationNavigator,
+    scrollToTopRequest: androidx.compose.runtime.MutableIntState,
 ) {
     composable(AppRoutes.CHAT_LIST) { entry ->
         ChatListRoute(
             viewModel = entry.featureViewModel(activity),
             chatListNavigator = chatListNavigator,
             conversationNavigator = conversationNavigator,
+            scrollToTopRequest = scrollToTopRequest.intValue,
+        )
+    }
+}
+
+private fun contactsNavigator(navController: NavHostController): ContactsNavigator =
+    object : ContactsNavigator {
+        override fun openConversation(contactId: ContactId) {
+            navController.navigateToConversation(ConversationDestination(contactId))
+        }
+
+        override fun openAddContact() {
+            navController.navigate(AppRoutes.addContact(AddContactTab.Paste))
+        }
+
+        override fun openSettings() {
+            navController.navigate(AppRoutes.SETTINGS)
+        }
+    }
+
+private fun NavGraphBuilder.addContactsDestination(
+    activity: ComponentActivity,
+    navigator: ContactsNavigator,
+    scrollToTopRequest: androidx.compose.runtime.MutableIntState,
+) {
+    composable(AppRoutes.CONTACTS) { entry ->
+        ContactsRoute(
+            viewModel = entry.featureViewModel(activity),
+            navigator = navigator,
+            onAddContact = { navigator.openAddContact() },
+            scrollToTopRequest = scrollToTopRequest.intValue,
         )
     }
 }
@@ -301,9 +415,143 @@ private fun NavHostController.navigateToRoot(route: String) {
     }
 }
 
+@Composable
+@Suppress("LongMethod")
+internal fun HomeBottomNavigation(
+    selectedChats: Boolean,
+    unreadCount: Int,
+    expanded: Boolean,
+    onChats: () -> Unit,
+    onContacts: () -> Unit,
+    onToggleFab: () -> Unit,
+    onScan: () -> Unit,
+    onPaste: () -> Unit,
+) {
+    val colors = androidx.compose.material3.MaterialTheme.colorScheme
+    Box(modifier = Modifier.fillMaxSize()) {
+        NavigationBar(
+            modifier = Modifier.align(Alignment.BottomCenter).height(72.dp),
+        ) {
+            NavigationBarItem(
+                selected = selectedChats,
+                onClick = onChats,
+                icon = {
+                    BadgedBox(
+                        badge = {
+                            if (unreadCount > 0) {
+                                Badge {
+                                    Text(
+                                        if (unreadCount > MAX_UNREAD_BADGE_COUNT) {
+                                            stringResource(R.string.app_nav_unread_overflow)
+                                        } else {
+                                            unreadCount.toString()
+                                        },
+                                    )
+                                }
+                            }
+                        },
+                    ) {
+                        Icon(
+                            painter = painterResource(com.lnight.valence.core.uitheme.R.drawable.ic_symbol_chat),
+                            contentDescription = stringResource(R.string.app_nav_chats),
+                        )
+                    }
+                },
+                label = { Text(stringResource(R.string.app_nav_chats)) },
+            )
+            NavigationBarItem(
+                selected = !selectedChats,
+                onClick = onContacts,
+                icon = {
+                    Icon(
+                        painter = painterResource(com.lnight.valence.core.uitheme.R.drawable.ic_symbol_person_add),
+                        contentDescription = stringResource(R.string.app_nav_contacts),
+                    )
+                },
+                label = { Text(stringResource(R.string.app_nav_contacts)) },
+            )
+        }
+        if (expanded) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        androidx.compose.ui.graphics.Color.Black
+                            .copy(alpha = 0.45f),
+                    ).clickable(onClick = onToggleFab),
+            )
+            Column(
+                Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 190.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                HomeFabSpeedDial(
+                    label = stringResource(R.string.app_nav_paste_link),
+                    icon = com.lnight.valence.core.uitheme.R.drawable.ic_symbol_link,
+                    onClick = onPaste,
+                )
+                HomeFabSpeedDial(
+                    label = stringResource(R.string.app_nav_scan_qr),
+                    icon = com.lnight.valence.core.uitheme.R.drawable.ic_symbol_qr_code_scanner,
+                    onClick = onScan,
+                )
+            }
+        }
+        Surface(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 96.dp)
+                .size(84.dp)
+                .clip(com.lnight.valence.core.uitheme.ValenceCookieShape)
+                .clickable(onClick = onToggleFab),
+            shape = com.lnight.valence.core.uitheme.ValenceCookieShape,
+            color = colors.primary,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    painter = painterResource(com.lnight.valence.core.uitheme.R.drawable.ic_symbol_add),
+                    contentDescription =
+                        stringResource(
+                            if (expanded) R.string.app_nav_speed_dial_close else R.string.app_nav_speed_dial_open,
+                        ),
+                    modifier = Modifier.size(34.dp),
+                    tint = colors.onPrimary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeFabSpeedDial(
+    label: String,
+    icon: Int,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.height(48.dp).clip(CircleShape).clickable(onClick = onClick),
+        shape = CircleShape,
+        color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(label)
+            Icon(
+                painter = painterResource(icon),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
 internal object AppRoutes {
     const val ONBOARDING = "onboarding"
     const val CHAT_LIST = "chat-list"
+    const val CONTACTS = "contacts"
     const val SETTINGS = "settings"
     const val CONVERSATION_ROUTE_PREFIX = "conversation/"
     const val CONTACT_ID_ARG = "contactId"
@@ -372,6 +620,7 @@ private fun DrawScope.drawConversationMorph(
 }
 
 private val SCREEN_TRANSITION_OFFSET = 40.dp
+private const val MAX_UNREAD_BADGE_COUNT = 99
 private const val CONVERSATION_MORPH_DURATION = 270
 private const val CONVERSATION_MORPH_FADE_DURATION = 60
 private val CONVERSATION_MORPH_EASING = CubicBezierEasing(0.2f, 0f, 0f, 1f)

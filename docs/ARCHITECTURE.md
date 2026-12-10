@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1.25 |
+| **Status** | Draft v1.26 |
 | **Scope** | System contracts, module boundaries, data design, concurrency model |
 | **Out of scope** | Application code, UI design, push-notification vendor integration |
 | **Audience** | Maintainers, security reviewers, contributors |
@@ -225,7 +225,10 @@ valence/
 │       ├── chat-list/
 │       │   ├── api/
 │       │   └── impl/
-│       └── settings/
+│       ├── contacts/
+│       │   ├── api/
+│       │   └── impl/
+│       ├── settings/
 │           ├── api/
 │           └── impl/
 │       └── conversation/
@@ -755,6 +758,7 @@ CREATE TABLE contact (
     trust_state        INTEGER NOT NULL DEFAULT 0,
     safety_number_hash BLOB,
     blocked            INTEGER NOT NULL DEFAULT 0,
+    favorite           INTEGER NOT NULL DEFAULT 0,
     created_at         INTEGER NOT NULL
 );
 
@@ -856,6 +860,7 @@ Schema version 5 adds `contact.delivery_key_revision`, incremented atomically wh
 Schema version 6 adds `signal_session.session_revision`, separate from `record_version`, and the durable `inbound_disposition` and bounded `quarantined_inbound` tables. Migration `5 → 6` initializes session revisions to 0 and marks already-stored inbound messages as settled dispositions. A sequence disposition is durable even when it is beyond a gap, but `sync_cursor.last_confirmed_seq` advances only across a contiguous sequence of settled frames. Quarantine is limited to 65,536 bytes per envelope, 200 rows total, 100 rows per sender, and 30 days. Invalid-certificate frames are never quarantined. Quarantined envelopes are replayed after identity confirmation or import of the matching sender invite.
 
 Schema version 7 adds `user_preferences`; migration `6 → 7` initializes the singleton with system theme, dynamic color, and App Lock disabled. Schema version 8 adds `contact.blocked` with default `0`; migration `7 → 8` preserves existing contacts as unblocked. Deleting a conversation cascades its messages and outbox while preserving its contact, trust state, and Signal session. Deleting the contact instead cascades the contact's session and conversation history. Blocking atomically marks queued outbound messages failed and removes their outbox rows, so unblocking never revives old sends.
+Schema version 9 adds `contact.favorite` with default `0`; migration `8 → 9` preserves existing contacts as non-favorites. Favorites are independent of conversation pinning, and a favorite remains available even when no conversation row exists.
 
 Opening a conversation and receiving an inbound message while it is visible clears `conversation.unread_count` and changes local inbound message statuses to `READ` in one Room transaction. This is local state and does not depend on network availability.
 
@@ -1060,6 +1065,7 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 
 - `:core:crypto` integration tests run two in-memory parties through the full flow: registration bundle, session establishment, sealed round trip, out-of-order delivery, replay rejection, and identity change. Cryptographic correctness itself is libsignal's responsibility and is covered by its own test suite. Valence's tests verify that it is wired correctly.
 - `:core:data` tests use store fakes to verify operation-scoped state loading, explicit unknown-contact and identity-change failures, atomic session/envelope commits, one-call sealing, exact-envelope retries, delivery-key revision races, and expiry handling. `:core:network` MockWebServer tests verify anonymous send status mapping, TTL and size limits, raw-version validation, and absence of `Authorization`. Room migrations and transactions are covered by migration-helper and database tests, including `4 → 5`, lazy conversation uniqueness, and outbox state transitions.
+- Contacts directory tests cover blocked-contact exclusion, favorite state without conversations, alphabetic and `#` grouping, diacritic-normalized search, and fast-scroll index behavior. Room `8 → 9` migration tests preserve favorite defaults, while message deletion tests verify outbox cascade, conversation summary recalculation, unread decrement for inbound rows, and preservation of Signal sessions and sync cursor.
 - Server tests run fast in-memory unit tests with `testApplication` and store fakes via `:server:test`. A dedicated `:server:integrationTest` task runs PostgreSQL 17 and Redis 8.12 integration tests using Testcontainers, including two-instance delivery, stale-confirm fencing, Redis-unavailable polling, reconnect catch-up, and purge-lock contention.
 - Contract tests on both `android/` and `server/` read the golden JSON fixtures from `protocol/` and fail if either side cannot parse or reproduce them.
 
@@ -1335,3 +1341,9 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 - Enabled release code shrinking and resource shrinking for `:app`, with focused keep rules for libsignal JNI, SQLCipher, Room, serialization, CameraX, and ZXing.
 - Added reviewed SHA-256 Gradle dependency verification metadata for Android and enforced strict dependency verification in CI.
 - Expanded the user-accessible Settings license sheet with explicit component notices and the required SQLCipher and libyuv attribution text.
+
+## Appendix CF: Android Contacts, Two-Tab Navigation, and Message Actions
+
+- Added `:features:contacts:api` and `:features:contacts:impl`, with the app-owned root navigation shell exposing Chats and Contacts and the shared Add Contact FAB, unread-count badge, scrim, and bottom-bar visibility rules.
+- Added Room schema version 9 with `contact.favorite`, independent from conversation pinning. The directory observes non-blocked contacts reactively and joins optional conversation mute state without requiring a conversation row.
+- Added local message deletion for the conversation timeline. Deletion cascades pending or failed outbox rows, recalculates the last message and timestamp, decrements unread only for unread inbound messages, and leaves Signal sessions and sync state untouched.

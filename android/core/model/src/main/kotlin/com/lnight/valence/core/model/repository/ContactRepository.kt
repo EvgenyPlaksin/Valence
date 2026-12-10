@@ -1,6 +1,7 @@
 package com.lnight.valence.core.model.repository
 
 import com.lnight.valence.core.model.Contact
+import com.lnight.valence.core.model.ContactDirectoryEntry
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactImportResult
 import com.lnight.valence.core.model.ContactInvitePreviewResult
@@ -10,6 +11,8 @@ import kotlinx.coroutines.flow.map
 
 interface ContactRepository {
     fun observeContacts(): Flow<List<Contact>>
+
+    fun observeDirectory(): Flow<List<ContactDirectoryEntry>> = kotlinx.coroutines.flow.flowOf(emptyList())
 
     fun observeBlockedContacts(): Flow<List<Contact>> =
         observeContacts().map { contacts -> contacts.filter(Contact::blocked) }
@@ -31,6 +34,11 @@ interface ContactRepository {
     suspend fun setBlocked(
         contactId: ContactId,
         blocked: Boolean,
+    ): ContactMutationResult = ContactMutationResult.UnknownContact
+
+    suspend fun setFavorite(
+        contactId: ContactId,
+        favorite: Boolean,
     ): ContactMutationResult = ContactMutationResult.UnknownContact
 
     suspend fun deleteContact(contactId: ContactId): ContactMutationResult = ContactMutationResult.UnknownContact

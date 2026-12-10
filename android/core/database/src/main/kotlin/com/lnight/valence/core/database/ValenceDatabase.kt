@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.lnight.valence.core.model.AccentKey
 import com.lnight.valence.core.model.AppPreferences
 import com.lnight.valence.core.model.Contact
+import com.lnight.valence.core.model.ContactDirectoryEntry
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.Conversation
@@ -15,6 +16,7 @@ import com.lnight.valence.core.model.MessageStatus
 import com.lnight.valence.core.model.Outbox
 import com.lnight.valence.core.model.OutboxState
 import com.lnight.valence.core.model.ThemeMode
+import com.lnight.valence.core.model.repository.MessageDeletionResult
 import com.lnight.valence.core.model.repository.MessageEnqueueFailure
 import com.lnight.valence.core.model.repository.MessageEnqueueResult
 import com.lnight.valence.core.model.repository.MessageRetryResult
@@ -67,6 +69,7 @@ internal class ValenceDatabaseImpl(
             roomDatabase.outboxDao(),
             contactMapper,
             conversationMapper,
+            ContactDirectoryEntryMapper(contactMapper),
         )
     override val conversationStore: LocalConversationStore =
         ConversationStoreImpl(
@@ -648,9 +651,13 @@ internal class ContactStoreImpl(
     private val outboxDao: OutboxDao,
     private val mapper: ContactEntityMapper,
     private val conversationMapper: ConversationEntityMapper,
+    private val directoryMapper: ContactDirectoryEntryMapper,
 ) : LocalContactStore {
     override fun observeContacts(): Flow<List<Contact>> =
         dao.observeContacts().map { list -> list.map { mapper.toDomain(it) } }
+
+    override fun observeDirectory(): Flow<List<ContactDirectoryEntry>> =
+        dao.observeDirectory().map(directoryMapper::toDomain)
 
     override fun observeBlockedContacts(): Flow<List<Contact>> =
         dao.observeBlockedContacts().map { list -> list.map { mapper.toDomain(it) } }
@@ -871,6 +878,16 @@ internal class ContactStoreImpl(
             ContactStoreMutationResult.Updated
         }
 
+    override suspend fun setFavorite(
+        contactId: ContactId,
+        favorite: Boolean,
+    ): ContactStoreMutationResult =
+        if (dao.setFavorite(contactId.value, favorite) == 1) {
+            ContactStoreMutationResult.Updated
+        } else {
+            ContactStoreMutationResult.NotFound
+        }
+
     override suspend fun deleteContact(contactId: ContactId): ContactStoreMutationResult =
         roomDatabase.withTransaction {
             if (dao.getContact(contactId.value) == null) return@withTransaction ContactStoreMutationResult.NotFound
@@ -1016,6 +1033,38 @@ internal class MessageStoreImpl(
 
     override suspend fun getMessage(messageId: MessageId): Message? =
         roomDatabase.messageDao().getMessage(messageId.value)?.let { messageMapper.toDomain(it) }
+
+    override suspend fun deleteMessageLocally(messageId: MessageId): MessageDeletionResult =
+        roomDatabase.withTransaction {
+            val messageDao = roomDatabase.messageDao()
+            val message =
+                messageDao.getMessage(messageId.value)
+                    ?: return@withTransaction MessageDeletionResult.NotFound
+            val conversationDao = roomDatabase.conversationDao()
+            val conversation =
+                conversationDao.getConversation(message.conversationId)
+                    ?: return@withTransaction MessageDeletionResult.NotFound
+            val unreadDelta =
+                if (
+                    message.direction == MessageDirection.Inbound.ordinal &&
+                    message.status != MessageStatus.Read.ordinal
+                ) {
+                    -1
+                } else {
+                    0
+                }
+            check(messageDao.deleteMessage(messageId.value) == 1) { "Message deletion failed" }
+            val latest = messageDao.getLatestMessage(conversation.conversationId)
+            check(
+                conversationDao.updateSummaryAfterMessageDeletion(
+                    conversationId = conversation.conversationId,
+                    lastMessageId = latest?.messageId,
+                    lastMessageAtMillis = latest?.sentAtMillis,
+                    unreadDelta = unreadDelta,
+                ) == 1,
+            ) { "Conversation summary update failed" }
+            MessageDeletionResult.Deleted
+        }
 
     @Suppress("MagicNumber")
     override suspend fun retryMessage(

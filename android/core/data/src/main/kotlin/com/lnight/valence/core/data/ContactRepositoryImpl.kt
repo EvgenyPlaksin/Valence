@@ -16,6 +16,7 @@ import com.lnight.valence.core.database.RegistrationState
 import com.lnight.valence.core.database.ValenceDatabase
 import com.lnight.valence.core.database.ValenceDatabaseProvider
 import com.lnight.valence.core.model.Contact
+import com.lnight.valence.core.model.ContactDirectoryEntry
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactImportResult
 import com.lnight.valence.core.model.ContactInvitePreview
@@ -55,6 +56,15 @@ internal class ContactRepositoryImpl
             flow {
                 when (val result = databaseProvider.open()) {
                     is DatabaseOpenResult.Opened -> emitAll(result.database.contactStore.observeContacts())
+                    is DatabaseOpenResult.OpenFailed -> throw result.cause
+                    DatabaseOpenResult.PassphraseUnavailable -> error("Database passphrase unavailable")
+                }
+            }
+
+        override fun observeDirectory(): Flow<List<ContactDirectoryEntry>> =
+            flow {
+                when (val result = databaseProvider.open()) {
+                    is DatabaseOpenResult.Opened -> emitAll(result.database.contactStore.observeDirectory())
                     is DatabaseOpenResult.OpenFailed -> throw result.cause
                     DatabaseOpenResult.PassphraseUnavailable -> error("Database passphrase unavailable")
                 }
@@ -122,6 +132,29 @@ internal class ContactRepositoryImpl
                         DatabaseOpenResult.PassphraseUnavailable -> {
                             error("Database passphrase unavailable")
                         }
+                    }
+                }
+            }
+
+        override suspend fun setFavorite(
+            contactId: ContactId,
+            favorite: Boolean,
+        ): ContactMutationResult =
+            withContext(dispatchers.io) {
+                when (val result = databaseProvider.open()) {
+                    is DatabaseOpenResult.Opened -> {
+                        when (result.database.contactStore.setFavorite(contactId, favorite)) {
+                            ContactStoreMutationResult.Updated -> ContactMutationResult.Updated
+                            ContactStoreMutationResult.NotFound -> ContactMutationResult.UnknownContact
+                        }
+                    }
+
+                    is DatabaseOpenResult.OpenFailed -> {
+                        throw result.cause
+                    }
+
+                    DatabaseOpenResult.PassphraseUnavailable -> {
+                        error("Database passphrase unavailable")
                     }
                 }
             }

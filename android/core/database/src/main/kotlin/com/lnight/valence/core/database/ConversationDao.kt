@@ -112,6 +112,22 @@ internal interface ConversationDao {
         unreadDelta: Int,
     ): Int
 
+    @Query(
+        """
+        UPDATE conversation
+        SET last_message_id = :lastMessageId,
+            last_message_at = :lastMessageAtMillis,
+            unread_count = MAX(0, unread_count + :unreadDelta)
+        WHERE conversation_id = :conversationId
+        """,
+    )
+    suspend fun updateSummaryAfterMessageDeletion(
+        conversationId: String,
+        lastMessageId: String?,
+        lastMessageAtMillis: Long?,
+        unreadDelta: Int,
+    ): Int
+
     @Query("DELETE FROM conversation WHERE conversation_id = :conversationId")
     suspend fun deleteConversation(conversationId: String): Int
 }

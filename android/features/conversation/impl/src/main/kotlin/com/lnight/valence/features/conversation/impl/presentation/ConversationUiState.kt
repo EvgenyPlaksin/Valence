@@ -26,6 +26,11 @@ data class ConversationUiState(
     val isRenameDialogVisible: Boolean = false,
     val renameDisplayName: String = "",
     val removeContactOnDelete: Boolean = false,
+    val selectedMessageId: MessageId? = null,
+    val isMessageActionsVisible: Boolean = false,
+    val isDeleteMessageConfirmationVisible: Boolean = false,
+    val highlightedMessageId: MessageId? = null,
+    val jumpRequestMessageId: MessageId? = null,
     val safetyNumber: SafetyNumberUiState = SafetyNumberUiState(),
     val error: ConversationError? = null,
 ) {
@@ -127,6 +132,28 @@ sealed interface ConversationUiAction {
         val messageId: MessageId,
     ) : ConversationUiAction
 
+    data class ShowMessageActions(
+        val messageId: MessageId,
+    ) : ConversationUiAction
+
+    data object DismissMessageActions : ConversationUiAction
+
+    data object StartReplyFromMenu : ConversationUiAction
+
+    data object CopySelectedMessage : ConversationUiAction
+
+    data object RequestDeleteSelectedMessage : ConversationUiAction
+
+    data object DismissDeleteSelectedMessage : ConversationUiAction
+
+    data object ConfirmDeleteSelectedMessage : ConversationUiAction
+
+    data class JumpToReply(
+        val messageId: MessageId,
+    ) : ConversationUiAction
+
+    data object ClearMessageHighlight : ConversationUiAction
+
     data object DismissError : ConversationUiAction
 }
 
@@ -148,4 +175,8 @@ enum class ConversationSnackbar {
     TrustVerified,
     TrustAccepted,
     TrustUpdateFailed,
+    MessageCopied,
+    MessageDeleted,
+    MessageDeleteFailed,
+    OriginalMessageNotFound,
 }
