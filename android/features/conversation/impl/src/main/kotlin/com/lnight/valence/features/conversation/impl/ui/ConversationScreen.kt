@@ -589,12 +589,10 @@ private fun rememberConversationTimelineJumpState(
         state.jumpRequestMessageId,
         isProgrammaticScroll,
     ) {
-        if (
-            listState.isScrollInProgress &&
-            state.highlightedMessageId != null &&
-            state.jumpRequestMessageId == null &&
-            !isProgrammaticScroll
-        ) {
+        val isUserInitiatedScroll = listState.isScrollInProgress && !isProgrammaticScroll
+        val hasDismissibleHighlight =
+            state.highlightedMessageId != null && state.jumpRequestMessageId == null
+        if (isUserInitiatedScroll && hasDismissibleHighlight) {
             onAction(ConversationUiAction.ClearMessageHighlight)
         }
     }
@@ -1267,7 +1265,7 @@ private fun Composer(
                                 val borderWidth = 4.dp.toPx()
                                 val cornerRadius = 20.dp.toPx().coerceAtMost(size.height / 2f)
                                 val innerRadius = (cornerRadius - borderWidth).coerceAtLeast(0f)
-                                val curveControlFactor = 0.4477f
+                                val curveControlFactor = 0.5523f
                                 val outerCurveControl = cornerRadius * curveControlFactor
                                 val innerCurveControl = innerRadius * curveControlFactor
                                 val accentPath =
@@ -1277,7 +1275,7 @@ private fun Composer(
                                             cornerRadius - outerCurveControl,
                                             0f,
                                             0f,
-                                            cornerRadius - outerCurveControl,
+                                            outerCurveControl,
                                             0f,
                                             cornerRadius,
                                         )
