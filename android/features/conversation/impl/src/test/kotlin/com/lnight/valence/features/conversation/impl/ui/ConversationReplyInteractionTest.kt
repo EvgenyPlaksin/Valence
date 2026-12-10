@@ -25,6 +25,7 @@ import com.lnight.valence.core.model.MessageStatus
 import com.lnight.valence.core.uitheme.ValenceTheme
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -62,7 +63,7 @@ class ConversationReplyInteractionTest {
     }
 
     @Test
-    fun jumpHighlightStartsImmediately() {
+    fun jumpHighlightStartsAfterShortSettleDelay() {
         val state = conversationUiState()
         val targetId = state.messages.first().id
         composeRule.mainClock.autoAdvance = false
@@ -80,6 +81,11 @@ class ConversationReplyInteractionTest {
             }
         }
         composeRule.mainClock.advanceTimeBy(16L)
+
+        composeRule
+            .onAllNodesWithTag("conversation-highlighted-message", useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.mainClock.advanceTimeBy(2_000L)
 
         composeRule
             .onNodeWithTag("conversation-highlighted-message", useUnmergedTree = true)
@@ -147,6 +153,13 @@ class ConversationReplyInteractionTest {
 
         composeRule.onNodeWithTag("conversation-reply-quote").performClick()
         composeRule.waitForIdle()
+        assertEquals(
+            state.value.messages
+                .first()
+                .id,
+            state.value.jumpRequestMessageId,
+        )
+        composeRule.mainClock.advanceTimeBy(120L)
         composeRule.onNodeWithText("History message 18").assertIsNotDisplayed()
         composeRule
             .onNodeWithTag("conversation-highlighted-message", useUnmergedTree = true)

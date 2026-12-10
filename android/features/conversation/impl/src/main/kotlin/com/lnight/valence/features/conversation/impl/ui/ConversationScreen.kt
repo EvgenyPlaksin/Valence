@@ -75,6 +75,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -91,6 +92,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
@@ -506,12 +508,13 @@ private fun ConversationTimeline(
     modifier: Modifier,
 ) {
     val listState = rememberLazyListState()
-    rememberConversationTimelineJumpState(
-        listState = listState,
-        state = state,
-        imeVisible = imeVisible,
-        onAction = onAction,
-    )
+    val settledJumpMessageId =
+        rememberConversationTimelineJumpState(
+            listState = listState,
+            state = state,
+            imeVisible = imeVisible,
+            onAction = onAction,
+        )
     val contact = state.contact
     val dayChipBottomPadding = if (contact?.trustState == ContactTrustState.CHANGED) 8.dp else 4.dp
     if (state.shouldShowEmptyConversationIntro() && contact != null) {
@@ -537,7 +540,9 @@ private fun ConversationTimeline(
             }
         }
         items(state.messages, key = { it.id.value }) { message ->
-            val isHighlighted = state.highlightedMessageId == message.id
+            val isHighlighted =
+                state.highlightedMessageId == message.id &&
+                    (state.jumpRequestMessageId == null || settledJumpMessageId == message.id)
             MessageBubble(message, state, isHighlighted, onAction)
         }
     }
@@ -549,8 +554,9 @@ private fun rememberConversationTimelineJumpState(
     state: ConversationUiState,
     imeVisible: Boolean,
     onAction: (ConversationUiAction) -> Unit,
-) {
+): MessageId? {
     var isProgrammaticScroll by remember { mutableStateOf(false) }
+    var settledJumpMessageId by remember { mutableStateOf<MessageId?>(null) }
     LaunchedEffect(state.messages.size, imeVisible) {
         if (state.messages.isNotEmpty() && state.jumpRequestMessageId == null) {
             isProgrammaticScroll = true
@@ -565,19 +571,33 @@ private fun rememberConversationTimelineJumpState(
         val targetId = state.jumpRequestMessageId ?: return@LaunchedEffect
         val targetIndex = state.messages.indexOfFirst { it.id == targetId }
         if (targetIndex >= 0) {
+            settledJumpMessageId = null
             isProgrammaticScroll = true
             try {
                 listState.animateScrollToCenteredItem(targetIndex + 1)
+                delay(100L)
+                settledJumpMessageId = targetId
             } finally {
                 isProgrammaticScroll = false
             }
         }
     }
-    LaunchedEffect(listState.isScrollInProgress, state.highlightedMessageId, isProgrammaticScroll) {
-        if (listState.isScrollInProgress && state.highlightedMessageId != null && !isProgrammaticScroll) {
+    LaunchedEffect(
+        listState.isScrollInProgress,
+        state.highlightedMessageId,
+        state.jumpRequestMessageId,
+        isProgrammaticScroll,
+    ) {
+        if (
+            listState.isScrollInProgress &&
+            state.highlightedMessageId != null &&
+            state.jumpRequestMessageId == null &&
+            !isProgrammaticScroll
+        ) {
             onAction(ConversationUiAction.ClearMessageHighlight)
         }
     }
+    return settledJumpMessageId
 }
 
 private suspend fun LazyListState.animateScrollToCenteredItem(itemIndex: Int) {
@@ -586,6 +606,7 @@ private suspend fun LazyListState.animateScrollToCenteredItem(itemIndex: Int) {
     val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
     val targetCenter = targetItem.offset + targetItem.size / 2
     animateScrollBy((targetCenter - viewportCenter).toFloat())
+    withFrameNanos { }
 }
 
 @Composable
@@ -1229,6 +1250,7 @@ private fun Composer(
                     modifier =
                         Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = 6.dp)
                             .padding(bottom = 8.dp)
                             .clickable {
                                 onAction(ConversationUiAction.JumpToReply(reply.id))
@@ -1237,44 +1259,65 @@ private fun Composer(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     Row(
-                        Modifier.padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                        Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
                             Modifier
-                                .padding(end = 10.dp)
                                 .width(4.dp)
                                 .height(36.dp)
-                                .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.primary),
                         )
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text =
-                                    stringResource(
-                                        R.string.conversation_reply_to_contact,
-                                        if (reply.direction == MessageDirection.Outbound) {
-                                            stringResource(R.string.conversation_you)
-                                        } else {
-                                            state.contact?.displayName.orEmpty()
-                                        },
-                                    ),
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp,
-                            )
-                            Text(
-                                text = reply.body.orEmpty(),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontSize = 13.sp,
-                            )
+                        Row(
+                            Modifier
+                                .weight(1f)
+                                .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text =
+                                        stringResource(
+                                            R.string.conversation_reply_to_contact,
+                                            if (reply.direction == MessageDirection.Outbound) {
+                                                stringResource(R.string.conversation_you)
+                                            } else {
+                                                state.contact?.displayName.orEmpty()
+                                            },
+                                        ),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                )
+                                Text(
+                                    text = reply.body.orEmpty(),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 13.sp,
+                                )
+                            }
+                            val cancelReplyDescription = stringResource(R.string.conversation_cancel_reply)
+                            Box(
+                                Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .clickable(
+                                        onClick = { onAction(ConversationUiAction.ClearReply) },
+                                        role = Role.Button,
+                                    ).semantics {
+                                        contentDescription = cancelReplyDescription
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                ConversationIcon(
+                                    ConversationIcon.Close,
+                                    MaterialTheme.colorScheme.onSurface,
+                                    Modifier.size(20.dp),
+                                )
+                            }
                         }
-                        HeaderIconButton(
-                            icon = ConversationIcon.Close,
-                            description = stringResource(R.string.conversation_cancel_reply),
-                            onClick = { onAction(ConversationUiAction.ClearReply) },
-                        )
                     }
                 }
             }
