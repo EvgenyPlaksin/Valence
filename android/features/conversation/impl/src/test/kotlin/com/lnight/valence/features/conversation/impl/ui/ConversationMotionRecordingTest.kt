@@ -129,12 +129,24 @@ class ConversationMotionRecordingTest {
                 ConversationScreen(
                     state = state.value,
                     onAction = { action ->
-                        if (action is ConversationUiAction.JumpToReply) {
-                            state.value =
-                                state.value.copy(
-                                    jumpRequestMessageId = action.messageId,
-                                    highlightedMessageId = action.messageId,
-                                )
+                        when (action) {
+                            is ConversationUiAction.JumpToReply -> {
+                                state.value =
+                                    state.value.copy(
+                                        jumpRequestMessageId = action.messageId,
+                                        highlightedMessageId = action.messageId,
+                                    )
+                            }
+
+                            ConversationUiAction.ClearMessageHighlight -> {
+                                state.value =
+                                    state.value.copy(
+                                        jumpRequestMessageId = null,
+                                        highlightedMessageId = null,
+                                    )
+                            }
+
+                            else -> {}
                         }
                     },
                     modifier = Modifier,
@@ -151,7 +163,12 @@ class ConversationMotionRecordingTest {
             composeRule
                 .onNodeWithTag("conversation-reply-quote")
                 .performClick()
-            delay(1_600L)
+            delay(1_000L)
+            composeRule.onRoot().performTouchInput {
+                down(center)
+                up()
+            }
+            delay(500L)
         }
         assertTrue("Conversation reply-jump GIF was not recorded at ${gif.toAbsolutePath()}", gif.toFile().isFile)
     }

@@ -4,8 +4,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -57,6 +59,31 @@ class ConversationReplyInteractionTest {
         composeRule.onNodeWithTag("conversation-reply-quote").performClick()
 
         assertTrue(actions.contains(ConversationUiAction.JumpToReply(originalId)))
+    }
+
+    @Test
+    fun jumpHighlightStartsImmediately() {
+        val state = conversationUiState()
+        val targetId = state.messages.first().id
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            ValenceTheme {
+                ConversationScreen(
+                    state =
+                        state.copy(
+                            jumpRequestMessageId = targetId,
+                            highlightedMessageId = targetId,
+                        ),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(16L)
+
+        composeRule
+            .onNodeWithTag("conversation-highlighted-message", useUnmergedTree = true)
+            .assertExists()
     }
 
     @Test
@@ -121,11 +148,17 @@ class ConversationReplyInteractionTest {
         composeRule.onNodeWithTag("conversation-reply-quote").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("History message 18").assertIsNotDisplayed()
+        composeRule
+            .onNodeWithTag("conversation-highlighted-message", useUnmergedTree = true)
+            .assertExists()
 
         composeRule.onNodeWithText("History message 1").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("History message 18").assertIsNotDisplayed()
+        composeRule
+            .onAllNodesWithTag("conversation-highlighted-message", useUnmergedTree = true)
+            .assertCountEquals(0)
     }
 
     private fun conversationUiState(includeHistory: Boolean = false): ConversationUiState {

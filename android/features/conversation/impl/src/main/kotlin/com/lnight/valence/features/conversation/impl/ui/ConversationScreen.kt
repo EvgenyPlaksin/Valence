@@ -75,7 +75,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -507,13 +506,12 @@ private fun ConversationTimeline(
     modifier: Modifier,
 ) {
     val listState = rememberLazyListState()
-    val settledJumpMessageId =
-        rememberConversationTimelineJumpState(
-            listState = listState,
-            state = state,
-            imeVisible = imeVisible,
-            onAction = onAction,
-        )
+    rememberConversationTimelineJumpState(
+        listState = listState,
+        state = state,
+        imeVisible = imeVisible,
+        onAction = onAction,
+    )
     val contact = state.contact
     val dayChipBottomPadding = if (contact?.trustState == ContactTrustState.CHANGED) 8.dp else 4.dp
     if (state.shouldShowEmptyConversationIntro() && contact != null) {
@@ -539,9 +537,7 @@ private fun ConversationTimeline(
             }
         }
         items(state.messages, key = { it.id.value }) { message ->
-            val isHighlighted =
-                state.highlightedMessageId == message.id &&
-                    (state.jumpRequestMessageId == null || settledJumpMessageId == message.id)
+            val isHighlighted = state.highlightedMessageId == message.id
             MessageBubble(message, state, isHighlighted, onAction)
         }
     }
@@ -553,9 +549,8 @@ private fun rememberConversationTimelineJumpState(
     state: ConversationUiState,
     imeVisible: Boolean,
     onAction: (ConversationUiAction) -> Unit,
-): MessageId? {
+) {
     var isProgrammaticScroll by remember { mutableStateOf(false) }
-    var settledJumpMessageId by remember { mutableStateOf<MessageId?>(null) }
     LaunchedEffect(state.messages.size, imeVisible) {
         if (state.messages.isNotEmpty() && state.jumpRequestMessageId == null) {
             isProgrammaticScroll = true
@@ -571,11 +566,8 @@ private fun rememberConversationTimelineJumpState(
         val targetIndex = state.messages.indexOfFirst { it.id == targetId }
         if (targetIndex >= 0) {
             isProgrammaticScroll = true
-            settledJumpMessageId = null
             try {
-                if (listState.animateScrollToCenteredItem(targetIndex + 1)) {
-                    settledJumpMessageId = targetId
-                }
+                listState.animateScrollToCenteredItem(targetIndex + 1)
             } finally {
                 isProgrammaticScroll = false
             }
@@ -586,17 +578,14 @@ private fun rememberConversationTimelineJumpState(
             onAction(ConversationUiAction.ClearMessageHighlight)
         }
     }
-    return settledJumpMessageId
 }
 
-private suspend fun LazyListState.animateScrollToCenteredItem(itemIndex: Int): Boolean {
+private suspend fun LazyListState.animateScrollToCenteredItem(itemIndex: Int) {
     animateScrollToItem(itemIndex)
-    val targetItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == itemIndex } ?: return false
+    val targetItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == itemIndex } ?: return
     val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
     val targetCenter = targetItem.offset + targetItem.size / 2
     animateScrollBy((targetCenter - viewportCenter).toFloat())
-    withFrameNanos { }
-    return true
 }
 
 @Composable
@@ -966,6 +955,12 @@ private fun MessageBubble(
                                         MaterialTheme.colorScheme.primary.copy(alpha = highlightProgress)
                                     },
                                 shape = RoundedCornerShape(20.dp),
+                            ).then(
+                                if (isHighlighted) {
+                                    Modifier.testTag("conversation-highlighted-message")
+                                } else {
+                                    Modifier
+                                },
                             ),
                     shape = RoundedCornerShape(20.dp),
                     color = highlightedBubbleColor,
@@ -1245,6 +1240,14 @@ private fun Composer(
                         Modifier.padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Box(
+                            Modifier
+                                .padding(end = 10.dp)
+                                .width(4.dp)
+                                .height(36.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                        )
                         Column(Modifier.weight(1f)) {
                             Text(
                                 text =
