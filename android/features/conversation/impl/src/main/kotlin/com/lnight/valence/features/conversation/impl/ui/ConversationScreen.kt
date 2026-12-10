@@ -1333,6 +1333,7 @@ private fun Composer(
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 12.sp,
+                                    lineHeight = 16.sp,
                                 )
                                 Text(
                                     text = reply.body.orEmpty(),
@@ -1340,6 +1341,7 @@ private fun Composer(
                                     overflow = TextOverflow.Ellipsis,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 13.sp,
+                                    lineHeight = 16.sp,
                                 )
                             }
                             val cancelReplyDescription =
