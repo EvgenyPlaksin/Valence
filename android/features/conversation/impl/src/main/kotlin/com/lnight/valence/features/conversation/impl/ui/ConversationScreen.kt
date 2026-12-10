@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -80,8 +79,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -1256,80 +1257,112 @@ private fun Composer(
                                 onAction(ConversationUiAction.JumpToReply(reply.id))
                             },
                     shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
+                    val replyAccentColor = MaterialTheme.colorScheme.primary
                     Row(
-                        Modifier.fillMaxWidth(),
+                        Modifier
+                            .fillMaxWidth()
+                            .drawBehind {
+                                val borderWidth = 4.dp.toPx()
+                                val cornerRadius = 20.dp.toPx().coerceAtMost(size.height / 2f)
+                                val innerRadius = (cornerRadius - borderWidth).coerceAtLeast(0f)
+                                val curveControlFactor = 0.4477f
+                                val outerCurveControl = cornerRadius * curveControlFactor
+                                val innerCurveControl = innerRadius * curveControlFactor
+                                val accentPath =
+                                    Path().apply {
+                                        moveTo(cornerRadius, 0f)
+                                        cubicTo(
+                                            cornerRadius - outerCurveControl,
+                                            0f,
+                                            0f,
+                                            cornerRadius - outerCurveControl,
+                                            0f,
+                                            cornerRadius,
+                                        )
+                                        lineTo(0f, size.height - cornerRadius)
+                                        cubicTo(
+                                            0f,
+                                            size.height - cornerRadius + outerCurveControl,
+                                            cornerRadius - outerCurveControl,
+                                            size.height,
+                                            cornerRadius,
+                                            size.height,
+                                        )
+                                        lineTo(cornerRadius, size.height - borderWidth)
+                                        cubicTo(
+                                            cornerRadius - innerCurveControl,
+                                            size.height - borderWidth,
+                                            borderWidth,
+                                            size.height - cornerRadius + innerCurveControl,
+                                            borderWidth,
+                                            size.height - cornerRadius,
+                                        )
+                                        lineTo(borderWidth, cornerRadius)
+                                        cubicTo(
+                                            borderWidth,
+                                            cornerRadius - innerCurveControl,
+                                            cornerRadius - innerCurveControl,
+                                            borderWidth,
+                                            cornerRadius,
+                                            borderWidth,
+                                        )
+                                        close()
+                                    }
+                                drawPath(accentPath, replyAccentColor)
+                            },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Spacer(Modifier.width(4.dp))
-                        Surface(
-                            modifier = Modifier.weight(1f),
-                            shape =
-                                RoundedCornerShape(
-                                    topStart = 16.dp,
-                                    topEnd = 20.dp,
-                                    bottomEnd = 20.dp,
-                                    bottomStart = 16.dp,
-                                ),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 18.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Row(
-                                    Modifier
-                                        .weight(1f)
-                                        .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            text =
-                                                stringResource(
-                                                    R.string.conversation_reply_to_contact,
-                                                    if (reply.direction == MessageDirection.Outbound) {
-                                                        stringResource(R.string.conversation_you)
-                                                    } else {
-                                                        state.contact?.displayName.orEmpty()
-                                                    },
-                                                ),
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 12.sp,
-                                        )
-                                        Text(
-                                            text = reply.body.orEmpty(),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontSize = 13.sp,
-                                        )
-                                    }
-                                    val cancelReplyDescription =
-                                        stringResource(R.string.conversation_cancel_reply)
-                                    Box(
-                                        Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .clickable(
-                                                onClick = { onAction(ConversationUiAction.ClearReply) },
-                                                role = Role.Button,
-                                            ).semantics {
-                                                contentDescription = cancelReplyDescription
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text =
+                                        stringResource(
+                                            R.string.conversation_reply_to_contact,
+                                            if (reply.direction == MessageDirection.Outbound) {
+                                                stringResource(R.string.conversation_you)
+                                            } else {
+                                                state.contact?.displayName.orEmpty()
                                             },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        ConversationIcon(
-                                            ConversationIcon.Close,
-                                            MaterialTheme.colorScheme.onSurface,
-                                            Modifier.size(20.dp),
-                                        )
-                                    }
-                                }
+                                        ),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                )
+                                Text(
+                                    text = reply.body.orEmpty(),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 13.sp,
+                                )
+                            }
+                            val cancelReplyDescription =
+                                stringResource(R.string.conversation_cancel_reply)
+                            Box(
+                                Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .clickable(
+                                        onClick = { onAction(ConversationUiAction.ClearReply) },
+                                        role = Role.Button,
+                                    ).semantics {
+                                        contentDescription = cancelReplyDescription
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                ConversationIcon(
+                                    ConversationIcon.Close,
+                                    MaterialTheme.colorScheme.onSurface,
+                                    Modifier.size(20.dp),
+                                )
                             }
                         }
                     }
