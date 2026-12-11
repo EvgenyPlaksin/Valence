@@ -15,8 +15,11 @@ import org.signal.libsignal.protocol.NoSessionException
 import org.signal.libsignal.protocol.SignalProtocolAddress
 import org.signal.libsignal.protocol.UntrustedIdentityException
 import org.signal.libsignal.protocol.ecc.ECPublicKey
+import org.signal.libsignal.protocol.fingerprint.FingerprintParsingException
+import org.signal.libsignal.protocol.fingerprint.FingerprintVersionMismatchException
 import org.signal.libsignal.protocol.fingerprint.NumericFingerprintGenerator
 import org.signal.libsignal.protocol.state.SignalProtocolStore
+import java.util.Base64
 import javax.inject.Inject
 import org.signal.libsignal.metadata.SealedSessionCipher as SignalSealedSessionCipher
 
@@ -186,14 +189,87 @@ internal class LibsignalSafetyNumberGenerator
             localIdentityKey: ByteArray,
             remoteStableId: ByteArray,
             remoteIdentityKey: ByteArray,
-        ): CryptoResult<SafetyNumber> {
+        ): CryptoResult<SafetyNumber> =
+            when (
+                val fingerprint =
+                    createFingerprint(
+                        localStableId,
+                        localIdentityKey,
+                        remoteStableId,
+                        remoteIdentityKey,
+                    )
+            ) {
+                is CryptoResult.Failure -> {
+                    fingerprint
+                }
+
+                is CryptoResult.Success -> {
+                    CryptoResult.Success(
+                        SafetyNumber(
+                            digits = fingerprint.value.displayableFingerprint.displayText,
+                            qrPayload = CryptoBytes(fingerprint.value.scannableFingerprint.serialized),
+                        ),
+                    )
+                }
+            }
+
+        override fun verifyScanned(
+            localStableId: ByteArray,
+            localIdentityKey: ByteArray,
+            remoteStableId: ByteArray,
+            remoteIdentityKey: ByteArray,
+            scannedPayload: String,
+        ): CryptoResult<ScannedSafetyNumberMatch> {
+            val scannedBytes =
+                decodeScannedPayload(scannedPayload)
+                    ?: return CryptoResult.Success(ScannedSafetyNumberMatch.InvalidFormat)
+            return try {
+                when (
+                    val fingerprint =
+                        createFingerprint(
+                            localStableId,
+                            localIdentityKey,
+                            remoteStableId,
+                            remoteIdentityKey,
+                        )
+                ) {
+                    is CryptoResult.Failure -> {
+                        fingerprint
+                    }
+
+                    is CryptoResult.Success -> {
+                        val localFingerprintBytes = fingerprint.value.scannableFingerprint.serialized
+                        if (fingerprint.value.scannableFingerprint.compareTo(scannedBytes)) {
+                            CryptoResult.Success(
+                                ScannedSafetyNumberMatch.Match(CryptoBytes(localFingerprintBytes)),
+                            )
+                        } else {
+                            CryptoResult.Success(ScannedSafetyNumberMatch.Mismatch)
+                        }
+                    }
+                }
+            } catch (failure: FingerprintVersionMismatchException) {
+                CryptoResult.Success(ScannedSafetyNumberMatch.InvalidFormat)
+            } catch (failure: FingerprintParsingException) {
+                CryptoResult.Success(ScannedSafetyNumberMatch.InvalidFormat)
+            } finally {
+                scannedBytes.fill(0)
+            }
+        }
+
+        private fun createFingerprint(
+            localStableId: ByteArray,
+            localIdentityKey: ByteArray,
+            remoteStableId: ByteArray,
+            remoteIdentityKey: ByteArray,
+        ): CryptoResult<org.signal.libsignal.protocol.fingerprint.Fingerprint> {
             if (localStableId.isEmpty() || remoteStableId.isEmpty()) {
                 return CryptoResult.Failure(CryptoFailure.InvalidInput)
             }
             return try {
                 val localKey = IdentityKey(ECPublicKey(localIdentityKey.copyOf()))
                 val remoteKey = IdentityKey(ECPublicKey(remoteIdentityKey.copyOf()))
-                val fingerprint =
+                CryptoResult.Success(
                     NumericFingerprintGenerator(SAFETY_NUMBER_ITERATIONS)
                         .createFor(
                             FINGERPRINT_VERSION,
@@ -201,21 +277,34 @@ internal class LibsignalSafetyNumberGenerator
                             localKey,
                             remoteStableId.copyOf(),
                             remoteKey,
-                        )
-                CryptoResult.Success(
-                    SafetyNumber(
-                        digits = fingerprint.displayableFingerprint.displayText,
-                        qrPayload = CryptoBytes(fingerprint.scannableFingerprint.serialized),
-                    ),
+                        ),
                 )
             } catch (failure: InvalidKeyException) {
                 CryptoResult.Failure(CryptoFailure.InvalidKey)
             }
         }
 
+        @Suppress("ReturnCount")
+        private fun decodeScannedPayload(payload: String): ByteArray? {
+            if (payload.length > MAX_SCANNED_PAYLOAD_LENGTH || !payload.startsWith(SCANNED_PAYLOAD_PREFIX)) {
+                return null
+            }
+            val encoded = payload.removePrefix(SCANNED_PAYLOAD_PREFIX)
+            if (encoded.isEmpty() || '=' in encoded) return null
+            return try {
+                Base64.getDecoder().decode(encoded).takeIf {
+                    Base64.getEncoder().withoutPadding().encodeToString(it) == encoded
+                }
+            } catch (failure: IllegalArgumentException) {
+                null
+            }
+        }
+
         private companion object {
             const val SAFETY_NUMBER_ITERATIONS = 5200
             const val FINGERPRINT_VERSION = 1
+            const val MAX_SCANNED_PAYLOAD_LENGTH = 512
+            const val SCANNED_PAYLOAD_PREFIX = "VALENCE-SN:v1:"
         }
     }
 

@@ -38,6 +38,16 @@ data class SafetyNumber(
     val qrPayload: CryptoBytes,
 )
 
+sealed interface ScannedSafetyNumberMatch {
+    data class Match(
+        val scannableFingerprintBytes: CryptoBytes,
+    ) : ScannedSafetyNumberMatch
+
+    data object Mismatch : ScannedSafetyNumberMatch
+
+    data object InvalidFormat : ScannedSafetyNumberMatch
+}
+
 data class WrappedKeyMaterial(
     val alias: String,
     val ciphertext: CryptoBytes,

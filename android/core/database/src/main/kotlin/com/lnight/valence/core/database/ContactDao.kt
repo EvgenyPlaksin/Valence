@@ -127,6 +127,22 @@ internal interface ContactDao {
     @Query(
         """
         UPDATE contact
+        SET trust_state = :verifiedState, safety_number_hash = :safetyNumberHash
+        WHERE contact_id = :contactId AND identity_key = :expectedIdentityKey
+            AND (trust_state = :tofuState OR trust_state = :verifiedState)
+        """,
+    )
+    suspend fun verifyIdentity(
+        contactId: String,
+        expectedIdentityKey: ByteArray,
+        safetyNumberHash: ByteArray,
+        tofuState: Int,
+        verifiedState: Int,
+    ): Int
+
+    @Query(
+        """
+        UPDATE contact
         SET delivery_key = :deliveryKey,
             delivery_key_revision = delivery_key_revision + 1,
             display_name = COALESCE(:displayNameOverride, display_name)

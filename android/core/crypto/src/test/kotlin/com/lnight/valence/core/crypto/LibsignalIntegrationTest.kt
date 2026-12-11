@@ -32,6 +32,7 @@ import java.util.Optional
 import java.util.UUID
 import org.signal.libsignal.protocol.SessionCipher as SignalSessionCipher
 
+@Suppress("LargeClass")
 class LibsignalIntegrationTest {
     private val now = 1_800_000_000_000L
     private val aliceMailbox = MailboxId("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa")
@@ -284,6 +285,160 @@ class LibsignalIntegrationTest {
         assertTrue(bobView.scannableFingerprint.compareTo(aliceView.scannableFingerprint.serialized))
         assertTrue(aliceView.scannableFingerprint.compareTo(bobSafetyNumber.qrPayload.copyBytes()))
         assertTrue(bobView.scannableFingerprint.compareTo(aliceSafetyNumber.qrPayload.copyBytes()))
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `scanned safety QR matches bidirectionally and rejects unrelated or invalid data`() {
+        val alice = IdentityKeyPair.generate()
+        val bob = IdentityKeyPair.generate()
+        val thirdParty = IdentityKeyPair.generate()
+        val port = LibsignalSafetyNumberGenerator()
+        val aliceToBob =
+            port.generate(
+                aliceMailbox.value.encodeToByteArray(),
+                alice.publicKey.serialize(),
+                bobMailbox.value.encodeToByteArray(),
+                bob.publicKey.serialize(),
+            ) as CryptoResult.Success
+        val bobToAlice =
+            port.generate(
+                bobMailbox.value.encodeToByteArray(),
+                bob.publicKey.serialize(),
+                aliceMailbox.value.encodeToByteArray(),
+                alice.publicKey.serialize(),
+            ) as CryptoResult.Success
+        val aliceToThirdParty =
+            port.generate(
+                aliceMailbox.value.encodeToByteArray(),
+                alice.publicKey.serialize(),
+                bobMailbox.value.encodeToByteArray(),
+                thirdParty.publicKey.serialize(),
+            ) as CryptoResult.Success
+
+        fun payload(bytes: ByteArray): String =
+            "VALENCE-SN:v1:" +
+                java.util.Base64
+                    .getEncoder()
+                    .withoutPadding()
+                    .encodeToString(bytes)
+
+        val alicePayload = payload(aliceToBob.value.qrPayload.copyBytes())
+        val bobPayload = payload(bobToAlice.value.qrPayload.copyBytes())
+        val aliceView =
+            port.verifyScanned(
+                aliceMailbox.value.encodeToByteArray(),
+                alice.publicKey.serialize(),
+                bobMailbox.value.encodeToByteArray(),
+                bob.publicKey.serialize(),
+                bobPayload,
+            )
+        val bobView =
+            port.verifyScanned(
+                bobMailbox.value.encodeToByteArray(),
+                bob.publicKey.serialize(),
+                aliceMailbox.value.encodeToByteArray(),
+                alice.publicKey.serialize(),
+                alicePayload,
+            )
+        assertTrue(
+            (aliceView as CryptoResult.Success).value
+                is ScannedSafetyNumberMatch.Match,
+        )
+        assertTrue(
+            (bobView as CryptoResult.Success).value
+                is ScannedSafetyNumberMatch.Match,
+        )
+
+        val thirdPartyPayload = payload(aliceToThirdParty.value.qrPayload.copyBytes())
+        val mismatch =
+            port.verifyScanned(
+                aliceMailbox.value.encodeToByteArray(),
+                alice.publicKey.serialize(),
+                bobMailbox.value.encodeToByteArray(),
+                bob.publicKey.serialize(),
+                thirdPartyPayload,
+            )
+        assertEquals(
+            ScannedSafetyNumberMatch.Mismatch,
+            (mismatch as CryptoResult.Success).value,
+        )
+
+        listOf(
+            "valence://invite/v1?m=mbx_test",
+            "VALENCE-SN:v1:",
+            "VALENCE-SN:v2:AAAA",
+            "VALENCE-SN:v1:not-base64",
+        ).forEach { invalid ->
+            assertEquals(
+                ScannedSafetyNumberMatch.InvalidFormat,
+                (
+                    port.verifyScanned(
+                        aliceMailbox.value.encodeToByteArray(),
+                        alice.publicKey.serialize(),
+                        bobMailbox.value.encodeToByteArray(),
+                        bob.publicKey.serialize(),
+                        invalid,
+                    ) as CryptoResult.Success
+                ).value,
+            )
+        }
+    }
+
+    @Test
+    fun `changed identity QR verifies against replacement identity`() {
+        val alice = IdentityKeyPair.generate()
+        val originalBob = IdentityKeyPair.generate()
+        val replacementBob = IdentityKeyPair.generate()
+        val port = LibsignalSafetyNumberGenerator()
+        val replacement =
+            port.generate(
+                bobMailbox.value.encodeToByteArray(),
+                replacementBob.publicKey.serialize(),
+                aliceMailbox.value.encodeToByteArray(),
+                alice.publicKey.serialize(),
+            ) as CryptoResult.Success
+        val replacementPayload =
+            "VALENCE-SN:v1:" +
+                java.util.Base64
+                    .getEncoder()
+                    .withoutPadding()
+                    .encodeToString(replacement.value.qrPayload.copyBytes())
+        val result =
+            port.verifyScanned(
+                aliceMailbox.value.encodeToByteArray(),
+                alice.publicKey.serialize(),
+                bobMailbox.value.encodeToByteArray(),
+                replacementBob.publicKey.serialize(),
+                replacementPayload,
+            )
+        assertTrue(
+            (result as CryptoResult.Success).value
+                is ScannedSafetyNumberMatch.Match,
+        )
+        val wrongPayload =
+            port.generate(
+                aliceMailbox.value.encodeToByteArray(),
+                alice.publicKey.serialize(),
+                bobMailbox.value.encodeToByteArray(),
+                originalBob.publicKey.serialize(),
+            ) as CryptoResult.Success
+        val mismatch =
+            port.verifyScanned(
+                aliceMailbox.value.encodeToByteArray(),
+                alice.publicKey.serialize(),
+                bobMailbox.value.encodeToByteArray(),
+                replacementBob.publicKey.serialize(),
+                "VALENCE-SN:v1:" +
+                    java.util.Base64
+                        .getEncoder()
+                        .withoutPadding()
+                        .encodeToString(wrongPayload.value.qrPayload.copyBytes()),
+            )
+        assertEquals(
+            ScannedSafetyNumberMatch.Mismatch,
+            (mismatch as CryptoResult.Success).value,
+        )
     }
 
     @Test

@@ -11,9 +11,11 @@ import com.lnight.valence.core.crypto.PreKeyBundleValidator
 import com.lnight.valence.core.crypto.RemotePreKeyBundle
 import com.lnight.valence.core.crypto.SafetyNumberFingerprintHasher
 import com.lnight.valence.core.crypto.SafetyNumberGenerator
+import com.lnight.valence.core.crypto.ScannedSafetyNumberMatch
 import com.lnight.valence.core.crypto.SessionCipher
 import com.lnight.valence.core.database.ContactIdentityConfirmationStoreResult
 import com.lnight.valence.core.database.ContactIdentityUpdateResult
+import com.lnight.valence.core.database.ContactSafetyNumberVerificationStoreResult
 import com.lnight.valence.core.database.ContactSecurityStorage
 import com.lnight.valence.core.database.ContactSessionCommitResult
 import com.lnight.valence.core.database.DatabaseOpenResult
@@ -29,6 +31,7 @@ import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.IdentityChangeConfirmation
 import com.lnight.valence.core.model.IdentityChangeConfirmationResult
 import com.lnight.valence.core.model.MailboxId
+import com.lnight.valence.core.model.ScannedSafetyNumberVerificationResult
 import com.lnight.valence.core.model.SessionSetupResult
 import com.lnight.valence.core.model.repository.IdentityChangeObserver
 import com.lnight.valence.core.model.repository.OutboundWorkScheduler
@@ -40,6 +43,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
+@Suppress("LargeClass")
 internal class SessionRepositoryImpl
     @Inject
     constructor(
@@ -365,6 +369,205 @@ internal class SessionRepositoryImpl
             val contact = loadContact(contactId) ?: return ContactSafetyNumberResult.UnknownContact
             return safetyNumberForContact(contact)
         }
+
+        override suspend fun verifyScannedSafetyNumber(
+            contactId: ContactId,
+            scannedPayload: String,
+        ): ScannedSafetyNumberVerificationResult =
+            contactOperations.withContactLock(contactId) {
+                when (val opened = databaseProvider.open()) {
+                    is DatabaseOpenResult.Opened -> {
+                        verifyScannedSafetyNumberLocked(opened.database, contactId, scannedPayload)
+                    }
+
+                    is DatabaseOpenResult.OpenFailed,
+                    DatabaseOpenResult.PassphraseUnavailable,
+                    -> {
+                        ScannedSafetyNumberVerificationResult.PersistenceFailure
+                    }
+                }
+            }
+
+        @Suppress("CyclomaticComplexMethod", "ReturnCount", "LongMethod")
+        private suspend fun verifyScannedSafetyNumberLocked(
+            database: ValenceDatabase,
+            contactId: ContactId,
+            scannedPayload: String,
+        ): ScannedSafetyNumberVerificationResult {
+            val contact =
+                withContext(dispatchers.io) {
+                    database.contactStore.getSecurityByContactId(contactId)
+                } ?: return ScannedSafetyNumberVerificationResult.UnknownContact
+            val remoteIdentity =
+                when (contact.trustState) {
+                    ContactTrustState.CHANGED -> contact.pendingIdentityKey
+
+                    ContactTrustState.TOFU,
+                    ContactTrustState.VERIFIED,
+                    -> contact.identityKey
+
+                    ContactTrustState.PENDING_TOFU -> null
+                }
+            if (remoteIdentity == null) {
+                return if (contact.trustState == ContactTrustState.PENDING_TOFU) {
+                    ScannedSafetyNumberVerificationResult.NotVerifiable
+                } else {
+                    ScannedSafetyNumberVerificationResult.IdentityUnavailable
+                }
+            }
+            val match =
+                when (val result = computeScannedMatch(contact, remoteIdentity, scannedPayload)) {
+                    null -> {
+                        return ScannedSafetyNumberVerificationResult.IdentityUnavailable
+                    }
+
+                    is CryptoResult.Failure -> {
+                        return ScannedSafetyNumberVerificationResult.CryptographicFailure
+                    }
+
+                    is CryptoResult.Success -> {
+                        result.value
+                    }
+                }
+            return when (match) {
+                ScannedSafetyNumberMatch.Mismatch -> {
+                    ScannedSafetyNumberVerificationResult.Mismatch
+                }
+
+                ScannedSafetyNumberMatch.InvalidFormat -> {
+                    ScannedSafetyNumberVerificationResult.InvalidFormat
+                }
+
+                is ScannedSafetyNumberMatch.Match -> {
+                    val fingerprintBytes = match.scannableFingerprintBytes.copyBytes()
+                    try {
+                        val hash =
+                            when (
+                                val result =
+                                    withContext(dispatchers.default) {
+                                        fingerprintHasher.sha256(fingerprintBytes)
+                                    }
+                            ) {
+                                is CryptoResult.Failure -> {
+                                    return ScannedSafetyNumberVerificationResult.CryptographicFailure
+                                }
+
+                                is CryptoResult.Success -> {
+                                    result.value
+                                }
+                            }
+                        commitScannedMatch(database, contact, remoteIdentity, hash.copyBytes())
+                    } finally {
+                        fingerprintBytes.fill(0)
+                    }
+                }
+            }
+        }
+
+        private suspend fun computeScannedMatch(
+            contact: ContactSecurityStorage,
+            remoteIdentity: ImmutableBytes,
+            scannedPayload: String,
+        ): CryptoResult<ScannedSafetyNumberMatch>? =
+            when (val result = operationFactory.openLocal()) {
+                is SignalStateOperationResult.Failed -> {
+                    null
+                }
+
+                is SignalStateOperationResult.Opened -> {
+                    val operation = result.operation
+                    try {
+                        when (val identity = keyStore.identityPublicKey(operation.stateStore)) {
+                            is CryptoResult.Failure -> {
+                                identity
+                            }
+
+                            is CryptoResult.Success -> {
+                                operation.localMailboxId?.let { localMailboxId ->
+                                    withContext(dispatchers.default) {
+                                        safetyNumberGenerator.verifyScanned(
+                                            localStableId = localMailboxId.value.encodeToByteArray(),
+                                            localIdentityKey = identity.value.copyBytes(),
+                                            remoteStableId = contact.mailboxId.encodeToByteArray(),
+                                            remoteIdentityKey = remoteIdentity.copyBytes(),
+                                            scannedPayload = scannedPayload,
+                                        )
+                                    }
+                                } ?: CryptoResult.Failure(CryptoFailure.MissingState)
+                            }
+                        }
+                    } finally {
+                        operation.close()
+                    }
+                }
+            }
+
+        private suspend fun commitScannedMatch(
+            database: ValenceDatabase,
+            contact: ContactSecurityStorage,
+            remoteIdentity: ImmutableBytes,
+            safetyNumberHash: ByteArray,
+        ): ScannedSafetyNumberVerificationResult =
+            try {
+                val hash = ImmutableBytes(safetyNumberHash)
+                if (contact.trustState == ContactTrustState.CHANGED) {
+                    when (
+                        val result =
+                            withContext(dispatchers.io) {
+                                database.contactStore.confirmPendingIdentity(
+                                    contactId = contact.contactId,
+                                    expectedIdentityKey = remoteIdentity,
+                                    trustState = ContactTrustState.VERIFIED,
+                                    safetyNumberHash = hash,
+                                    nowMillis = clock.nowMillis(),
+                                )
+                            }
+                    ) {
+                        ContactIdentityConfirmationStoreResult.Confirmed -> {
+                            outboundWorkScheduler.scheduleNow()
+                            quarantineReplayer.replayForMailbox(contact.mailboxId)
+                            ScannedSafetyNumberVerificationResult.Verified
+                        }
+
+                        ContactIdentityConfirmationStoreResult.NoPendingIdentity -> {
+                            ScannedSafetyNumberVerificationResult.IdentityChanged
+                        }
+
+                        ContactIdentityConfirmationStoreResult.UnknownContact -> {
+                            ScannedSafetyNumberVerificationResult.UnknownContact
+                        }
+                    }
+                } else {
+                    when (
+                        val result =
+                            withContext(dispatchers.io) {
+                                database.contactStore.verifySafetyNumber(
+                                    contactId = contact.contactId,
+                                    expectedIdentityKey = remoteIdentity,
+                                    safetyNumberHash = hash,
+                                )
+                            }
+                    ) {
+                        ContactSafetyNumberVerificationStoreResult.Verified -> {
+                            ScannedSafetyNumberVerificationResult.Verified
+                        }
+
+                        ContactSafetyNumberVerificationStoreResult.NotTofu -> {
+                            ScannedSafetyNumberVerificationResult.NotVerifiable
+                        }
+
+                        ContactSafetyNumberVerificationStoreResult.UnknownContact -> {
+                            ScannedSafetyNumberVerificationResult.UnknownContact
+                        }
+
+                        ContactSafetyNumberVerificationStoreResult.IdentityChanged -> {
+                            ScannedSafetyNumberVerificationResult.IdentityChanged
+                        }
+                    }
+                }
+            } finally {
+                safetyNumberHash.fill(0)
+            }
 
         private suspend fun loadContact(contactId: ContactId): ContactSecurityStorage? =
             withContext(dispatchers.io) {

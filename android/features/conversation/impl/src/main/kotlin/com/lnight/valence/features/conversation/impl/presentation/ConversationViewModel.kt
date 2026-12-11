@@ -23,6 +23,8 @@ import com.lnight.valence.features.conversation.impl.domain.SetConversationBlock
 import com.lnight.valence.features.conversation.impl.domain.SetConversationMutedUseCase
 import com.lnight.valence.features.conversation.impl.domain.VerifySafetyNumberResult
 import com.lnight.valence.features.conversation.impl.domain.VerifySafetyNumberUseCase
+import com.lnight.valence.features.conversation.impl.domain.VerifyScannedSafetyNumberResult
+import com.lnight.valence.features.conversation.impl.domain.VerifyScannedSafetyNumberUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +36,7 @@ import java.util.Base64
 import javax.inject.Inject
 
 @HiltViewModel
+@Suppress("LargeClass")
 class ConversationViewModel
     @Inject
     constructor(
@@ -42,6 +45,7 @@ class ConversationViewModel
         private val retryMessageUseCase: RetryMessageUseCase,
         private val loadSafetyNumberUseCase: LoadSafetyNumberUseCase,
         private val verifySafetyNumberUseCase: VerifySafetyNumberUseCase,
+        private val verifyScannedSafetyNumberUseCase: VerifyScannedSafetyNumberUseCase,
         private val acceptChangedIdentityUseCase: AcceptChangedIdentityUseCase,
         private val markConversationRead: MarkConversationReadUseCase,
         private val setConversationMuted: SetConversationMutedUseCase,
@@ -58,6 +62,8 @@ class ConversationViewModel
 
         private var detailJob: kotlinx.coroutines.Job? = null
         private var safetyNumberJob: kotlinx.coroutines.Job? = null
+        private var lastInvalidPayload: String? = null
+        private var lastInvalidPayloadAtMillis = 0L
         private var hasQueuedOutboundMessage = false
 
         @Suppress("CyclomaticComplexMethod", "LongMethod")
@@ -85,6 +91,81 @@ class ConversationViewModel
 
                 ConversationUiAction.AcceptChangedIdentity -> {
                     acceptPendingIdentity()
+                }
+
+                is ConversationUiAction.SelectSafetyNumberTab -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            safetyNumber =
+                                mutableUiState.value.safetyNumber.copy(selectedTab = action.tab),
+                        )
+                }
+
+                is ConversationUiAction.CameraPermissionChanged -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            safetyNumber =
+                                mutableUiState.value.safetyNumber.copy(
+                                    cameraPermission =
+                                        if (action.granted) {
+                                            SafetyNumberCameraPermission.Granted
+                                        } else {
+                                            SafetyNumberCameraPermission.Denied
+                                        },
+                                    cameraFailure = null,
+                                ),
+                        )
+                }
+
+                ConversationUiAction.CameraUnavailable -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            safetyNumber =
+                                mutableUiState.value.safetyNumber.copy(
+                                    cameraFailure = SafetyNumberCameraFailure.Unavailable,
+                                ),
+                        )
+                }
+
+                is ConversationUiAction.ScannedSafetyPayload -> {
+                    verifyScannedPayload(action.payload)
+                }
+
+                ConversationUiAction.ScanAgain -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            safetyNumber =
+                                mutableUiState.value.safetyNumber.copy(
+                                    scanState = SafetyNumberScanState.Active,
+                                ),
+                        )
+                }
+
+                ConversationUiAction.ToggleSafetyNumberTorch -> {
+                    val safetyNumber = mutableUiState.value.safetyNumber
+                    if (safetyNumber.torchAvailable) {
+                        mutableUiState.value =
+                            mutableUiState.value.copy(
+                                safetyNumber =
+                                    safetyNumber.copy(torchEnabled = !safetyNumber.torchEnabled),
+                            )
+                    }
+                }
+
+                is ConversationUiAction.TorchAvailabilityChanged -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(
+                            safetyNumber =
+                                mutableUiState.value.safetyNumber.copy(
+                                    torchAvailable = action.available,
+                                    torchEnabled =
+                                        if (action.available) {
+                                            mutableUiState.value.safetyNumber.torchEnabled
+                                        } else {
+                                            false
+                                        },
+                                ),
+                        )
                 }
 
                 ConversationUiAction.OpenAddContact -> {
@@ -579,8 +660,87 @@ class ConversationViewModel
             mutableUiState.value =
                 mutableUiState.value.copy(
                     isSafetyNumberVisible = false,
-                    safetyNumber = SafetyNumberUiState(trustState = mutableUiState.value.contact?.trustState),
+                    safetyNumber =
+                        SafetyNumberUiState(
+                            trustState = mutableUiState.value.contact?.trustState,
+                            selectedTab = SafetyNumberTab.ShowCode,
+                        ),
                 )
+        }
+
+        @Suppress("LongMethod", "ReturnCount")
+        private fun verifyScannedPayload(payload: String) {
+            val state = mutableUiState.value
+            val contactId = state.contactId ?: return
+            if (state.safetyNumber.scanState is SafetyNumberScanState.Mismatch) return
+            if (state.safetyNumber.isVerifying) return
+            mutableUiState.value =
+                state.copy(
+                    safetyNumber =
+                        state.safetyNumber.copy(
+                            isVerifying = true,
+                            error = null,
+                        ),
+                )
+            viewModelScope.launch {
+                when (verifyScannedSafetyNumberUseCase(contactId, payload)) {
+                    VerifyScannedSafetyNumberResult.Verified -> {
+                        mutableUiState.value =
+                            mutableUiState.value.copy(
+                                safetyNumber =
+                                    mutableUiState.value.safetyNumber.copy(
+                                        isVerifying = false,
+                                        trustState = ContactTrustState.VERIFIED,
+                                        selectedTab = SafetyNumberTab.ShowCode,
+                                        scanState = SafetyNumberScanState.Match,
+                                    ),
+                            )
+                        emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.TrustVerified))
+                    }
+
+                    VerifyScannedSafetyNumberResult.Mismatch -> {
+                        mutableUiState.value =
+                            mutableUiState.value.copy(
+                                safetyNumber =
+                                    mutableUiState.value.safetyNumber.copy(
+                                        isVerifying = false,
+                                        scanState = SafetyNumberScanState.Mismatch,
+                                    ),
+                            )
+                    }
+
+                    VerifyScannedSafetyNumberResult.InvalidFormat -> {
+                        val nowMillis = System.currentTimeMillis()
+                        if (
+                            payload != lastInvalidPayload ||
+                            nowMillis - lastInvalidPayloadAtMillis >= INVALID_FORMAT_COOLDOWN_MILLIS
+                        ) {
+                            lastInvalidPayload = payload
+                            lastInvalidPayloadAtMillis = nowMillis
+                            mutableUiState.value =
+                                mutableUiState.value.copy(
+                                    safetyNumber =
+                                        mutableUiState.value.safetyNumber.copy(
+                                            isVerifying = false,
+                                            scanState = SafetyNumberScanState.InvalidFormat,
+                                        ),
+                                )
+                        }
+                    }
+
+                    VerifyScannedSafetyNumberResult.Failed -> {
+                        mutableUiState.value =
+                            mutableUiState.value.copy(
+                                safetyNumber =
+                                    mutableUiState.value.safetyNumber.copy(
+                                        isVerifying = false,
+                                        error = SafetyNumberError.VerificationFailed,
+                                    ),
+                            )
+                        emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.TrustUpdateFailed))
+                    }
+                }
+            }
         }
 
         @Suppress("ReturnCount")
@@ -675,5 +835,6 @@ class ConversationViewModel
 
         private companion object {
             const val MAX_DISPLAY_NAME_LENGTH = 64
+            const val INVALID_FORMAT_COOLDOWN_MILLIS = 2000L
         }
     }

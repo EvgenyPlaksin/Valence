@@ -27,6 +27,8 @@ internal enum class ConversationIcon(
     Gallery(ThemeR.drawable.ic_symbol_photo_library),
     GppBad(ThemeR.drawable.ic_symbol_gpp_bad),
     GppMaybe(ThemeR.drawable.ic_symbol_gpp_maybe),
+    FlashlightOff(ThemeR.drawable.ic_symbol_flashlight_off),
+    FlashlightOn(ThemeR.drawable.ic_symbol_flashlight_on),
     KeyOff(ThemeR.drawable.ic_symbol_key_off),
     Link(ThemeR.drawable.ic_symbol_link),
     Lock(ThemeR.drawable.ic_symbol_lock),

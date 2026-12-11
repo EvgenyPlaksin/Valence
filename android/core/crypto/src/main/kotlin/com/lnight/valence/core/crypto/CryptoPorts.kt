@@ -121,6 +121,14 @@ interface SafetyNumberGenerator {
         remoteStableId: ByteArray,
         remoteIdentityKey: ByteArray,
     ): CryptoResult<SafetyNumber>
+
+    fun verifyScanned(
+        localStableId: ByteArray,
+        localIdentityKey: ByteArray,
+        remoteStableId: ByteArray,
+        remoteIdentityKey: ByteArray,
+        scannedPayload: String,
+    ): CryptoResult<ScannedSafetyNumberMatch> = CryptoResult.Failure(CryptoFailure.InvalidInput)
 }
 
 interface SafetyNumberFingerprintHasher {

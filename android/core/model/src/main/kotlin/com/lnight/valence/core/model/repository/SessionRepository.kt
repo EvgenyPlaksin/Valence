@@ -4,6 +4,7 @@ import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactSafetyNumberResult
 import com.lnight.valence.core.model.IdentityChangeConfirmation
 import com.lnight.valence.core.model.IdentityChangeConfirmationResult
+import com.lnight.valence.core.model.ScannedSafetyNumberVerificationResult
 import com.lnight.valence.core.model.SessionSetupResult
 
 interface SessionRepository {
@@ -15,4 +16,9 @@ interface SessionRepository {
         contactId: ContactId,
         confirmation: IdentityChangeConfirmation,
     ): IdentityChangeConfirmationResult
+
+    suspend fun verifyScannedSafetyNumber(
+        contactId: ContactId,
+        scannedPayload: String,
+    ): ScannedSafetyNumberVerificationResult = ScannedSafetyNumberVerificationResult.NotVerifiable
 }
