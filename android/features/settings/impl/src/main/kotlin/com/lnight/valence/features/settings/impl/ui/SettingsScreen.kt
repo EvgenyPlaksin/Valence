@@ -39,8 +39,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -74,6 +72,7 @@ import com.lnight.valence.core.model.AppPreferences
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.ThemeMode
 import com.lnight.valence.core.uitheme.ValenceAccent
+import com.lnight.valence.core.uitheme.components.ValenceSnackbarHost
 import com.lnight.valence.features.settings.impl.R
 import com.lnight.valence.features.settings.impl.presentation.SettingsError
 import com.lnight.valence.features.settings.impl.presentation.SettingsUiAction
@@ -96,15 +95,7 @@ fun SettingsScreen(
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        snackbarHost = {
-            SnackbarHost(snackbarHostState) { snackbarData ->
-                Snackbar(
-                    snackbarData = snackbarData,
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            }
-        },
+        snackbarHost = { ValenceSnackbarHost(snackbarHostState) },
         containerColor = MaterialTheme.colorScheme.background,
     ) { contentPadding ->
         SettingsPage(

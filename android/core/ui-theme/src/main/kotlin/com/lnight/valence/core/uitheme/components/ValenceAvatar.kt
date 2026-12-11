@@ -80,6 +80,24 @@ fun ValenceAvatar(
 }
 
 @Composable
+fun ValenceContactEmblem(
+    displayName: String?,
+    avatarStyle: ValenceAvatarStyle,
+    modifier: Modifier = Modifier,
+    size: Dp = 48.dp,
+    badge: ValenceAvatarBadge? = null,
+) {
+    ValenceAvatar(
+        initials = contactEmblemInitials(displayName),
+        modifier = modifier,
+        shape = avatarStyle.shape,
+        pastel = avatarStyle.pastel,
+        badge = badge,
+        size = size,
+    )
+}
+
+@Composable
 private fun BoxScope.AvatarShape(
     shape: ValenceAvatarShape,
     color: Color,

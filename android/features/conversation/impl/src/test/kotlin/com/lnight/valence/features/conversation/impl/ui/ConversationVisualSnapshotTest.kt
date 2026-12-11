@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -47,6 +48,7 @@ import java.util.TimeZone
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-mdpi")
+@Suppress("LargeClass")
 class ConversationVisualSnapshotTest {
     private lateinit var initialTimeZone: TimeZone
 
@@ -74,6 +76,24 @@ class ConversationVisualSnapshotTest {
     @Test
     fun conversationRestingRendersInDarkTheme() =
         captureConversation(restingState(), true, "conversation/resting_dark.png")
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w892dp-h412dp-land-mdpi")
+    fun safetyNumberSheetRendersInLandscape() {
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = safetyState(ContactTrustState.VERIFIED),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Verify Safety Number").assertIsDisplayed()
+        composeRule.onRoot().captureRoboImage(snapshotPath("conversation/safety_landscape.png"))
+    }
 
     @Test
     fun emptyConversationIntroRendersInLightTheme() =
@@ -164,6 +184,14 @@ class ConversationVisualSnapshotTest {
     @Test
     fun quotedMessageBubbleRendersInDarkTheme() =
         captureConversation(quotedMessageState(), true, "conversation/quote_dark.png")
+
+    @Test
+    fun deletedQuotedMessageRendersWithRoundedClip() =
+        captureConversation(
+            deletedQuotedMessageState(),
+            false,
+            "conversation/deleted_quote_light.png",
+        )
 
     @Test
     fun messageActionsMenuRendersInLightTheme() =
@@ -673,6 +701,16 @@ class ConversationVisualSnapshotTest {
                     ),
                 ),
         )
+    }
+
+    private fun deletedQuotedMessageState(): ConversationUiState {
+        val reply =
+            restingState().messages.last().copy(
+                id = MessageId("deleted-quote"),
+                body = "Reply to a deleted message",
+                replyToId = MessageId("deleted-original"),
+            )
+        return restingState().copy(messages = listOf(reply))
     }
 
     private fun safetyState(trustState: ContactTrustState): ConversationUiState =

@@ -24,7 +24,7 @@ internal class ConversationSummaryMapper
                 pinned = row.pinned != 0,
                 mutedUntilMillis = row.mutedUntilMillis,
                 hasStaleDeliveryKey = row.hasStaleDeliveryKey,
-                avatarStyleKey = row.contactId.hashCode(),
+                avatarStyleKey = row.contactMailboxId.hashCode(),
                 isBlocked = row.isBlocked,
             )
 

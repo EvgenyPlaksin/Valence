@@ -8,10 +8,12 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactTrustState
@@ -115,6 +117,85 @@ class ConversationReplyInteractionTest {
             }
 
         assertTrue(actions.none { it is ConversationUiAction.StartReply })
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h892dp-hdpi")
+    fun replyThresholdUsesDpAtHigherDensities() {
+        val actions = mutableListOf<ConversationUiAction>()
+        composeRule.setContent {
+            ValenceTheme {
+                ConversationScreen(
+                    state = conversationUiState(),
+                    onAction = actions::add,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val partialSwipe = with(composeRule.density) { 50.dp.toPx() }
+        composeRule
+            .onNodeWithText("A reply")
+            .performTouchInput {
+                down(center)
+                moveTo(center + Offset(partialSwipe, 0f), delayMillis = 200)
+                up()
+            }
+
+        assertTrue(actions.none { it is ConversationUiAction.StartReply })
+    }
+
+    @Test
+    fun pendingAndFailedMessagesCannotBeRepliedTo() {
+        val baseState = conversationUiState()
+        val source = baseState.messages.first()
+        val message =
+            source.copy(
+                id = MessageId("unsent"),
+                direction = MessageDirection.Outbound,
+                body = "Unsent message",
+                serverSeq = null,
+                serverTsMillis = null,
+                receivedAtMillis = null,
+            )
+        val state = mutableStateOf(baseState)
+        val actions = mutableListOf<ConversationUiAction>()
+        composeRule.setContent {
+            ValenceTheme {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = actions::add,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        listOf(MessageStatus.Pending, MessageStatus.Failed).forEach { status ->
+            state.value =
+                baseState.copy(
+                    messages = listOf(message.copy(status = status)),
+                    selectedMessageId = null,
+                    isMessageActionsVisible = false,
+                )
+            composeRule.waitForIdle()
+            composeRule
+                .onNodeWithText("Unsent message")
+                .performTouchInput {
+                    down(center)
+                    moveTo(center + Offset(80f, 0f), delayMillis = 200)
+                    up()
+                }
+            assertTrue(actions.none { it is ConversationUiAction.StartReply })
+
+            state.value =
+                state.value.copy(
+                    selectedMessageId = message.id,
+                    isMessageActionsVisible = true,
+                )
+            composeRule.waitForIdle()
+            composeRule.onAllNodesWithText("Reply").assertCountEquals(0)
+        }
     }
 
     @Test

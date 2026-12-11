@@ -195,7 +195,7 @@ private fun chatListState() =
                     pinned = false,
                     mutedUntilMillis = null,
                     hasStaleDeliveryKey = false,
-                    avatarStyleKey = 5,
+                    avatarStyleKey = MailboxId("mbx_maya").value.hashCode(),
                 ),
             ),
         connectionState = ConnectionState.Connected,

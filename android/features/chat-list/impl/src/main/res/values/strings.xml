@@ -36,6 +36,7 @@
     </plurals>
     <string name="chat_list_unread_count">%1$d unread messages</string>
     <string name="chat_list_muted">Muted conversation</string>
+    <string name="chat_list_muted_indicator">Notifications off</string>
     <string name="chat_list_blocked">Blocked</string>
     <string name="chat_list_action_failed">Chat action could not be completed. Try again.</string>
     <string name="chat_list_pin">Pin</string>

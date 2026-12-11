@@ -11,11 +11,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -81,6 +85,23 @@ class ChatListVisualSnapshotTest {
     }
 
     @Test
+    @Config(sdk = [35], qualifiers = "w600dp-h300dp-land-mdpi")
+    fun chatListEmptyStateScrollsInCompactLandscape() {
+        composeRule.setContent {
+            ValenceTheme(darkTheme = false, dynamicColor = false) {
+                ChatListScreen(
+                    state = ChatListUiState(isLoading = false),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("chat-list-empty-state").performTouchInput { swipeUp() }
+        composeRule.onNodeWithText("Add Contact").assertIsDisplayed()
+    }
+
+    @Test
     fun chatListLoadingIndicatorRendersInLightTheme() {
         captureChatList(ChatListUiState(isLoading = true), false, "chat-list/loading_light.png")
     }
@@ -93,6 +114,43 @@ class ChatListVisualSnapshotTest {
     @Test
     fun chatListPopulatedStateRendersInDarkTheme() {
         captureChatList(populatedChatList(), true, "chat-list/populated_dark.png")
+    }
+
+    @Test
+    fun chatListMutedUnreadRowsRenderInLightTheme() {
+        captureChatList(mutedUnreadChatList(), false, "chat-list/muted-unread_light.png")
+    }
+
+    @Test
+    fun chatListMutedUnreadRowsRenderInDarkTheme() {
+        captureChatList(mutedUnreadChatList(), true, "chat-list/muted-unread_dark.png")
+    }
+
+    @Test
+    fun mutedUnreadConversationShowsMutedIndicatorAndUnreadCount() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val state =
+            ChatListUiState(
+                recentConversations =
+                    listOf(conversation("Jordan Lee", ContactTrustState.TOFU, muted = true, unread = 4)),
+                isLoading = false,
+            )
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ChatListScreen(state, onAction = {}, modifier = Modifier.fillMaxSize())
+            }
+        }
+
+        composeRule
+            .onNodeWithContentDescription(
+                context.getString(com.lnight.valence.features.chatlist.impl.R.string.chat_list_muted_indicator),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+        composeRule
+            .onNodeWithContentDescription(
+                context.getString(com.lnight.valence.features.chatlist.impl.R.string.chat_list_unread_count, 4),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
     }
 
     @Test
@@ -323,6 +381,14 @@ class ChatListVisualSnapshotTest {
         captureAddContact(confirmationState(), true, "add-contact/confirmation_dark.png")
     }
 
+    @Test
+    @Config(sdk = [35], qualifiers = "w892dp-h412dp-land-mdpi")
+    fun addContactConfirmationScrollsInLandscape() {
+        captureAddContact(confirmationState(), false, "add-contact/confirmation_landscape.png")
+        composeRule.onRoot().performTouchInput { swipeUp() }
+        composeRule.onNodeWithText("Done").assertIsDisplayed()
+    }
+
     private fun captureChatList(
         state: ChatListUiState,
         darkTheme: Boolean,
@@ -500,6 +566,17 @@ class ChatListVisualSnapshotTest {
                     conversation("Noor Ali", ContactTrustState.TOFU, muted = true, unread = 1),
                 ),
             connectionState = ConnectionState.Backoff(10_000L),
+            isLoading = false,
+        )
+
+    private fun mutedUnreadChatList() =
+        ChatListUiState(
+            recentConversations =
+                listOf(
+                    conversation("Avery Stone", ContactTrustState.TOFU, unread = 3),
+                    conversation("Jordan Lee", ContactTrustState.TOFU, muted = true, unread = 4),
+                    conversation("Casey Morgan", ContactTrustState.TOFU, muted = true),
+                ),
             isLoading = false,
         )
 

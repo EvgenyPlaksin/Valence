@@ -17,6 +17,7 @@ internal interface ConversationDao {
         """
         SELECT conversation.conversation_id AS conversationId,
                conversation.contact_id AS contactId,
+               contact.mailbox_id AS contactMailboxId,
                contact.display_name AS contactDisplayName,
                contact.trust_state AS contactTrustState,
                conversation.last_message_at AS lastMessageAtMillis,

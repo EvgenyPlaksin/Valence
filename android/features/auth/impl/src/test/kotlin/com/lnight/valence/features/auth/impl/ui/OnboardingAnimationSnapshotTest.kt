@@ -6,7 +6,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.RoborazziRule
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -41,6 +43,16 @@ class OnboardingAnimationSnapshotTest {
         captureOnboardingKeyframes(composeRule, true, "dark")
     }
 
+    @Test
+    fun onboardingKeyboardAnimationRendersInLightTheme() {
+        captureKeyboardKeyframes(composeRule, false, "light")
+    }
+
+    @Test
+    fun onboardingKeyboardAnimationRendersInDarkTheme() {
+        captureKeyboardKeyframes(composeRule, true, "dark")
+    }
+
     private fun captureOnboardingKeyframes(
         rule: ComposeContentTestRule,
         darkTheme: Boolean,
@@ -73,6 +85,29 @@ class OnboardingAnimationSnapshotTest {
 
         rule.mainClock.advanceTimeBy(450L, ignoreFrameDuration = true)
         rule.onRoot().captureRoboImage(snapshotPath("onboarding/button-morph-700ms_$themeName.png"))
+    }
+
+    private fun captureKeyboardKeyframes(
+        rule: ComposeContentTestRule,
+        darkTheme: Boolean,
+        themeName: String,
+    ) {
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            OnboardingSnapshotTheme(darkTheme) {
+                OnboardingScreen(
+                    state = OnboardingUiState(),
+                    onAction = {},
+                    modifier = Modifier,
+                )
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag(ONBOARDING_NICKNAME_TAG).performClick()
+        rule.mainClock.advanceTimeBy(250L, ignoreFrameDuration = true)
+        rule.onRoot().captureRoboImage(snapshotPath("onboarding/keyboard-compact-250ms_$themeName.png"))
+        rule.mainClock.advanceTimeBy(250L, ignoreFrameDuration = true)
+        rule.onRoot().captureRoboImage(snapshotPath("onboarding/keyboard-compact-500ms_$themeName.png"))
     }
 
     private fun snapshotPath(fileName: String) = "src/test/snapshots/images/$fileName"

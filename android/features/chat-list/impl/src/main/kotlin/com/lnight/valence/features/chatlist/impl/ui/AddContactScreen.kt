@@ -103,9 +103,8 @@ import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactInvitePreview
 import com.lnight.valence.core.uitheme.LocalValenceThemeColors
 import com.lnight.valence.core.uitheme.ValenceCookieShape
-import com.lnight.valence.core.uitheme.components.ValenceAvatar
-import com.lnight.valence.core.uitheme.components.ValenceAvatarShape
-import com.lnight.valence.core.uitheme.components.ValencePastel
+import com.lnight.valence.core.uitheme.components.ValenceContactEmblem
+import com.lnight.valence.core.uitheme.components.valenceAvatarStyle
 import com.lnight.valence.features.chatlist.api.AddContactDestination
 import com.lnight.valence.features.chatlist.api.AddContactNavigator
 import com.lnight.valence.features.chatlist.api.AddContactTab
@@ -747,10 +746,9 @@ private fun InvitePreviewHeader(
 ) {
     val colors = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.CenterVertically) {
-        ValenceAvatar(
-            initials = state.displayName.take(2).uppercase(),
-            shape = ValenceAvatarShape.Cookie,
-            pastel = ValencePastel.Lavender,
+        ValenceContactEmblem(
+            displayName = state.displayName,
+            avatarStyle = valenceAvatarStyle(preview.mailboxId.value),
             size = 48.dp,
         )
         Spacer(Modifier.width(12.dp))
@@ -892,14 +890,16 @@ private fun ImportConfirmation(
 ) {
     val colors = MaterialTheme.colorScheme
     Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        ValenceAvatar(
-            initials = state.displayName.take(2).uppercase(),
-            shape = ValenceAvatarShape.Cookie,
-            pastel = ValencePastel.Mint,
+        ValenceContactEmblem(
+            displayName = state.displayName,
+            avatarStyle =
+                valenceAvatarStyle(
+                    (state.validation as? InviteValidation.Ready)?.preview?.mailboxId?.value,
+                ),
             size = 88.dp,
         )
         Spacer(Modifier.height(20.dp))

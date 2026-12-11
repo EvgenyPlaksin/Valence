@@ -64,6 +64,7 @@ internal class AnonymousAuthApiImpl
             mailboxId: String,
         ): ByteArray = mapper.loginProof(challenge, mailboxId)
 
+        @Suppress("SwallowedException")
         private suspend fun <T> execute(
             request: Request.Builder,
             decode: (String) -> T?,
@@ -82,14 +83,18 @@ internal class AnonymousAuthApiImpl
                 }
 
                 is RawHttpResult.Response -> {
-                    result.response.use { response ->
-                        response.body.string().let(decode)?.let {
-                            NetworkResult.Success(it, response.code)
-                        } ?: if (response.isSuccessful) {
-                            NetworkResult.InvalidResponse
-                        } else {
-                            NetworkResult.HttpFailure(response.code)
+                    try {
+                        result.response.use { response ->
+                            response.body.string().let(decode)?.let {
+                                NetworkResult.Success(it, response.code)
+                            } ?: if (response.isSuccessful) {
+                                NetworkResult.InvalidResponse
+                            } else {
+                                NetworkResult.HttpFailure(response.code)
+                            }
                         }
+                    } catch (failure: IOException) {
+                        NetworkResult.TransportFailure
                     }
                 }
             }

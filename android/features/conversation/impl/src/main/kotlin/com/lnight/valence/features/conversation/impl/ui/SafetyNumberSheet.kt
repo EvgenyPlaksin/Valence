@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -63,8 +65,10 @@ import com.lnight.valence.core.uitheme.LocalValenceThemeColors
 import com.lnight.valence.core.uitheme.ValenceScallop6Shape
 import com.lnight.valence.core.uitheme.components.ValenceAvatar
 import com.lnight.valence.core.uitheme.components.ValenceAvatarShape
+import com.lnight.valence.core.uitheme.components.ValenceContactEmblem
 import com.lnight.valence.core.uitheme.components.ValenceDigitTile
 import com.lnight.valence.core.uitheme.components.ValencePastel
+import com.lnight.valence.core.uitheme.components.valenceAvatarStyle
 import com.lnight.valence.features.conversation.impl.R
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
@@ -83,7 +87,8 @@ fun SafetyNumberSheet(
         modifier =
             modifier
                 .fillMaxWidth()
-                .height(760.dp),
+                .fillMaxHeight(0.94f)
+                .heightIn(max = 760.dp),
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
         color = scheme.surfaceContainerLow,
         shadowElevation = 16.dp,
@@ -158,6 +163,7 @@ private fun AvatarBond(
 ) {
     val scheme = MaterialTheme.colorScheme
     val themeColors = LocalValenceThemeColors.current
+    val avatarStyle = valenceAvatarStyle(state.contact?.mailboxId?.value)
     val scale = remember { Animatable(1f) }
     LaunchedEffect(trustState) {
         if (trustState == ContactTrustState.VERIFIED) {
@@ -182,10 +188,9 @@ private fun AvatarBond(
             size = 60.dp,
         )
         BondLink(trustState)
-        ValenceAvatar(
-            initials = initials(state.contact?.displayName),
-            shape = avatarShape(state.contact?.id?.value),
-            pastel = avatarPastel(state.contact?.id?.value),
+        ValenceContactEmblem(
+            displayName = state.contact?.displayName,
+            avatarStyle = avatarStyle,
             size = 60.dp,
         )
     }
