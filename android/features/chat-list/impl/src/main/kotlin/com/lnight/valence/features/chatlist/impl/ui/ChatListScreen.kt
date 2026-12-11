@@ -22,6 +22,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,14 +30,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -80,6 +84,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -99,11 +104,11 @@ import com.lnight.valence.core.model.ConversationSummary
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.uitheme.LocalValenceThemeColors
 import com.lnight.valence.core.uitheme.ValenceCookieShape
-import com.lnight.valence.core.uitheme.components.ValenceAvatar
 import com.lnight.valence.core.uitheme.components.ValenceAvatarBadge
-import com.lnight.valence.core.uitheme.components.ValenceAvatarShape
 import com.lnight.valence.core.uitheme.components.ValenceConnectionDot
-import com.lnight.valence.core.uitheme.components.ValencePastel
+import com.lnight.valence.core.uitheme.components.ValenceContactEmblem
+import com.lnight.valence.core.uitheme.components.ValenceEmptyState
+import com.lnight.valence.core.uitheme.components.valenceAvatarStyleFromHash
 import com.lnight.valence.features.chatlist.api.AddContactTab
 import com.lnight.valence.features.chatlist.impl.R
 import com.lnight.valence.features.chatlist.impl.presentation.ChatListError
@@ -522,48 +527,25 @@ private fun EmptyChatListState(
     onAddContact: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.colorScheme
-    Column(
-        modifier = modifier.padding(horizontal = 28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Surface(
-            modifier = Modifier.size(88.dp),
-            shape = ValenceCookieShape,
-            color = colors.primaryContainer,
+    BoxWithConstraints(modifier.testTag("chat-list-empty-state")) {
+        val viewportHeight = maxHeight
+        val scrollState = rememberScrollState()
+        val scrollModifier = if (viewportHeight < 480.dp) Modifier.verticalScroll(scrollState) else Modifier
+        Column(
+            Modifier.fillMaxSize().then(scrollModifier),
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                FeatureIconImage(
-                    FeatureIcon.PersonAdd,
-                    colors.onPrimaryContainer,
-                    Modifier.size(36.dp),
+            Box(
+                Modifier.fillMaxWidth().heightIn(min = viewportHeight),
+                contentAlignment = Alignment.Center,
+            ) {
+                ValenceEmptyState(
+                    title = stringResource(R.string.chat_list_empty_title),
+                    subtitle = stringResource(R.string.chat_list_empty_subtitle),
+                    actionLabel = stringResource(R.string.add_contact_title),
+                    onAction = onAddContact,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp),
                 )
             }
-        }
-        Spacer(Modifier.height(24.dp))
-        Text(
-            text = stringResource(R.string.chat_list_empty_title),
-            color = colors.onSurface,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = stringResource(R.string.chat_list_empty_subtitle),
-            color = colors.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyLarge,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
-        Spacer(Modifier.height(24.dp))
-        FilledTonalButton(
-            onClick = onAddContact,
-            shape = CircleShape,
-        ) {
-            FeatureIconImage(FeatureIcon.PersonAdd, colors.onSecondaryContainer, Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.add_contact_title))
         }
     }
 }
@@ -1119,8 +1101,6 @@ private fun ConversationRowContent(
     onOpen: (ConversationSummary) -> Unit,
     onLongPress: (ConversationSummary) -> Unit,
 ) {
-    val shapes = ValenceAvatarShape.entries
-    val pastels = ValencePastel.entries
     Row(
         modifier =
             Modifier
@@ -1142,10 +1122,9 @@ private fun ConversationRowContent(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ValenceAvatar(
-            initials = conversation.contactDisplayName.take(2).uppercase(),
-            shape = shapes[Math.floorMod(conversation.avatarStyleKey, shapes.size)],
-            pastel = pastels[Math.floorMod(conversation.avatarStyleKey / 7, pastels.size)],
+        ValenceContactEmblem(
+            displayName = conversation.contactDisplayName,
+            avatarStyle = valenceAvatarStyleFromHash(conversation.avatarStyleKey),
             badge = badge,
             size = 48.dp,
         )
@@ -1176,11 +1155,12 @@ private fun ConversationHeading(conversation: ConversationSummary) {
             modifier = Modifier.weight(1f),
         )
         conversation.lastMessageAtMillis?.let { timestamp ->
+            val emphasizeUnread = conversation.unreadCount > 0 && !conversation.isMuted
             Text(
                 text = DateFormat.getTimeFormat(context).format(Date(timestamp)),
-                color = if (conversation.unreadCount > 0) colors.primary else colors.onSurfaceVariant,
+                color = if (emphasizeUnread) colors.primary else colors.onSurfaceVariant,
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (conversation.unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal,
+                fontWeight = if (emphasizeUnread) FontWeight.SemiBold else FontWeight.Normal,
             )
         }
     }
@@ -1223,35 +1203,38 @@ private fun ConversationPreviewLine(
 
 @Composable
 private fun ConversationRowTrailing(conversation: ConversationSummary) {
-    when {
-        conversation.unreadCount > 0 -> {
-            UnreadCountBadge(conversation.unreadCount)
-        }
-
-        conversation.mutedUntilMillis != null -> {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (conversation.isMuted) {
             FeatureIconImage(
                 FeatureIcon.Muted,
                 MaterialTheme.colorScheme.outline,
                 Modifier.padding(start = 8.dp).size(18.dp).alpha(0.9f),
+                contentDescription = stringResource(R.string.chat_list_muted_indicator),
             )
+        }
+        if (conversation.unreadCount > 0) {
+            UnreadCountBadge(conversation.unreadCount, conversation.isMuted)
         }
     }
 }
 
 @Composable
-private fun UnreadCountBadge(unreadCount: Int) {
+private fun UnreadCountBadge(
+    unreadCount: Int,
+    isMuted: Boolean,
+) {
     if (unreadCount > 0) {
         val colors = MaterialTheme.colorScheme
         val description = stringResource(R.string.chat_list_unread_count, unreadCount)
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(if (isMuted) 8.dp else 16.dp))
         Surface(
-            modifier = Modifier.padding(start = 8.dp).height(22.dp),
+            modifier = Modifier.height(22.dp),
             shape = CircleShape,
-            color = colors.primary,
+            color = if (isMuted) colors.surfaceContainerHighest else colors.primary,
         ) {
             Text(
                 text = unreadCount.toString(),
-                color = colors.onPrimary,
+                color = if (isMuted) colors.onSurfaceVariant else colors.onPrimary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.semantics { contentDescription = description }.padding(horizontal = 7.dp),
@@ -1352,10 +1335,11 @@ internal fun FeatureIconImage(
     icon: FeatureIcon,
     color: Color,
     modifier: Modifier = Modifier,
+    contentDescription: String? = null,
 ) {
     Icon(
         painter = painterResource(icon.resource),
-        contentDescription = null,
+        contentDescription = contentDescription,
         modifier = modifier,
         tint = color,
     )

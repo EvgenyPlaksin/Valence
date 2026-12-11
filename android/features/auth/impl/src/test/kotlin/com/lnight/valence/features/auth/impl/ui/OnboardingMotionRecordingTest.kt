@@ -60,6 +60,30 @@ class OnboardingMotionRecordingTest {
             delay(700L)
         }
     }
+
+    @Test
+    fun recordsOnboardingKeyboardCompactGifWhenOptedIn() {
+        assumeTrue(java.lang.Boolean.getBoolean("valence.animation.record"))
+        composeRule.setContent {
+            OnboardingMotionTheme {
+                OnboardingScreen(
+                    state = OnboardingUiState(),
+                    onAction = {},
+                    modifier = Modifier,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onRoot().recordRoboVideo(
+            composeRule = composeRule,
+            filePath = "build/outputs/roborazzi/onboarding_keyboard_compact.gif",
+            videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
+        ) {
+            composeRule.onNodeWithTag(ONBOARDING_NICKNAME_TAG).performClick()
+            delay(700L)
+        }
+    }
 }
 
 @androidx.compose.runtime.Composable

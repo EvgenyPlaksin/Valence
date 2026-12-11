@@ -3,10 +3,21 @@
 package com.lnight.valence.navigation
 
 import android.net.Uri
+import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,12 +29,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Surface
@@ -40,12 +53,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -63,8 +79,10 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.lnight.valence.R
 import com.lnight.valence.core.model.ContactId
+import com.lnight.valence.core.model.ConversationSummary
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.repository.ConversationRepository
+import com.lnight.valence.core.uitheme.ValenceCookieShape
 import com.lnight.valence.features.auth.api.AuthState
 import com.lnight.valence.features.auth.impl.presentation.OnboardingViewModel
 import com.lnight.valence.features.auth.impl.ui.OnboardingRoute
@@ -87,6 +105,9 @@ import com.lnight.valence.features.conversation.impl.presentation.ConversationVi
 import com.lnight.valence.features.conversation.impl.ui.ConversationRoute
 import com.lnight.valence.features.settings.impl.presentation.SettingsViewModel
 import com.lnight.valence.features.settings.impl.ui.SettingsRoute
+
+internal fun chatsTabUnreadCount(summaries: List<ConversationSummary>): Int =
+    summaries.filterNot { it.isMuted }.sumOf { it.unreadCount }.coerceAtLeast(0)
 
 @Composable
 @Suppress("LongMethod")
@@ -115,7 +136,7 @@ fun AppNavHost(
         route == AppRoutes.CHAT_LIST ||
             route == AppRoutes.CONTACTS
     val summaries by conversationRepository.observeSummaries().collectAsState(initial = emptyList())
-    val unreadCount = summaries.sumOf { it.unreadCount }.coerceAtLeast(0)
+    val unreadCount = chatsTabUnreadCount(summaries)
     var addContactExpanded by remember { mutableStateOf(false) }
     val chatListScrollToTopRequest = remember { mutableIntStateOf(0) }
     val contactsScrollToTopRequest = remember { mutableIntStateOf(0) }
@@ -427,12 +448,68 @@ internal fun HomeBottomNavigation(
     onScan: () -> Unit,
     onPaste: () -> Unit,
 ) {
-    val colors = androidx.compose.material3.MaterialTheme.colorScheme
+    val colors = MaterialTheme.colorScheme
+    val navigationItemVerticalOffset =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) 8.dp else 0.dp
+    val scrimAlpha by
+        animateFloatAsState(
+            targetValue = if (expanded) 0.45f else 0f,
+            animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+            label = "home-fab-scrim",
+        )
+    val fabRotation by
+        animateFloatAsState(
+            targetValue = if (expanded) 90f else 0f,
+            animationSpec = spring(dampingRatio = 0.62f, stiffness = 260f),
+            label = "home-fab-rotation",
+        )
+    val fabScale by
+        animateFloatAsState(
+            targetValue = if (expanded) 0.9f else 1f,
+            animationSpec = spring(dampingRatio = 0.62f, stiffness = 260f),
+            label = "home-fab-scale",
+        )
+    val iconRotation by
+        animateFloatAsState(
+            targetValue = if (expanded) 45f else 0f,
+            animationSpec = spring(dampingRatio = 0.62f, stiffness = 260f),
+            label = "home-fab-icon-rotation",
+        )
+    val fabColor by
+        animateColorAsState(
+            targetValue = if (expanded) colors.primaryContainer else colors.primary,
+            animationSpec = tween(260),
+            label = "home-fab-color",
+        )
+    val iconColor by
+        animateColorAsState(
+            targetValue = if (expanded) colors.onPrimaryContainer else colors.onPrimary,
+            animationSpec = tween(260),
+            label = "home-fab-icon-color",
+        )
+    var scanVisible by remember { mutableStateOf(false) }
+    var pasteVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            scanVisible = true
+            kotlinx.coroutines.delay(SPEED_DIAL_PASTE_DELAY_MILLIS)
+            pasteVisible = true
+        } else {
+            pasteVisible = false
+            kotlinx.coroutines.delay(SPEED_DIAL_SCAN_DELAY_MILLIS)
+            scanVisible = false
+        }
+    }
     Box(modifier = Modifier.fillMaxSize()) {
         NavigationBar(
-            modifier = Modifier.align(Alignment.BottomCenter).height(72.dp),
+            modifier =
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .height(80.dp)
+                    .testTag("home-bottom-navigation"),
         ) {
             NavigationBarItem(
+                modifier = Modifier.offset(y = navigationItemVerticalOffset).testTag("home-nav-chats-item"),
                 selected = selectedChats,
                 onClick = onChats,
                 icon = {
@@ -460,6 +537,7 @@ internal fun HomeBottomNavigation(
                 label = { Text(stringResource(R.string.app_nav_chats)) },
             )
             NavigationBarItem(
+                modifier = Modifier.offset(y = navigationItemVerticalOffset).testTag("home-nav-contacts-item"),
                 selected = !selectedChats,
                 onClick = onContacts,
                 icon = {
@@ -471,14 +549,12 @@ internal fun HomeBottomNavigation(
                 label = { Text(stringResource(R.string.app_nav_contacts)) },
             )
         }
-        if (expanded) {
+        if (scrimAlpha > 0f) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(
-                        androidx.compose.ui.graphics.Color.Black
-                            .copy(alpha = 0.45f),
-                    ).clickable(onClick = onToggleFab),
+                    .background(Color.Black.copy(alpha = scrimAlpha))
+                    .clickable(onClick = onToggleFab),
             )
             Column(
                 Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 190.dp),
@@ -486,14 +562,16 @@ internal fun HomeBottomNavigation(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 HomeFabSpeedDial(
-                    label = stringResource(R.string.app_nav_paste_link),
-                    icon = com.lnight.valence.core.uitheme.R.drawable.ic_symbol_link,
-                    onClick = onPaste,
-                )
-                HomeFabSpeedDial(
+                    visible = scanVisible,
                     label = stringResource(R.string.app_nav_scan_qr),
                     icon = com.lnight.valence.core.uitheme.R.drawable.ic_symbol_qr_code_scanner,
                     onClick = onScan,
+                )
+                HomeFabSpeedDial(
+                    visible = pasteVisible,
+                    label = stringResource(R.string.app_nav_paste_link),
+                    icon = com.lnight.valence.core.uitheme.R.drawable.ic_symbol_link,
+                    onClick = onPaste,
                 )
             }
         }
@@ -502,10 +580,15 @@ internal fun HomeBottomNavigation(
                 .align(Alignment.BottomEnd)
                 .padding(end = 16.dp, bottom = 96.dp)
                 .size(84.dp)
-                .clip(com.lnight.valence.core.uitheme.ValenceCookieShape)
-                .clickable(onClick = onToggleFab),
-            shape = com.lnight.valence.core.uitheme.ValenceCookieShape,
-            color = colors.primary,
+                .graphicsLayer {
+                    rotationZ = fabRotation
+                    scaleX = fabScale
+                    scaleY = fabScale
+                }.clip(ValenceCookieShape)
+                .clickable(onClick = onToggleFab)
+                .testTag("home-add-contact-fab"),
+            shape = ValenceCookieShape,
+            color = fabColor,
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
@@ -514,8 +597,8 @@ internal fun HomeBottomNavigation(
                         stringResource(
                             if (expanded) R.string.app_nav_speed_dial_close else R.string.app_nav_speed_dial_open,
                         ),
-                    modifier = Modifier.size(34.dp),
-                    tint = colors.onPrimary,
+                    modifier = Modifier.size(34.dp).rotate(iconRotation),
+                    tint = iconColor,
                 )
             }
         }
@@ -524,26 +607,39 @@ internal fun HomeBottomNavigation(
 
 @Composable
 private fun HomeFabSpeedDial(
+    visible: Boolean,
     label: String,
     icon: Int,
     onClick: () -> Unit,
 ) {
-    Surface(
-        modifier = Modifier.height(48.dp).clip(CircleShape).clickable(onClick = onClick),
-        shape = CircleShape,
-        color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh,
+    AnimatedVisibility(
+        visible = visible,
+        enter =
+            fadeIn(animationSpec = spring(dampingRatio = 0.64f)) +
+                slideInVertically(animationSpec = spring(dampingRatio = 0.64f), initialOffsetY = { it / 2 }) +
+                scaleIn(animationSpec = spring(dampingRatio = 0.64f)),
+        exit =
+            fadeOut(animationSpec = spring(stiffness = 420f)) +
+                slideOutVertically(animationSpec = spring(stiffness = 420f), targetOffsetY = { it / 2 }) +
+                scaleOut(animationSpec = spring(dampingRatio = 0.82f)),
     ) {
-        Row(
-            Modifier.padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Surface(
+            modifier = Modifier.height(48.dp).clip(CircleShape).clickable(onClick = onClick),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
-            Text(label)
-            Icon(
-                painter = painterResource(icon),
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-            )
+            Row(
+                Modifier.padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(label)
+                Icon(
+                    painter = painterResource(icon),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }
@@ -623,4 +719,6 @@ private val SCREEN_TRANSITION_OFFSET = 40.dp
 private const val MAX_UNREAD_BADGE_COUNT = 99
 private const val CONVERSATION_MORPH_DURATION = 270
 private const val CONVERSATION_MORPH_FADE_DURATION = 60
+private const val SPEED_DIAL_SCAN_DELAY_MILLIS = 45L
+private const val SPEED_DIAL_PASTE_DELAY_MILLIS = 55L
 private val CONVERSATION_MORPH_EASING = CubicBezierEasing(0.2f, 0f, 0f, 1f)

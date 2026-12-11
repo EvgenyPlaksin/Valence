@@ -10,6 +10,7 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import mockwebserver3.SocketEffect
 import okhttp3.Request
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -45,6 +46,31 @@ class HttpCredentialSeparationTest {
 
                 assertEquals(RawHttpResult.RejectedAuthorization, result)
                 assertEquals(0, server.requestCount)
+            }
+        }
+
+    @Test
+    fun `anonymous auth body read failure returns transport failure`() =
+        runBlocking {
+            MockWebServer().use { server ->
+                server.start()
+                server.enqueue(
+                    MockResponse
+                        .Builder()
+                        .body("partial")
+                        .setHeader("Content-Length", "100")
+                        .onResponseBody(SocketEffect.CloseSocket())
+                        .build(),
+                )
+                val clients = clients(server)
+                val api =
+                    AnonymousAuthApiImpl(
+                        clients,
+                        AnonymousRequestExecutor(clients, dispatchers),
+                        ProtocolNetworkMapper(),
+                    )
+
+                assertEquals(NetworkResult.TransportFailure, api.challenge())
             }
         }
 

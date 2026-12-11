@@ -7,6 +7,7 @@ import com.lnight.valence.core.model.ContactSafetyNumberResult
 import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageId
+import com.lnight.valence.core.model.MessageStatus
 import com.lnight.valence.core.model.repository.MessageRetryResult
 import com.lnight.valence.features.conversation.impl.domain.AcceptChangedIdentityResult
 import com.lnight.valence.features.conversation.impl.domain.AcceptChangedIdentityUseCase
@@ -57,6 +58,7 @@ class ConversationViewModel
 
         private var detailJob: kotlinx.coroutines.Job? = null
         private var safetyNumberJob: kotlinx.coroutines.Job? = null
+        private var hasQueuedOutboundMessage = false
 
         @Suppress("CyclomaticComplexMethod", "LongMethod")
         fun onAction(action: ConversationUiAction) {
@@ -282,6 +284,9 @@ class ConversationViewModel
 
         private fun load(contactId: ContactId) {
             if (mutableUiState.value.contactId == contactId && detailJob?.isActive == true) return
+            if (mutableUiState.value.contactId != contactId) {
+                hasQueuedOutboundMessage = false
+            }
             detailJob?.cancel()
             mutableUiState.value = ConversationUiState(contactId = contactId, isLoading = true)
             detailJob =
@@ -291,6 +296,11 @@ class ConversationViewModel
                             mutableUiState.value =
                                 mutableUiState.value.copy(isLoading = false, error = ConversationError.LoadFailed)
                         }.collect { detail ->
+                            hasQueuedOutboundMessage =
+                                hasQueuedOutboundMessage ||
+                                detail?.messages?.any {
+                                    it.direction == com.lnight.valence.core.model.MessageDirection.Outbound
+                                } == true
                             mutableUiState.value =
                                 if (detail == null) {
                                     mutableUiState.value.copy(
@@ -337,13 +347,17 @@ class ConversationViewModel
             viewModelScope.launch {
                 when (sendMessageUseCase(contactId, state.composerText, state.replyTo?.id)) {
                     is com.lnight.valence.core.common.AppResult.Success -> {
+                        val showQueuedSnackbar = !hasQueuedOutboundMessage
+                        hasQueuedOutboundMessage = true
                         mutableUiState.value =
                             mutableUiState.value.copy(
                                 composerText = "",
                                 replyTo = null,
                                 isSending = false,
                             )
-                        emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.MessageQueued))
+                        if (showQueuedSnackbar) {
+                            emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.MessageQueued))
+                        }
                     }
 
                     is com.lnight.valence.core.common.AppResult.Failure -> {
@@ -366,6 +380,7 @@ class ConversationViewModel
 
         private fun startReply(messageId: MessageId) {
             val message = mutableUiState.value.messages.firstOrNull { it.id == messageId } ?: return
+            if (message.status == MessageStatus.Pending || message.status == MessageStatus.Failed) return
             mutableUiState.value = mutableUiState.value.copy(replyTo = message)
         }
 

@@ -14,7 +14,10 @@ import com.lnight.valence.core.model.IdentityChangeConfirmation
 import com.lnight.valence.core.model.IdentityChangeConfirmationResult
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.Message
+import com.lnight.valence.core.model.MessageDirection
 import com.lnight.valence.core.model.MessageId
+import com.lnight.valence.core.model.MessageKind
+import com.lnight.valence.core.model.MessageStatus
 import com.lnight.valence.core.model.SessionSetupResult
 import com.lnight.valence.core.model.repository.ContactRepository
 import com.lnight.valence.core.model.repository.ConversationMutationResult
@@ -38,7 +41,9 @@ import com.lnight.valence.features.conversation.impl.domain.VerifySafetyNumberUs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -101,6 +106,29 @@ class ConversationViewModelTest {
         }
 
     @Test
+    fun successfulSendsShowTheQueuedSnackbarOnlyForTheFirstOutboundMessage() =
+        runTest {
+            val viewModel = viewModel()
+            val events = mutableListOf<ConversationUiEvent>()
+            backgroundScope.launch { viewModel.events.collect(events::add) }
+            viewModel.onAction(ConversationUiAction.Load(ContactId("contact-1")))
+            advanceUntilIdle()
+
+            listOf("First message", "Second message").forEach { message ->
+                viewModel.onAction(ConversationUiAction.UpdateComposerText(message))
+                viewModel.onAction(ConversationUiAction.SendMessage)
+                advanceUntilIdle()
+            }
+
+            assertEquals(
+                1,
+                events.count {
+                    it == ConversationUiEvent.ShowSnackbar(ConversationSnackbar.MessageQueued)
+                },
+            )
+        }
+
+    @Test
     fun viewingConversationMarksInboundMessagesRead() =
         runTest {
             val viewModel = viewModel(unreadCount = 1)
@@ -110,11 +138,53 @@ class ConversationViewModelTest {
             assertEquals(1, markReadCalls)
         }
 
+    @Test
+    fun startReplyIgnoresPendingAndFailedMessages() =
+        runTest {
+            val message =
+                Message(
+                    id = MessageId("message-1"),
+                    conversationId = ConversationId("conversation-1"),
+                    direction = MessageDirection.Outbound,
+                    status = MessageStatus.Pending,
+                    kind = MessageKind.Text,
+                    body = "Unsent",
+                    replyToId = null,
+                    sentAtMillis = 1L,
+                    serverSeq = null,
+                    serverTsMillis = null,
+                    receivedAtMillis = null,
+                    createdAtMillis = 1L,
+                )
+
+            listOf(MessageStatus.Pending, MessageStatus.Failed).forEach { status ->
+                val viewModel = viewModel(messages = listOf(message.copy(status = status)))
+                viewModel.onAction(ConversationUiAction.Load(ContactId("contact-1")))
+                advanceUntilIdle()
+
+                viewModel.onAction(ConversationUiAction.StartReply(message.id))
+
+                assertEquals(null, viewModel.uiState.value.replyTo)
+            }
+
+            val sentViewModel = viewModel(messages = listOf(message.copy(status = MessageStatus.Sent)))
+            sentViewModel.onAction(ConversationUiAction.Load(ContactId("contact-1")))
+            advanceUntilIdle()
+            sentViewModel.onAction(ConversationUiAction.StartReply(message.id))
+
+            assertEquals(
+                message.id,
+                sentViewModel.uiState.value.replyTo
+                    ?.id,
+            )
+        }
+
     @Suppress("LongMethod")
     private fun viewModel(
         trustState: ContactTrustState = ContactTrustState.VERIFIED,
         hasStaleDeliveryKey: Boolean = false,
         unreadCount: Int = 0,
+        messages: List<Message> = emptyList(),
     ): ConversationViewModel {
         val contact =
             Contact(
@@ -141,7 +211,7 @@ class ConversationViewModelTest {
                     } else {
                         null
                     },
-                messages = emptyList(),
+                messages = messages,
                 hasStaleDeliveryKey = hasStaleDeliveryKey,
             )
         val conversationRepository =

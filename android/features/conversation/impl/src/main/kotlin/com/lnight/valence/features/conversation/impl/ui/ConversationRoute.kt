@@ -2,7 +2,6 @@ package com.lnight.valence.features.conversation.impl.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -12,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lnight.valence.core.model.ContactId
+import com.lnight.valence.core.uitheme.components.ValenceSnackbarHost
 import com.lnight.valence.features.chatlist.api.AddContactDestination
 import com.lnight.valence.features.chatlist.api.AddContactNavigator
 import com.lnight.valence.features.chatlist.api.AddContactTab
@@ -71,9 +71,6 @@ fun ConversationRoute(
     }
     Box(Modifier.fillMaxSize()) {
         ConversationScreen(state.value, viewModel::onAction)
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
+        ValenceSnackbarHost(snackbarHostState, Modifier.align(Alignment.BottomCenter))
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -13,6 +14,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.RoborazziRule
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -25,6 +28,7 @@ import com.lnight.valence.core.uitheme.ValenceTheme
 import com.lnight.valence.features.contacts.impl.R
 import com.lnight.valence.features.contacts.impl.domain.ContactSection
 import com.lnight.valence.features.contacts.impl.presentation.ContactsUiState
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -92,6 +96,70 @@ class ContactsVisualSnapshotTest {
             false,
             "contacts/actions_light.png",
         )
+
+    @Test
+    fun contactsActionsSheetKeepsItsDragHandleBelowTheTopEdge() {
+        val state =
+            populatedState().copy(
+                selectedContact = populatedState().directory.first(),
+                actionsVisible = true,
+            )
+        composeRule.setContent {
+            ValenceTheme(darkTheme = false, dynamicColor = false) {
+                ContactsScreen(
+                    state = state,
+                    onAction = {},
+                    onAddContact = {},
+                    onSettings = {},
+                    onOpenContact = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val containerTop =
+            composeRule
+                .onNodeWithTag("contacts-sheet-drag-handle-container", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+                .top
+        val handleTop =
+            composeRule
+                .onNodeWithTag("contacts-sheet-drag-handle", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+                .top
+        val minimumTopPadding = 16.dp
+        assertTrue(handleTop - containerTop >= minimumTopPadding)
+        composeRule.onNodeWithTag("contacts-action-sheet-header").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w892dp-h412dp-land-mdpi")
+    fun contactsActionsCanScrollToDeleteInLandscape() {
+        val state =
+            populatedState().copy(
+                selectedContact = populatedState().directory.first(),
+                actionsVisible = true,
+            )
+        composeRule.setContent {
+            ValenceTheme(darkTheme = false, dynamicColor = false) {
+                ContactsScreen(
+                    state = state,
+                    onAction = {},
+                    onAddContact = {},
+                    onSettings = {},
+                    onOpenContact = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("contacts-action-sheet-content")
+            .performTouchInput { swipeUp() }
+        composeRule.onNodeWithText("Delete contact").assertIsDisplayed()
+        composeRule.onRoot().captureRoboImage(snapshotPath("contacts/actions_landscape.png"))
+    }
 
     @Test
     fun contactsFastScrollShowsActiveLetter() {

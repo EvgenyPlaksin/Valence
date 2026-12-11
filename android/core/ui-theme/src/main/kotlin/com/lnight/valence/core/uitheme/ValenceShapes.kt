@@ -23,6 +23,31 @@ object ValenceScallop9Shape : Shape by LobedShape(lobes = 9, amplitude = 0.06, r
 
 object ValenceSquircleShape : Shape by RoundedCornerShape(percent = 36)
 
+class ValenceMorphingCookieShape(
+    private val progress: Float,
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Outline {
+        val amount = progress.coerceIn(0f, 1f)
+        val radius = 45.5 + (50.0 - 45.5) * amount
+        val amplitude = 0.075 * (1.0 - amount)
+        val points = shapePolyPoints(size, lobes = 8, amplitude = amplitude, radius = radius)
+        val path = Path()
+        points.forEachIndexed { index, point ->
+            if (index == 0) {
+                path.moveTo(point.x, point.y)
+            } else {
+                path.lineTo(point.x, point.y)
+            }
+        }
+        path.close()
+        return Outline.Generic(path)
+    }
+}
+
 internal data class ShapePoint(
     val x: Float,
     val y: Float,

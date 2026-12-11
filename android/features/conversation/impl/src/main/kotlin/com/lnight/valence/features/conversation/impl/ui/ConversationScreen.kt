@@ -108,9 +108,8 @@ import com.lnight.valence.core.model.MessageDirection
 import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.MessageStatus
-import com.lnight.valence.core.uitheme.components.ValenceAvatar
-import com.lnight.valence.core.uitheme.components.ValenceAvatarShape
-import com.lnight.valence.core.uitheme.components.ValencePastel
+import com.lnight.valence.core.uitheme.components.ValenceContactEmblem
+import com.lnight.valence.core.uitheme.components.valenceAvatarStyle
 import com.lnight.valence.features.conversation.impl.R
 import com.lnight.valence.features.conversation.impl.presentation.ConversationError
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
@@ -331,6 +330,7 @@ private fun ConversationHeader(
 ) {
     val contact = state.contact
     val trustState = contact?.trustState
+    val avatarStyle = valenceAvatarStyle(contact?.mailboxId?.value)
     Row(
         modifier =
             Modifier
@@ -355,12 +355,10 @@ private fun ConversationHeader(
                     .background(Color.Transparent),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ValenceAvatar(
-                initials = initials(contact?.displayName),
-                shape = avatarShape(contact?.id?.value),
-                pastel = avatarPastel(contact?.id?.value),
+            ValenceContactEmblem(
+                displayName = contact?.displayName,
+                avatarStyle = avatarStyle,
                 size = 42.dp,
-                badge = null,
             )
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(
@@ -524,7 +522,7 @@ private fun ConversationTimeline(
             modifier,
             dayChipBottomPadding,
             contact.displayName,
-            contact.id.value,
+            contact.mailboxId.value,
         )
         return
     }
@@ -613,7 +611,7 @@ private fun EmptyConversationTimelineIntro(
     modifier: Modifier,
     dayChipBottomPadding: androidx.compose.ui.unit.Dp,
     contactName: String,
-    contactId: String,
+    mailboxId: String,
 ) {
     Column(modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         Box(
@@ -626,7 +624,7 @@ private fun EmptyConversationTimelineIntro(
             Modifier.weight(1f).fillMaxWidth().padding(bottom = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
-            EmptyConversationIntro(contactName, contactId)
+            EmptyConversationIntro(contactName, mailboxId)
         }
     }
 }
@@ -647,8 +645,10 @@ private fun MessageActionOverlays(
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
-                MessageActionItem(ConversationIcon.Reply, R.string.conversation_message_reply) {
-                    onAction(ConversationUiAction.StartReplyFromMenu)
+                if (selectedMessage.status != MessageStatus.Pending && selectedMessage.status != MessageStatus.Failed) {
+                    MessageActionItem(ConversationIcon.Reply, R.string.conversation_message_reply) {
+                        onAction(ConversationUiAction.StartReplyFromMenu)
+                    }
                 }
                 MessageActionItem(ConversationIcon.ContentCopy, R.string.conversation_message_copy) {
                     selectedMessage.body?.let { body ->
@@ -745,6 +745,7 @@ private fun EmptyConversationIntro(
     contactKey: String,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val avatarStyle = valenceAvatarStyle(contactKey)
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(32.dp),
@@ -755,10 +756,9 @@ private fun EmptyConversationIntro(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            ValenceAvatar(
-                initials = initials(displayName),
-                shape = avatarShape(contactKey),
-                pastel = avatarPastel(contactKey),
+            ValenceContactEmblem(
+                displayName = displayName,
+                avatarStyle = avatarStyle,
                 size = 68.dp,
             )
             Text(
@@ -837,7 +837,11 @@ private fun MessageBubble(
         } else {
             MaterialTheme.colorScheme.onSurface
         }
-    val replyThresholdReached = drag >= 56f
+    val density = LocalDensity.current
+    val replyThreshold = with(density) { 56.dp.toPx() }
+    val maxReplyDrag = with(density) { 72.dp.toPx() }
+    val replyThresholdReached = drag >= replyThreshold
+    val canReply = message.status != MessageStatus.Pending && message.status != MessageStatus.Failed
     val replyIndicatorColor by
         androidx.compose.animation.animateColorAsState(
             targetValue =
@@ -860,7 +864,7 @@ private fun MessageBubble(
             animationSpec = tween(180),
             label = "message-reply-icon-color",
         )
-    val replyProgress = (displayedDrag / 56f).coerceIn(0f, 1f)
+    val replyProgress = (displayedDrag / replyThreshold).coerceIn(0f, 1f)
     val highlightProgress by
         animateFloatAsState(
             targetValue = if (isHighlighted) 1f else 0f,
@@ -921,14 +925,14 @@ private fun MessageBubble(
                         onLongClick = {
                             onAction(ConversationUiAction.ShowMessageActions(message.id))
                         },
-                    ).pointerInput(message.id) {
+                    ).pointerInput(message.id, canReply, replyThreshold, maxReplyDrag) {
                         detectHorizontalDragGestures(
                             onDragStart = {
                                 resetDragAfterReply = false
                                 drag = 0f
                             },
                             onDragEnd = {
-                                if (drag >= 56f) {
+                                if (canReply && drag >= replyThreshold) {
                                     onAction(ConversationUiAction.StartReply(message.id))
                                     resetDragAfterReply = true
                                 } else {
@@ -940,7 +944,9 @@ private fun MessageBubble(
                                 drag = 0f
                             },
                             onHorizontalDrag = { _, delta ->
-                                drag = (drag + delta).coerceIn(0f, 72f)
+                                if (canReply) {
+                                    drag = (drag + delta).coerceIn(0f, maxReplyDrag)
+                                }
                             },
                         )
                     },
@@ -1066,13 +1072,21 @@ private fun QuotedReply(
     contactDisplayName: String,
     onAction: (ConversationUiAction) -> Unit,
 ) {
+    val quoteShape =
+        RoundedCornerShape(
+            topStart = 10.dp,
+            topEnd = 12.dp,
+            bottomEnd = 12.dp,
+            bottomStart = 10.dp,
+        )
     Surface(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.07f),
-        shape = RoundedCornerShape(10.dp),
+        shape = quoteShape,
         modifier =
             Modifier
                 .fillMaxWidth()
                 .padding(bottom = 6.dp)
+                .clip(quoteShape)
                 .clickable { onAction(ConversationUiAction.JumpToReply(reply.id)) }
                 .testTag("conversation-reply-quote"),
     ) {
@@ -1112,13 +1126,21 @@ private fun QuotedReply(
 
 @Composable
 private fun DeletedQuotedReply(onAction: (ConversationUiAction) -> Unit) {
+    val quoteShape =
+        RoundedCornerShape(
+            topStart = 10.dp,
+            topEnd = 12.dp,
+            bottomEnd = 12.dp,
+            bottomStart = 10.dp,
+        )
     Surface(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.07f),
-        shape = RoundedCornerShape(10.dp),
+        shape = quoteShape,
         modifier =
             Modifier
                 .fillMaxWidth()
                 .padding(bottom = 6.dp)
+                .clip(quoteShape)
                 .clickable { onAction(ConversationUiAction.JumpToReply(MessageId("deleted-original"))) },
     ) {
         Text(
@@ -1251,6 +1273,7 @@ private fun Composer(
                             .fillMaxWidth()
                             .padding(horizontal = 6.dp)
                             .padding(bottom = 8.dp)
+                            .clip(RoundedCornerShape(20.dp))
                             .clickable {
                                 onAction(ConversationUiAction.JumpToReply(reply.id))
                             },
@@ -1696,37 +1719,6 @@ private fun RowScope.AttachmentTile(
         )
     }
 }
-
-internal fun initials(displayName: String?): String =
-    displayName
-        ?.trim()
-        ?.split("\\s+".toRegex())
-        ?.take(2)
-        ?.joinToString("") {
-            it
-                .firstOrNull()
-                ?.uppercaseChar()
-                ?.toString()
-                .orEmpty()
-        }.orEmpty()
-
-internal fun avatarShape(key: String?): ValenceAvatarShape =
-    when (key?.hashCode()?.mod(5)) {
-        0 -> ValenceAvatarShape.Clover
-        1 -> ValenceAvatarShape.Squircle
-        2 -> ValenceAvatarShape.Diamond
-        3 -> ValenceAvatarShape.Pill
-        else -> ValenceAvatarShape.Cookie
-    }
-
-internal fun avatarPastel(key: String?): ValencePastel =
-    when (key?.hashCode()?.mod(5)) {
-        0 -> ValencePastel.Periwinkle
-        1 -> ValencePastel.Mint
-        2 -> ValencePastel.Coral
-        3 -> ValencePastel.Amber
-        else -> ValencePastel.Lavender
-    }
 
 private fun formatTime(
     context: android.content.Context,

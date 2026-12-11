@@ -5,6 +5,7 @@ import androidx.room.ColumnInfo
 internal data class ConversationSummaryRow(
     @ColumnInfo(name = "conversationId") val conversationId: String,
     @ColumnInfo(name = "contactId") val contactId: String,
+    @ColumnInfo(name = "contactMailboxId") val contactMailboxId: String,
     @ColumnInfo(name = "contactDisplayName") val contactDisplayName: String,
     @ColumnInfo(name = "contactTrustState") val contactTrustState: Int,
     @ColumnInfo(name = "lastMessageAtMillis") val lastMessageAtMillis: Long?,

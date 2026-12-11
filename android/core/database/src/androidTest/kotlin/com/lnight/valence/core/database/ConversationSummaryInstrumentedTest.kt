@@ -247,7 +247,7 @@ class ConversationSummaryInstrumentedTest {
         assertEquals(3, summary.unreadCount)
         assertTrue(summary.pinned)
         assertEquals(10_000L, summary.mutedUntilMillis)
-        assertEquals("summary-contact".hashCode(), summary.avatarStyleKey)
+        assertEquals("mbx_summary_contact".hashCode(), summary.avatarStyleKey)
         assertFalse(summary.hasStaleDeliveryKey)
     }
 

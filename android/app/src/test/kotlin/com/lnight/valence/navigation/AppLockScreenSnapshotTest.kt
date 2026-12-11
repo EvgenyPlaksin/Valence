@@ -3,9 +3,12 @@ package com.lnight.valence.navigation
 import android.app.Application
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.RoborazziRule
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -64,6 +67,26 @@ class AppLockScreenSnapshotTest {
             accent = ValenceAccent.Teal,
             snapshotName = "teal_dark",
         )
+    }
+
+    @Test
+    @Config(application = Application::class, sdk = [35], qualifiers = "w892dp-h412dp-land-mdpi")
+    fun lockedScreenScrollsInLandscape() {
+        composeRule.setContent {
+            ValenceTheme(darkTheme = false, dynamicColor = false) {
+                AppLockScreen(
+                    error = AppLockError.AuthenticationUnavailable,
+                    openSecuritySettings = true,
+                    onUnlock = {},
+                    onOpenSecuritySettings = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onRoot().performTouchInput { swipeUp() }
+        composeRule.onNodeWithText("Open device security settings").assertIsDisplayed()
+        composeRule.onRoot().captureRoboImage("src/test/snapshots/images/app-lock/landscape_light.png")
     }
 
     private fun captureLockScreen(
