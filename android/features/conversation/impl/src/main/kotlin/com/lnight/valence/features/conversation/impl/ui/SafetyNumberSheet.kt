@@ -12,6 +12,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -341,15 +342,12 @@ private fun SafetyTabSwitcher(
         androidx.compose.foundation.layout.BoxWithConstraints(
             modifier = Modifier.fillMaxSize(),
         ) {
-            val tabWidth = (maxWidth - 8.dp) / 2
+            val tabWidth = maxWidth / 2
             val targetOffset =
                 if (selectedTab == SafetyNumberTab.ScanCode) tabWidth else 0.dp
             val animatedOffset by animateDpAsState(
                 targetValue = targetOffset,
-                animationSpec =
-                    androidx.compose.animation.core.spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                    ),
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
                 label = "safetyTabIndicator",
             )
             Box(
@@ -394,16 +392,23 @@ private fun SafetyTabButton(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val textColor by
+        animateColorAsState(
+            targetValue = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            label = "safetyTabTextColor",
+        )
     Box(
         modifier =
             modifier
                 .height(44.dp)
+                .clip(CircleShape)
                 .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+            color = textColor,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
         )
