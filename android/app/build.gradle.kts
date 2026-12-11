@@ -61,7 +61,7 @@ android {
     defaultConfig {
         applicationId = "com.lnight.valence"
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "1.0.0"
         buildConfigField(
             "String",
             "TRUST_ROOT_PUBLIC_KEY_BASE64",

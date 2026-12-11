@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "com.lnight.valence"
-version = "0.1.0-SNAPSHOT"
+version = "1.0.0"
 
 application {
     mainClass.set("com.lnight.valence.server.ApplicationKt")
