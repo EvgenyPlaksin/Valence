@@ -32,6 +32,9 @@ import com.lnight.valence.core.model.MessageStatus
 import com.lnight.valence.core.uitheme.ValenceTheme
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
+import com.lnight.valence.features.conversation.impl.presentation.SafetyNumberCameraPermission
+import com.lnight.valence.features.conversation.impl.presentation.SafetyNumberScanState
+import com.lnight.valence.features.conversation.impl.presentation.SafetyNumberTab
 import com.lnight.valence.features.conversation.impl.presentation.SafetyNumberUiState
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -545,6 +548,120 @@ class ConversationVisualSnapshotTest {
     @Test
     fun safetyNumberVerifiedRendersInDarkTheme() =
         captureConversation(safetyState(ContactTrustState.VERIFIED), true, "conversation/safety-verified_dark.png")
+
+    @Test
+    fun safetyNumberShowCodeRendersInLightTheme() =
+        captureConversation(
+            safetyState(ContactTrustState.TOFU).copy(
+                safetyNumber =
+                    safetyState(ContactTrustState.TOFU).safetyNumber.copy(
+                        selectedTab = SafetyNumberTab.ShowCode,
+                    ),
+            ),
+            false,
+            "conversation/safety-show-code_light.png",
+        )
+
+    @Test
+    fun safetyNumberShowCodeRendersInDarkTheme() =
+        captureConversation(
+            safetyState(ContactTrustState.TOFU).copy(
+                safetyNumber =
+                    safetyState(ContactTrustState.TOFU).safetyNumber.copy(
+                        selectedTab = SafetyNumberTab.ShowCode,
+                    ),
+            ),
+            true,
+            "conversation/safety-show-code_dark.png",
+        )
+
+    @Test
+    fun safetyNumberScannerRendersInLightTheme() =
+        captureConversation(
+            safetyState(ContactTrustState.TOFU).copy(
+                safetyNumber =
+                    safetyState(ContactTrustState.TOFU).safetyNumber.copy(
+                        selectedTab = SafetyNumberTab.ScanCode,
+                        cameraPermission = SafetyNumberCameraPermission.Granted,
+                        scanState = SafetyNumberScanState.Active,
+                    ),
+            ),
+            false,
+            "conversation/safety-scanner_light.png",
+        )
+
+    @Test
+    fun safetyNumberScannerRendersInDarkTheme() =
+        captureConversation(
+            safetyState(ContactTrustState.TOFU).copy(
+                safetyNumber =
+                    safetyState(ContactTrustState.TOFU).safetyNumber.copy(
+                        selectedTab = SafetyNumberTab.ScanCode,
+                        cameraPermission = SafetyNumberCameraPermission.Granted,
+                        scanState = SafetyNumberScanState.Active,
+                    ),
+            ),
+            true,
+            "conversation/safety-scanner_dark.png",
+        )
+
+    @Test
+    fun safetyNumberPermissionRendersInLightTheme() =
+        captureConversation(
+            safetyState(ContactTrustState.TOFU).copy(
+                safetyNumber =
+                    safetyState(ContactTrustState.TOFU).safetyNumber.copy(
+                        selectedTab = SafetyNumberTab.ScanCode,
+                        cameraPermission = SafetyNumberCameraPermission.Denied,
+                    ),
+            ),
+            false,
+            "conversation/safety-permission_light.png",
+        )
+
+    @Test
+    fun safetyNumberPermissionRendersInDarkTheme() =
+        captureConversation(
+            safetyState(ContactTrustState.TOFU).copy(
+                safetyNumber =
+                    safetyState(ContactTrustState.TOFU).safetyNumber.copy(
+                        selectedTab = SafetyNumberTab.ScanCode,
+                        cameraPermission = SafetyNumberCameraPermission.Denied,
+                    ),
+            ),
+            true,
+            "conversation/safety-permission_dark.png",
+        )
+
+    @Test
+    fun safetyNumberMismatchRendersInLightTheme() =
+        captureConversation(
+            safetyState(ContactTrustState.TOFU).copy(
+                safetyNumber =
+                    safetyState(ContactTrustState.TOFU).safetyNumber.copy(
+                        selectedTab = SafetyNumberTab.ScanCode,
+                        cameraPermission = SafetyNumberCameraPermission.Granted,
+                        scanState = SafetyNumberScanState.Mismatch,
+                    ),
+            ),
+            false,
+            "conversation/safety-mismatch_light.png",
+        )
+
+    @Test
+    fun safetyNumberMismatchRendersInDarkTheme() =
+        captureConversation(
+            safetyState(ContactTrustState.TOFU).copy(
+                safetyNumber =
+                    safetyState(ContactTrustState.TOFU).safetyNumber.copy(
+                        selectedTab = SafetyNumberTab.ScanCode,
+                        cameraPermission = SafetyNumberCameraPermission.Granted,
+                        scanState = SafetyNumberScanState.Mismatch,
+                    ),
+            ),
+            true,
+            "conversation/safety-mismatch_dark.png",
+        )
 
     @Test
     fun swipeToReplyRevealKeyframesRenderInLightTheme() {

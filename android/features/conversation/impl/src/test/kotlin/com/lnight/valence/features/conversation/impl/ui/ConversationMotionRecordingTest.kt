@@ -36,6 +36,9 @@ import com.lnight.valence.core.uitheme.ValenceTheme
 import com.lnight.valence.features.conversation.impl.R
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
+import com.lnight.valence.features.conversation.impl.presentation.SafetyNumberCameraPermission
+import com.lnight.valence.features.conversation.impl.presentation.SafetyNumberScanState
+import com.lnight.valence.features.conversation.impl.presentation.SafetyNumberTab
 import com.lnight.valence.features.conversation.impl.presentation.SafetyNumberUiState
 import kotlinx.coroutines.delay
 import org.junit.After
@@ -300,6 +303,64 @@ class ConversationMotionRecordingTest {
             delay(500L)
             handleAction(ConversationUiAction.ConfirmRename)
             delay(450L)
+        }
+    }
+
+    @Test
+    fun recordsSafetyQrScanVerifyGifWhenOptedIn() {
+        assumeTrue(java.lang.Boolean.getBoolean("valence.animation.record"))
+        val gif =
+            Paths
+                .get("build/outputs/roborazzi/safety_qr_scan_verify.gif")
+                .toAbsolutePath()
+        Files.createDirectories(gif.parent)
+        Files.deleteIfExists(gif)
+        val state =
+            mutableStateOf(
+                motionSafetyState(ContactTrustState.TOFU).copy(
+                    safetyNumber =
+                        motionSafetyState(ContactTrustState.TOFU).safetyNumber.copy(
+                            selectedTab = SafetyNumberTab.ScanCode,
+                            cameraPermission = SafetyNumberCameraPermission.Granted,
+                            scanState = SafetyNumberScanState.Active,
+                        ),
+                ),
+            )
+        composeRule.setContent {
+            ConversationMotionTheme {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = {},
+                    modifier = Modifier,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onRoot().recordRoboVideo(
+            composeRule = composeRule,
+            filePath = gif.toString(),
+            videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
+        ) {
+            delay(500L)
+            state.value =
+                state.value.copy(
+                    safetyNumber =
+                        state.value.safetyNumber.copy(
+                            scanState = SafetyNumberScanState.Match,
+                            trustState = ContactTrustState.VERIFIED,
+                        ),
+                )
+            delay(500L)
+            state.value =
+                state.value.copy(
+                    contact = state.value.contact?.copy(trustState = ContactTrustState.VERIFIED),
+                    safetyNumber =
+                        state.value.safetyNumber.copy(
+                            selectedTab = SafetyNumberTab.ShowCode,
+                        ),
+                )
+            delay(700L)
         }
     }
 

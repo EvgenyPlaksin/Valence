@@ -18,6 +18,7 @@ import com.lnight.valence.core.model.MessageDirection
 import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.MessageStatus
+import com.lnight.valence.core.model.ScannedSafetyNumberVerificationResult
 import com.lnight.valence.core.model.SessionSetupResult
 import com.lnight.valence.core.model.repository.ContactRepository
 import com.lnight.valence.core.model.repository.ConversationMutationResult
@@ -38,6 +39,7 @@ import com.lnight.valence.features.conversation.impl.domain.SendMessageUseCase
 import com.lnight.valence.features.conversation.impl.domain.SetConversationBlockedUseCase
 import com.lnight.valence.features.conversation.impl.domain.SetConversationMutedUseCase
 import com.lnight.valence.features.conversation.impl.domain.VerifySafetyNumberUseCase
+import com.lnight.valence.features.conversation.impl.domain.VerifyScannedSafetyNumberUseCase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -71,6 +73,70 @@ class ConversationViewModelTest {
     fun resetMainDispatcher() {
         Dispatchers.resetMain()
     }
+
+    @Test
+    fun safetyNumberTabSelectionUpdatesUiState() =
+        runTest {
+            val viewModel = viewModel()
+            viewModel.onAction(ConversationUiAction.Load(ContactId("contact-1")))
+            advanceUntilIdle()
+
+            viewModel.onAction(
+                ConversationUiAction.SelectSafetyNumberTab(SafetyNumberTab.ScanCode),
+            )
+
+            assertEquals(
+                SafetyNumberTab.ScanCode,
+                viewModel.uiState.value.safetyNumber.selectedTab,
+            )
+        }
+
+    @Test
+    fun mismatchPausesSafetyQrScanning() =
+        runTest {
+            val viewModel =
+                viewModel(
+                    scannedResult = ScannedSafetyNumberVerificationResult.Mismatch,
+                )
+            viewModel.onAction(ConversationUiAction.Load(ContactId("contact-1")))
+            advanceUntilIdle()
+
+            viewModel.onAction(
+                ConversationUiAction.ScannedSafetyPayload("VALENCE-SN:v1:c2Nhbm5lZA"),
+            )
+            advanceUntilIdle()
+
+            assertTrue(
+                viewModel.uiState.value.safetyNumber.scanState
+                    is SafetyNumberScanState.Mismatch,
+            )
+            viewModel.onAction(ConversationUiAction.ScanAgain)
+            assertTrue(
+                viewModel.uiState.value.safetyNumber.scanState
+                    is SafetyNumberScanState.Active,
+            )
+        }
+
+    @Test
+    fun invalidSafetyQrFormatShowsInvalidState() =
+        runTest {
+            val viewModel =
+                viewModel(
+                    scannedResult = ScannedSafetyNumberVerificationResult.InvalidFormat,
+                )
+            viewModel.onAction(ConversationUiAction.Load(ContactId("contact-1")))
+            advanceUntilIdle()
+
+            viewModel.onAction(
+                ConversationUiAction.ScannedSafetyPayload("valence://invite/v1"),
+            )
+            advanceUntilIdle()
+
+            assertTrue(
+                viewModel.uiState.value.safetyNumber.scanState
+                    is SafetyNumberScanState.InvalidFormat,
+            )
+        }
 
     @Test
     fun loadingConversationEmitsContactAndEmptyMessages() =
@@ -185,6 +251,8 @@ class ConversationViewModelTest {
         hasStaleDeliveryKey: Boolean = false,
         unreadCount: Int = 0,
         messages: List<Message> = emptyList(),
+        scannedResult: ScannedSafetyNumberVerificationResult =
+            ScannedSafetyNumberVerificationResult.NotVerifiable,
     ): ConversationViewModel {
         val contact =
             Contact(
@@ -257,6 +325,11 @@ class ConversationViewModelTest {
                     contactId: ContactId,
                     confirmation: IdentityChangeConfirmation,
                 ) = IdentityChangeConfirmationResult.NoPendingIdentity
+
+                override suspend fun verifyScannedSafetyNumber(
+                    contactId: ContactId,
+                    scannedPayload: String,
+                ) = scannedResult
             }
         val contactRepository =
             object : ContactRepository {
@@ -291,6 +364,8 @@ class ConversationViewModelTest {
         val retry = RetryMessageUseCase(messageRepository)
         val loadSafety = LoadSafetyNumberUseCase(sessionRepository)
         val verifySafety = VerifySafetyNumberUseCase(contactRepository, sessionRepository)
+        val verifyScannedSafety =
+            VerifyScannedSafetyNumberUseCase(sessionRepository)
         val acceptChanged = AcceptChangedIdentityUseCase(sessionRepository)
         return ConversationViewModel(
             observeDetail,
@@ -298,6 +373,7 @@ class ConversationViewModelTest {
             retry,
             loadSafety,
             verifySafety,
+            verifyScannedSafety,
             acceptChanged,
             MarkConversationReadUseCase(conversationRepository),
             SetConversationMutedUseCase(conversationRepository),

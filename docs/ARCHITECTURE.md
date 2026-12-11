@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1.26 |
+| **Status** | Draft v1.27 |
 | **Scope** | System contracts, module boundaries, data design, concurrency model |
 | **Out of scope** | Application code, UI design, push-notification vendor integration |
 | **Audience** | Maintainers, security reviewers, contributors |
@@ -193,6 +193,8 @@ Out of scope for v1: traffic-analysis resistance against a global passive advers
 Users verify a contact by comparing a **safety number** produced by libsignal's numeric fingerprint generator, rendered as 60 digits or a QR code. The generator defines the canonical ordering of the two identities and the hash iteration, so both sides compute the same value. Valence uses 5,200 iterations, which libsignal documents as providing more than 112 bits of security; this value must remain constant across clients. A changed identity key raises a blocking trust-change event in the conversation layer rather than silently re-keying. The server never computes or sees safety numbers. Each device derives them from the two identity keys, and the comparison between the users is what detects a server that hands out a different identity key.
 
 An out-of-band invite is `valence://invite/v1?m=<mailboxId>&d=<unpadded16BBase64UrlDeliveryKey>[&n=<urlEncodedDisplayName>]`. The mailbox ID is canonical, the decoded delivery key is exactly 16 bytes, and the optional display name is stripped of control characters and limited to 64 code points. An imported invite creates a `PENDING_TOFU` contact without fetching a bundle or creating a conversation. On first session setup, libsignal validates the bundle signatures before the identity key is stored as `TOFU`; an invalid signature never changes trust state. A later verified identity-key mismatch stores the candidate separately as `pending_identity_key`, transitions to `CHANGED`, and emits a typed blocking event. Session setup is blocked until explicit confirmation. The user can compute a safety number against the pending identity before deciding; plain acceptance promotes it to `TOFU`, while explicit safety-number verification promotes it to `VERIFIED`. The safety-number hash is SHA-256 of libsignal's scannable fingerprint bytes and is retained only for `VERIFIED` contacts. Trust states are `0 = PENDING_TOFU`, `1 = TOFU`, `2 = VERIFIED`, and `3 = CHANGED`.
+
+The in-app scanner accepts only the text encoding `VALENCE-SN:v1:<unpaddedBase64(scannableFingerprintBytes)>`. It parses the prefix and Base64 locally, but never compares raw QR bytes itself. It calls libsignal `ScannableFingerprint.compareTo(byte[])`, which performs version validation and constant-time comparison in the asymmetric local/remote byte order. `Mismatch` and `InvalidFormat` perform no database writes. Only `Match` is committed under the shared per-contact lock, with an expected identity-key guard. `TOFU` and `VERIFIED` contacts update only the expected identity row; `CHANGED` contacts additionally promote the pending identity, delete the stale session, store `VERIFIED`, and resume identity-paused outbox rows in the same transaction.
 
 ---
 
@@ -1347,3 +1349,9 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 - Added `:features:contacts:api` and `:features:contacts:impl`, with the app-owned root navigation shell exposing Chats and Contacts and the shared Add Contact FAB, unread-count badge, scrim, and bottom-bar visibility rules.
 - Added Room schema version 9 with `contact.favorite`, independent from conversation pinning. The directory observes non-blocked contacts reactively and joins optional conversation mute state without requiring a conversation row.
 - Added local message deletion for the conversation timeline. Deletion cascades pending or failed outbox rows, recalculates the last message and timestamp, decrements unread only for unread inbound messages, and leaves Signal sessions and sync state untouched.
+
+## Appendix CG: Android In-App Safety-Number QR Scanning
+
+- Added CameraX 1.7.0 and ZXing 3.5.4 scanning inside `SafetyNumberSheet`, with Show Code and Scan Code modes, permission fallback, torch control, mismatch and invalid-format outcomes, haptic confirmation, and motion feedback.
+- Added a libsignal-backed safety QR verifier that accepts only `VALENCE-SN:v1:<unpaddedBase64>` and uses `ScannableFingerprint.compareTo(byte[])` for bidirectional match validation.
+- Added shared per-contact lock verification for `TOFU`, `VERIFIED`, and `CHANGED` contacts. Match commits the verified trust state and SHA-256 hash atomically; mismatch and invalid payloads perform no database writes.

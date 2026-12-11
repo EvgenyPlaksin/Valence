@@ -44,8 +44,39 @@ data class SafetyNumberUiState(
     val qrPayloadBase64: String? = null,
     val trustState: ContactTrustState? = null,
     val isVerifying: Boolean = false,
+    val selectedTab: SafetyNumberTab = SafetyNumberTab.ShowCode,
+    val cameraPermission: SafetyNumberCameraPermission = SafetyNumberCameraPermission.Unknown,
+    val cameraFailure: SafetyNumberCameraFailure? = null,
+    val torchAvailable: Boolean = false,
+    val torchEnabled: Boolean = false,
+    val scanState: SafetyNumberScanState = SafetyNumberScanState.Active,
     val error: SafetyNumberError? = null,
 )
+
+enum class SafetyNumberTab {
+    ShowCode,
+    ScanCode,
+}
+
+enum class SafetyNumberCameraPermission {
+    Unknown,
+    Granted,
+    Denied,
+}
+
+enum class SafetyNumberCameraFailure {
+    Unavailable,
+}
+
+sealed interface SafetyNumberScanState {
+    data object Active : SafetyNumberScanState
+
+    data object InvalidFormat : SafetyNumberScanState
+
+    data object Mismatch : SafetyNumberScanState
+
+    data object Match : SafetyNumberScanState
+}
 
 enum class ConversationError {
     LoadFailed,
@@ -73,6 +104,28 @@ sealed interface ConversationUiAction {
     data object VerifySafetyNumber : ConversationUiAction
 
     data object AcceptChangedIdentity : ConversationUiAction
+
+    data class SelectSafetyNumberTab(
+        val tab: SafetyNumberTab,
+    ) : ConversationUiAction
+
+    data class CameraPermissionChanged(
+        val granted: Boolean,
+    ) : ConversationUiAction
+
+    data object CameraUnavailable : ConversationUiAction
+
+    data class ScannedSafetyPayload(
+        val payload: String,
+    ) : ConversationUiAction
+
+    data object ScanAgain : ConversationUiAction
+
+    data object ToggleSafetyNumberTorch : ConversationUiAction
+
+    data class TorchAvailabilityChanged(
+        val available: Boolean,
+    ) : ConversationUiAction
 
     data object OpenAddContact : ConversationUiAction
 

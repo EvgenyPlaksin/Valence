@@ -68,6 +68,12 @@ interface LocalContactStore {
         safetyNumberHash: ImmutableBytes,
     ): ContactSafetyNumberVerificationStoreResult = ContactSafetyNumberVerificationStoreResult.UnknownContact
 
+    suspend fun verifySafetyNumber(
+        contactId: ContactId,
+        expectedIdentityKey: ImmutableBytes,
+        safetyNumberHash: ImmutableBytes,
+    ): ContactSafetyNumberVerificationStoreResult = ContactSafetyNumberVerificationStoreResult.UnknownContact
+
     suspend fun updateDeliveryKeyAndResumeOutbox(
         contactId: ContactId,
         deliveryKey: ImmutableBytes,

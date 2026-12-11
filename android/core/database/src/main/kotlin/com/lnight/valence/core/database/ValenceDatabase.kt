@@ -843,6 +843,37 @@ internal class ContactStoreImpl(
             }
         }
 
+    override suspend fun verifySafetyNumber(
+        contactId: ContactId,
+        expectedIdentityKey: ImmutableBytes,
+        safetyNumberHash: ImmutableBytes,
+    ): ContactSafetyNumberVerificationStoreResult =
+        roomDatabase.withTransaction {
+            val contact =
+                dao.getContact(contactId.value)
+                    ?: return@withTransaction ContactSafetyNumberVerificationStoreResult.UnknownContact
+            val trustState = mapper.toContactTrustState(contact.trustState)
+            if (trustState != ContactTrustState.TOFU && trustState != ContactTrustState.VERIFIED) {
+                return@withTransaction ContactSafetyNumberVerificationStoreResult.NotTofu
+            }
+            if (contact.identityKey?.contentEquals(expectedIdentityKey.copyBytes()) != true) {
+                return@withTransaction ContactSafetyNumberVerificationStoreResult.IdentityChanged
+            }
+            val updated =
+                dao.verifyIdentity(
+                    contactId = contactId.value,
+                    expectedIdentityKey = expectedIdentityKey.copyBytes(),
+                    safetyNumberHash = safetyNumberHash.copyBytes(),
+                    tofuState = mapper.toStorageValue(ContactTrustState.TOFU),
+                    verifiedState = mapper.toStorageValue(ContactTrustState.VERIFIED),
+                )
+            if (updated == 1) {
+                ContactSafetyNumberVerificationStoreResult.Verified
+            } else {
+                ContactSafetyNumberVerificationStoreResult.IdentityChanged
+            }
+        }
+
     override suspend fun updateDeliveryKeyAndResumeOutbox(
         contactId: ContactId,
         deliveryKey: ImmutableBytes,
