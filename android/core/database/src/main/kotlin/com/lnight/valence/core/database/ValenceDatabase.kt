@@ -15,6 +15,7 @@ import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageStatus
 import com.lnight.valence.core.model.Outbox
 import com.lnight.valence.core.model.OutboxState
+import com.lnight.valence.core.model.PlaintextControl
 import com.lnight.valence.core.model.ThemeMode
 import com.lnight.valence.core.model.repository.MessageDeletionResult
 import com.lnight.valence.core.model.repository.MessageEnqueueFailure
@@ -22,8 +23,11 @@ import com.lnight.valence.core.model.repository.MessageEnqueueResult
 import com.lnight.valence.core.model.repository.MessageRetryResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+
+private const val DELIVERY_KEY_SIZE_BYTES = 16
 
 interface ValenceDatabase {
     val keyStore: LocalKeyStore
@@ -54,6 +58,8 @@ internal class ValenceDatabaseImpl(
             roomDatabase.keyDao(),
             roomDatabase.registrationIdDao(),
             roomDatabase.accountStateDao(),
+            roomDatabase.contactDao(),
+            roomDatabase.controlOutboxDao(),
         )
     override val preferencesStore: LocalPreferencesStore =
         PreferencesStoreImpl(
@@ -86,6 +92,7 @@ internal class ValenceDatabaseImpl(
         OutboxStoreImpl(
             roomDatabase,
             roomDatabase.outboxDao(),
+            roomDatabase.controlOutboxDao(),
             roomDatabase.contactDao(),
             messageMapper,
             outboxMapper,
@@ -139,6 +146,8 @@ internal class KeyStoreImpl(
     private val dao: KeyDao,
     private val registrationIdDao: RegistrationIdDao,
     private val accountStateDao: AccountStateDao,
+    private val contactDao: ContactDao,
+    private val controlOutboxDao: ControlOutboxDao,
 ) : LocalKeyStore {
     override suspend fun getAccountState(): AccountStateStorage? = accountStateDao.get()?.toStorage()
 
@@ -166,7 +175,14 @@ internal class KeyStoreImpl(
     }
 
     override suspend fun updateRegistrationState(registrationState: RegistrationState) {
-        accountStateDao.updateRegistrationState(registrationState.name)
+        roomDatabase.withTransaction {
+            accountStateDao.updateRegistrationState(registrationState.name)
+            val account = accountStateDao.get()
+            if (registrationState != RegistrationState.Registered) return@withTransaction
+            if (account == null || account.nextDeliveryKeyGeneration != 1L) return@withTransaction
+            if (account.pendingDeliveryKey != null || dao.getDeliveryKey() == null) return@withTransaction
+            accountStateDao.initializeFirstDeliveryKeyGeneration()
+        }
     }
 
     override suspend fun reservePreKeyIds(
@@ -175,22 +191,65 @@ internal class KeyStoreImpl(
     ): PreKeyIdReservation = accountStateDao.reserve(namespace, count)
 
     override suspend fun setPendingDeliveryKey(
-        key: ImmutableBytes?,
-        hash: ImmutableBytes?,
-        createdAtMillis: Long?,
-    ) {
-        accountStateDao.setPendingDeliveryKey(key?.copyBytes(), hash?.copyBytes(), createdAtMillis)
-    }
+        key: ImmutableBytes,
+        hash: ImmutableBytes,
+        createdAtMillis: Long,
+        generation: Long,
+    ): Boolean =
+        accountStateDao.setPendingDeliveryKey(
+            key.copyBytes(),
+            hash.copyBytes(),
+            createdAtMillis,
+            generation,
+        ) == 1
 
-    override suspend fun promotePendingDeliveryKey() {
+    override suspend fun promotePendingDeliveryKeyAndEnqueueNotices(
+        generation: Long,
+        notices: List<ControlOutboxEnqueue>,
+    ): Boolean =
         roomDatabase.withTransaction {
-            val account = accountStateDao.get() ?: return@withTransaction
-            val pending = account.pendingDeliveryKey ?: return@withTransaction
-            val createdAt = account.pendingDeliveryKeyCreatedAt ?: return@withTransaction
+            if (generation == Long.MAX_VALUE) return@withTransaction false
+            val account = accountStateDao.get() ?: return@withTransaction false
+            val pending = account.pendingDeliveryKey ?: return@withTransaction false
+            val createdAt = account.pendingDeliveryKeyCreatedAt ?: return@withTransaction false
+            if (
+                account.pendingDeliveryKeyGeneration != generation ||
+                account.nextDeliveryKeyGeneration != generation
+            ) {
+                return@withTransaction false
+            }
+            if (accountStateDao.completeDeliveryKeyRotation(generation, generation + 1) != 1) {
+                return@withTransaction false
+            }
             dao.insertDeliveryKey(DeliveryKeyEntity(id = 1, keyBytes = pending, createdAtMillis = createdAt))
-            accountStateDao.setPendingDeliveryKey(null, null, null)
+            notices.forEach { notice ->
+                val contact = contactDao.getContact(notice.contactId.value)
+                if (contact != null && contact.blocked == 0) {
+                    val state =
+                        if (contact.trustState == ContactTrustState.CHANGED.ordinal) {
+                            ControlOutboxState.PAUSED_IDENTITY_CHANGED.storageValue
+                        } else {
+                            ControlOutboxState.READY.storageValue
+                        }
+                    controlOutboxDao.insert(
+                        ControlOutboxEntity(
+                            controlId = notice.controlId,
+                            contactId = notice.contactId.value,
+                            controlKind = notice.controlKind,
+                            generation = notice.generation,
+                            payloadBlob = notice.payloadBlob.copyBytes(),
+                            envelopeBlob = null,
+                            state = state,
+                            attemptCount = 0,
+                            nextAttemptAtMillis = notice.nextAttemptAtMillis,
+                            expiresAtMillis = notice.expiresAtMillis,
+                            lastErrorCode = null,
+                        ),
+                    )
+                }
+            }
+            true
         }
-    }
 
     override suspend fun replaceSignedKeyPair(
         signedPreKey: SignedPreKeyStorage,
@@ -290,6 +349,8 @@ internal class KeyStoreImpl(
             pendingDeliveryKey = pendingDeliveryKey?.let(::ImmutableBytes),
             pendingDeliveryKeyHash = pendingDeliveryKeyHash?.let(::ImmutableBytes),
             pendingDeliveryKeyCreatedAtMillis = pendingDeliveryKeyCreatedAt,
+            nextDeliveryKeyGeneration = nextDeliveryKeyGeneration,
+            pendingDeliveryKeyGeneration = pendingDeliveryKeyGeneration,
         )
 
     override suspend fun getIdentityKey(): IdentityKeyStorage? {
@@ -400,9 +461,11 @@ internal class KeyStoreImpl(
                 ).copy(
                     mailboxId = keys.mailboxId,
                     registrationState = RegistrationState.Pending.name,
+                    nextDeliveryKeyGeneration = 2,
                     pendingDeliveryKey = null,
                     pendingDeliveryKeyHash = null,
                     pendingDeliveryKeyCreatedAt = null,
+                    pendingDeliveryKeyGeneration = null,
                 ),
             )
         }
@@ -751,6 +814,47 @@ internal class ContactStoreImpl(
             ContactSessionCommitResult.Committed
         }
 
+    override suspend fun commitControlSessionSetup(
+        contactId: ContactId,
+        session: SignalSessionStorage,
+        identityKey: ImmutableBytes,
+    ): ContactSessionCommitResult =
+        roomDatabase.withTransaction {
+            val contact =
+                dao.getContact(contactId.value) ?: return@withTransaction ContactSessionCommitResult.UnknownContact
+            if (contact.blocked == 1 || mapper.toContactTrustState(contact.trustState) == ContactTrustState.CHANGED) {
+                return@withTransaction ContactSessionCommitResult.Blocked
+            }
+            if (sessionDao.getSession(contactId.value) != null) {
+                return@withTransaction ContactSessionCommitResult.AlreadyEstablished
+            }
+            val pinnedIdentity = contact.identityKey
+            if (pinnedIdentity != null && !pinnedIdentity.contentEquals(identityKey.copyBytes())) {
+                return@withTransaction ContactSessionCommitResult.IdentityChanged
+            }
+            if (pinnedIdentity == null) {
+                val updated =
+                    dao.pinFirstIdentity(
+                        contactId = contactId.value,
+                        identityKey = identityKey.copyBytes(),
+                        trustState = mapper.toStorageValue(ContactTrustState.TOFU),
+                        pendingState = mapper.toStorageValue(ContactTrustState.PENDING_TOFU),
+                    )
+                if (updated != 1) return@withTransaction ContactSessionCommitResult.IdentityChanged
+            }
+            sessionDao.insertSessionNew(
+                SignalSessionEntity(
+                    contactId = session.contactId.value,
+                    recordBlob = session.recordBlob.copyBytes(),
+                    recordIv = session.recordIv.copyBytes(),
+                    recordVersion = session.recordVersion,
+                    updatedAtMillis = session.updatedAtMillis,
+                    sessionRevision = 0,
+                ),
+            )
+            ContactSessionCommitResult.Committed
+        }
+
     override suspend fun recordPendingIdentity(
         contactId: ContactId,
         identityKey: ImmutableBytes,
@@ -786,32 +890,139 @@ internal class ContactStoreImpl(
         safetyNumberHash: ImmutableBytes?,
         nowMillis: Long,
     ): ContactIdentityConfirmationStoreResult =
-        roomDatabase.withTransaction {
-            val contact =
-                dao.getContact(contactId.value)
-                    ?: return@withTransaction ContactIdentityConfirmationStoreResult.UnknownContact
-            if (
-                mapper.toContactTrustState(contact.trustState) != ContactTrustState.CHANGED ||
-                contact.pendingIdentityKey == null
-            ) {
-                return@withTransaction ContactIdentityConfirmationStoreResult.NoPendingIdentity
-            }
-            val updated =
-                dao.promotePendingIdentity(
-                    contactId = contactId.value,
-                    expectedIdentityKey = expectedIdentityKey.copyBytes(),
-                    trustState = mapper.toStorageValue(trustState),
-                    safetyNumberHash = safetyNumberHash?.copyBytes(),
-                    changedState = mapper.toStorageValue(ContactTrustState.CHANGED),
+        confirmPendingIdentityInternal(
+            contactId,
+            expectedIdentityKey,
+            trustState,
+            safetyNumberHash,
+            nowMillis,
+            null,
+        )
+
+    override suspend fun confirmPendingIdentityWithRotationControl(
+        contactId: ContactId,
+        expectedIdentityKey: ImmutableBytes,
+        trustState: ContactTrustState,
+        safetyNumberHash: ImmutableBytes?,
+        nowMillis: Long,
+        replacementControl: ControlOutboxEnqueue?,
+    ): ContactIdentityConfirmationStoreResult =
+        confirmPendingIdentityInternal(
+            contactId,
+            expectedIdentityKey,
+            trustState,
+            safetyNumberHash,
+            nowMillis,
+            replacementControl,
+        )
+
+    private suspend fun confirmPendingIdentityInternal(
+        contactId: ContactId,
+        expectedIdentityKey: ImmutableBytes,
+        trustState: ContactTrustState,
+        safetyNumberHash: ImmutableBytes?,
+        nowMillis: Long,
+        replacementControl: ControlOutboxEnqueue?,
+    ): ContactIdentityConfirmationStoreResult =
+        try {
+            roomDatabase.withTransaction {
+                confirmPendingIdentityInTransaction(
+                    contactId,
+                    expectedIdentityKey,
+                    trustState,
+                    safetyNumberHash,
+                    nowMillis,
+                    replacementControl,
                 )
-            if (updated != 1) {
-                ContactIdentityConfirmationStoreResult.NoPendingIdentity
-            } else {
-                sessionDao.deleteSession(contactId.value)
-                outboxDao.resumeAfterIdentityConfirmation(contactId.value, nowMillis)
-                ContactIdentityConfirmationStoreResult.Confirmed
             }
+        } catch (_: IdentityControlReplacementFailure) {
+            ContactIdentityConfirmationStoreResult.PersistenceFailure
         }
+
+    @Suppress("ReturnCount")
+    private suspend fun confirmPendingIdentityInTransaction(
+        contactId: ContactId,
+        expectedIdentityKey: ImmutableBytes,
+        trustState: ContactTrustState,
+        safetyNumberHash: ImmutableBytes?,
+        nowMillis: Long,
+        replacementControl: ControlOutboxEnqueue?,
+    ): ContactIdentityConfirmationStoreResult {
+        val contact = dao.getContact(contactId.value) ?: return ContactIdentityConfirmationStoreResult.UnknownContact
+        if (!contact.hasPendingIdentityChange()) return ContactIdentityConfirmationStoreResult.NoPendingIdentity
+        val pausedControls = pausedRotationControls(contact, nowMillis)
+        if (pausedControls.isNotEmpty() && !replacementControl.matches(contactId)) {
+            return ContactIdentityConfirmationStoreResult.PersistenceFailure
+        }
+        val updated =
+            dao.promotePendingIdentity(
+                contactId = contactId.value,
+                expectedIdentityKey = expectedIdentityKey.copyBytes(),
+                trustState = mapper.toStorageValue(trustState),
+                safetyNumberHash = safetyNumberHash?.copyBytes(),
+                changedState = mapper.toStorageValue(ContactTrustState.CHANGED),
+            )
+        if (updated != 1) return ContactIdentityConfirmationStoreResult.NoPendingIdentity
+        sessionDao.deleteSession(contactId.value)
+        outboxDao.resumeAfterIdentityConfirmation(contactId.value, nowMillis)
+        if (pausedControls.isNotEmpty()) {
+            replacePausedRotationControls(
+                contact,
+                pausedControls,
+                replacementControl,
+                nowMillis,
+            )
+        }
+        return ContactIdentityConfirmationStoreResult.Confirmed
+    }
+
+    private suspend fun pausedRotationControls(
+        contact: ContactEntity,
+        nowMillis: Long,
+    ): List<ControlOutboxEntity> =
+        if (contact.blocked == 0) {
+            roomDatabase.controlOutboxDao().getPausedRotationControls(contact.contactId, nowMillis)
+        } else {
+            emptyList()
+        }
+
+    private suspend fun replacePausedRotationControls(
+        contact: ContactEntity,
+        pausedControls: List<ControlOutboxEntity>,
+        replacementControl: ControlOutboxEnqueue?,
+        nowMillis: Long,
+    ) {
+        val controlDao = roomDatabase.controlOutboxDao()
+        if (controlDao.deletePausedRotationControls(contact.contactId, nowMillis) != pausedControls.size) {
+            throw IdentityControlReplacementFailure()
+        }
+        val replacement = checkNotNull(replacementControl)
+        if (
+            controlDao.insert(
+                ControlOutboxEntity(
+                    controlId = replacement.controlId,
+                    contactId = replacement.contactId.value,
+                    controlKind = replacement.controlKind,
+                    generation = replacement.generation,
+                    payloadBlob = replacement.payloadBlob.copyBytes(),
+                    envelopeBlob = null,
+                    state = ControlOutboxState.READY.storageValue,
+                    attemptCount = 0,
+                    nextAttemptAtMillis = replacement.nextAttemptAtMillis,
+                    expiresAtMillis = replacement.expiresAtMillis,
+                    lastErrorCode = null,
+                ),
+            ) == -1L
+        ) {
+            throw IdentityControlReplacementFailure()
+        }
+    }
+
+    private fun ContactEntity.hasPendingIdentityChange(): Boolean =
+        mapper.toContactTrustState(trustState) == ContactTrustState.CHANGED && pendingIdentityKey != null
+
+    private fun ControlOutboxEnqueue?.matches(contactId: ContactId): Boolean =
+        this != null && this.contactId == contactId && controlKind == "delivery_key_rotation"
 
     override suspend fun verifyTofuSafetyNumber(
         contactId: ContactId,
@@ -879,6 +1090,7 @@ internal class ContactStoreImpl(
         deliveryKey: ImmutableBytes,
         nowMillis: Long,
         displayNameOverride: String?,
+        acceptedGeneration: Long?,
     ): ContactDeliveryKeyUpdateResult =
         roomDatabase.withTransaction {
             val updated =
@@ -886,13 +1098,14 @@ internal class ContactStoreImpl(
                     contactId.value,
                     deliveryKey.copyBytes(),
                     displayNameOverride,
+                    acceptedGeneration,
                 )
             if (updated == 0) {
                 ContactDeliveryKeyUpdateResult.UnknownContact
             } else {
-                ContactDeliveryKeyUpdateResult.Updated(
-                    outboxDao.resumeDeliveryKeyPausedForContact(contactId.value, nowMillis),
-                )
+                val resumedOutboxCount = outboxDao.resumeDeliveryKeyPausedForContact(contactId.value, nowMillis)
+                roomDatabase.controlOutboxDao().resumeDeliveryKeyPaused(contactId.value, nowMillis)
+                ContactDeliveryKeyUpdateResult.Updated(resumedOutboxCount)
             }
         }
 
@@ -905,6 +1118,7 @@ internal class ContactStoreImpl(
             dao.setBlocked(contactId.value, blocked)
             if (blocked || contact.blocked == 1) {
                 outboxDao.failAndDeleteForContact(contactId.value)
+                roomDatabase.controlOutboxDao().deleteForContact(contactId.value)
             }
             ContactStoreMutationResult.Updated
         }
@@ -1157,6 +1371,9 @@ internal class MessageStoreImpl(
         require(commit.message == null || commit.message.direction == MessageDirection.Inbound) {
             "commitInbound requires an inbound message"
         }
+        require(commit.control == null || commit.message == null) {
+            "Inbound controls cannot create visible messages"
+        }
 
         return roomDatabase.withTransaction {
             val inboundDao = roomDatabase.inboundDao()
@@ -1213,9 +1430,25 @@ internal class MessageStoreImpl(
                 commit.message?.let { roomDatabase.messageDao().getMessage(it.id.value) != null } == true
             val disposition =
                 when {
-                    blocked -> InboundDisposition.Blocked
-                    duplicateMessage -> InboundDisposition.Duplicate
-                    else -> commit.disposition
+                    blocked -> {
+                        InboundDisposition.Blocked
+                    }
+
+                    duplicateMessage -> {
+                        InboundDisposition.Duplicate
+                    }
+
+                    commit.control is PlaintextControl.DeliveryKeyRotation -> {
+                        applyDeliveryKeyRotation(contact, commit.control, commit.committedAtMillis)
+                    }
+
+                    commit.control is PlaintextControl.DeliveryReceipt -> {
+                        InboundDisposition.DeliveryReceipt
+                    }
+
+                    else -> {
+                        commit.disposition
+                    }
                 }
             if (replayingQuarantined) {
                 inboundDao.deleteDisposition(commit.serverSeq)
@@ -1284,6 +1517,62 @@ internal class MessageStoreImpl(
             ) { "Inbound sequence disposition already exists" }
             commit.quarantinedServerSeq?.let { serverSeq -> inboundDao.deleteQuarantine(serverSeq) }
             InboundCommitResult.Committed(disposition, advanceInboundCursor(cursor))
+        }
+    }
+
+    private suspend fun applyDeliveryKeyRotation(
+        contact: ContactEntity,
+        control: PlaintextControl.DeliveryKeyRotation,
+        nowMillis: Long,
+    ): InboundDisposition {
+        val key = decodeDeliveryKey(control.deliveryKey) ?: return InboundDisposition.Rejected
+        try {
+            return when {
+                control.generation < contact.acceptedDeliveryKeyGeneration -> {
+                    InboundDisposition.StaleDeliveryKeyRotation
+                }
+
+                control.generation == contact.acceptedDeliveryKeyGeneration -> {
+                    if (contact.deliveryKey.contentEquals(key)) {
+                        InboundDisposition.DuplicateDeliveryKeyRotation
+                    } else {
+                        InboundDisposition.Rejected
+                    }
+                }
+
+                else -> {
+                    val updated =
+                        roomDatabase.contactDao().applyDeliveryKeyRotation(
+                            contactId = contact.contactId,
+                            deliveryKey = key,
+                            expectedGeneration = contact.acceptedDeliveryKeyGeneration,
+                            generation = control.generation,
+                            changedTrustState = ContactTrustState.CHANGED.ordinal,
+                        )
+                    if (updated != 1) {
+                        InboundDisposition.Rejected
+                    } else {
+                        roomDatabase.outboxDao().resumeDeliveryKeyPausedForContact(contact.contactId, nowMillis)
+                        roomDatabase.controlOutboxDao().resumeDeliveryKeyPaused(contact.contactId, nowMillis)
+                        InboundDisposition.DeliveryKeyRotation
+                    }
+                }
+            }
+        } finally {
+            key.fill(0)
+        }
+    }
+
+    private fun decodeDeliveryKey(encoded: String): ByteArray? {
+        val key =
+            try {
+                Base64.getUrlDecoder().decode(encoded)
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        return key?.takeIf { it.size == DELIVERY_KEY_SIZE_BYTES } ?: run {
+            key?.fill(0)
+            null
         }
     }
 
@@ -1387,9 +1676,14 @@ internal class MessageStoreImpl(
 
 private class MissingOutboxRow : RuntimeException()
 
+private class ControlSealConflict : RuntimeException()
+
+private class IdentityControlReplacementFailure : RuntimeException()
+
 internal class OutboxStoreImpl(
     private val roomDatabase: RoomValenceDatabase,
     private val dao: OutboxDao,
+    private val controlDao: ControlOutboxDao,
     private val contactDao: ContactDao,
     private val messageMapper: MessageEntityMapper,
     private val mapper: OutboxEntityMapper,
@@ -1403,6 +1697,98 @@ internal class OutboxStoreImpl(
     ): StoredOutboxItem? = dao.getDueOutboxItem(messageId.value, nowMillis)?.toStoredOutboxItem()
 
     override suspend fun nextAttemptAt(): Long? = dao.getNextAttemptAt()
+
+    override suspend fun dueControlItems(nowMillis: Long): List<StoredControlOutboxItem> =
+        controlDao.getDue(nowMillis).map { it.toStoredControlOutboxItem() }
+
+    override suspend fun dueControlItem(
+        controlId: String,
+        nowMillis: Long,
+    ): StoredControlOutboxItem? = controlDao.getDue(controlId, nowMillis)?.toStoredControlOutboxItem()
+
+    override suspend fun nextControlAttemptAt(): Long? = controlDao.getNextAttemptAt()
+
+    override suspend fun scheduleControlRetry(
+        controlId: String,
+        attemptCount: Int,
+        nextAttemptAtMillis: Long,
+        lastErrorCode: Int?,
+    ): Boolean = controlDao.scheduleRetry(controlId, attemptCount, nextAttemptAtMillis, lastErrorCode) == 1
+
+    @Suppress("SwallowedException")
+    override suspend fun sealControlOutbound(
+        controlId: String,
+        session: SignalSessionStorage,
+        envelope: ImmutableBytes,
+    ): MessageMutationResult =
+        try {
+            roomDatabase.withTransaction {
+                val control = controlDao.get(controlId) ?: return@withTransaction MessageMutationResult.MissingOutbox
+                if (control.state != ControlOutboxState.READY.storageValue || control.payloadBlob == null) {
+                    return@withTransaction MessageMutationResult.MissingOutbox
+                }
+                val storedSession =
+                    roomDatabase.sessionDao().getSession(session.contactId.value)
+                        ?: return@withTransaction MessageMutationResult.SessionConflict
+                if (storedSession.sessionRevision != session.sessionRevision) {
+                    return@withTransaction MessageMutationResult.SessionConflict
+                }
+                val updated =
+                    roomDatabase.sessionDao().updateSessionIfRevision(
+                        contactId = session.contactId.value,
+                        expectedRevision = session.sessionRevision,
+                        recordBlob = session.recordBlob.copyBytes(),
+                        recordIv = session.recordIv.copyBytes(),
+                        recordVersion = session.recordVersion,
+                        updatedAtMillis = session.updatedAtMillis,
+                    )
+                if (updated != 1 || controlDao.storeEnvelope(controlId, envelope.copyBytes()) != 1) {
+                    throw ControlSealConflict()
+                }
+                MessageMutationResult.Updated
+            }
+        } catch (_: ControlSealConflict) {
+            MessageMutationResult.SessionConflict
+        }
+
+    override suspend fun completeControl(controlId: String): Boolean = controlDao.delete(controlId) == 1
+
+    override suspend fun pausedRotationControls(
+        contactId: ContactId,
+        nowMillis: Long,
+    ): List<StoredControlOutboxItem> =
+        controlDao
+            .getPausedRotationControls(contactId.value, nowMillis)
+            .map { it.toStoredControlOutboxItem() }
+
+    override suspend fun pauseControlForContactAtRevision(
+        contactId: ContactId,
+        deliveryKeyRevision: Long,
+    ): DeliveryKeyPauseResult =
+        roomDatabase.withTransaction {
+            val contact =
+                contactDao.getContact(contactId.value)
+                    ?: return@withTransaction DeliveryKeyPauseResult.RevisionChanged
+            if (contact.deliveryKeyRevision != deliveryKeyRevision) {
+                DeliveryKeyPauseResult.RevisionChanged
+            } else {
+                controlDao.pauseForDeliveryKey(contactId.value)
+                DeliveryKeyPauseResult.Paused
+            }
+        }
+
+    override suspend fun pauseControlsForIdentityChange(contactId: ContactId): Int =
+        controlDao.pauseForIdentityChange(contactId.value)
+
+    override suspend fun resumeControlDeliveryKeyPausedForContact(
+        contactId: ContactId,
+        nowMillis: Long,
+    ): Int = controlDao.resumeDeliveryKeyPaused(contactId.value, nowMillis)
+
+    override suspend fun failExpiredControls(nowMillis: Long): Int = controlDao.deleteExpired(nowMillis)
+
+    override suspend fun deleteControlsForContact(contactId: ContactId): Int =
+        controlDao.deleteForContact(contactId.value)
 
     override suspend fun pauseForContactAtRevision(
         contactId: ContactId,
@@ -1465,6 +1851,24 @@ internal class OutboxStoreImpl(
             envelope = envelopeBlob?.let(::ImmutableBytes),
         )
     }
+
+    private fun ControlOutboxEntity.toStoredControlOutboxItem(): StoredControlOutboxItem =
+        StoredControlOutboxItem(
+            control =
+                ControlOutboxStorage(
+                    controlId = controlId,
+                    contactId = ContactId(contactId),
+                    controlKind = controlKind,
+                    generation = generation,
+                    payloadBlob = payloadBlob?.let(::ImmutableBytes),
+                    envelopeBlob = envelopeBlob?.let(::ImmutableBytes),
+                    state = ControlOutboxState.entries.first { it.storageValue == state },
+                    attemptCount = attemptCount,
+                    nextAttemptAtMillis = nextAttemptAtMillis,
+                    expiresAtMillis = expiresAtMillis,
+                    lastErrorCode = lastErrorCode,
+                ),
+        )
 
     @Suppress("SwallowedException")
     override suspend fun failMessage(messageId: MessageId): Boolean =

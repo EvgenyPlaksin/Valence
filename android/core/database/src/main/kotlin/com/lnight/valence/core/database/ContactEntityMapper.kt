@@ -29,6 +29,7 @@ internal class ContactEntityMapper
                 deliveryKeyRevision = entity.deliveryKeyRevision,
                 trustState = toContactTrustState(entity.trustState),
                 blocked = entity.blocked != 0,
+                acceptedDeliveryKeyGeneration = entity.acceptedDeliveryKeyGeneration,
             )
 
         fun toEntity(
@@ -45,6 +46,7 @@ internal class ContactEntityMapper
                 trustState = toStorageValue(keys.trustState),
                 safetyNumberHash = keys.safetyNumberHash?.copyBytes(),
                 createdAtMillis = domain.createdAtMillis,
+                acceptedDeliveryKeyGeneration = keys.acceptedDeliveryKeyGeneration,
                 blocked = if (domain.blocked) 1 else 0,
             )
 

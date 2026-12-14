@@ -17,6 +17,7 @@ import com.lnight.valence.core.database.AccountStateStorage
 import com.lnight.valence.core.database.ContactDeliveryKeyUpdateResult
 import com.lnight.valence.core.database.ContactKeyStorage
 import com.lnight.valence.core.database.ContactSecurityStorage
+import com.lnight.valence.core.database.ControlOutboxEnqueue
 import com.lnight.valence.core.database.DatabaseOpenResult
 import com.lnight.valence.core.database.DeliveryKeyStorage
 import com.lnight.valence.core.database.IdentityKeyStorage
@@ -47,11 +48,17 @@ import com.lnight.valence.core.database.ValenceDatabaseProvider
 import com.lnight.valence.core.model.AppPreferences
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
+import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.Conversation
 import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageId
+import com.lnight.valence.core.model.Plaintext
+import com.lnight.valence.core.model.PlaintextCodec
+import com.lnight.valence.core.model.PlaintextCodecResult
+import com.lnight.valence.core.model.PlaintextControl
 import com.lnight.valence.core.model.auth.AuthOperationResult
+import com.lnight.valence.core.model.repository.OutboundWorkScheduler
 import com.lnight.valence.core.network.http.AnonymousAuthApi
 import com.lnight.valence.core.network.http.AuthenticatedTokenProvider
 import com.lnight.valence.core.network.http.KeyManagementApi
@@ -72,6 +79,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Provider
 import kotlin.coroutines.CoroutineContext
@@ -122,16 +130,51 @@ class AuthRepositoryImplTest {
             assertArrayEquals(ByteArray(32) { 9 }, keyApi.updatedHash)
         }
 
+    @Test
+    fun `rotation notices are queued only for nonblocked contacts`() =
+        runBlocking {
+            val localKeyStore = RotationKeyStore()
+            val keyApi =
+                RotationKeyManagementApi().apply {
+                    nextResult = NetworkResult.Success(Unit, 204)
+                }
+            val active = contactSecurity("active", blocked = false)
+            val blocked = contactSecurity("blocked", blocked = true)
+            val repository =
+                repository(
+                    localKeyStore = localKeyStore,
+                    deliveryKeyGenerator = rotationGenerator(),
+                    keyManagementApi = keyApi,
+                    contacts = listOf(active, blocked),
+                )
+
+            assertEquals(AuthOperationResult.Completed, repository.rotateDeliveryKey())
+
+            assertEquals(listOf("active"), localKeyStore.enqueuedNotices.map { it.contactId.value })
+            assertEquals(2L, localKeyStore.enqueuedNotices.single().generation)
+        }
+
     private fun repository(
         localKeyStore: RotationKeyStore,
         deliveryKeyGenerator: DeliveryKeyGenerator,
         keyManagementApi: RotationKeyManagementApi,
+        contacts: List<ContactSecurityStorage> = emptyList(),
     ): AuthRepositoryImpl {
+        val contactStore =
+            Proxy.newProxyInstance(
+                LocalContactStore::class.java.classLoader,
+                arrayOf(LocalContactStore::class.java),
+            ) { _, method, _ ->
+                when (method.name) {
+                    "getAllSecurity" -> contacts
+                    else -> throw UnsupportedOperationException(method.name)
+                }
+            } as LocalContactStore
         val database =
             object : ValenceDatabase {
                 override val keyStore: LocalKeyStore = localKeyStore
                 override val sessionStore: LocalSessionStore = UnusedSessionStore
-                override val contactStore: LocalContactStore = UnusedContactStore
+                override val contactStore: LocalContactStore = contactStore
                 override val conversationStore: LocalConversationStore = UnusedConversationStore
                 override val messageStore: LocalMessageStore = UnusedMessageStore
                 override val inboundStore = NoOpInboundStore
@@ -176,10 +219,60 @@ class AuthRepositoryImplTest {
             anonymousAuthApi = UnusedAnonymousAuthApi,
             senderCertificateApi = Provider { UnusedSenderCertificateApi },
             keyManagementApi = Provider { keyManagementApi },
+            plaintextCodec =
+                object : PlaintextCodec {
+                    override fun encode(plaintext: Plaintext): PlaintextCodecResult<ByteArray> = error("unused")
+
+                    override fun encodeControl(
+                        control: PlaintextControl,
+                        messageId: MessageId,
+                        sentAtMillis: Long,
+                    ): PlaintextCodecResult<ByteArray> = PlaintextCodecResult.Success(byteArrayOf(1))
+
+                    override fun decode(
+                        bytes: ByteArray,
+                    ): PlaintextCodecResult<com.lnight.valence.core.model.DecodedPlaintext> = error("unused")
+                },
+            outboundWorkScheduler =
+                object : OutboundWorkScheduler {
+                    override fun scheduleNow() = Unit
+
+                    override fun scheduleAt(epochMillis: Long) = Unit
+                },
             dispatchers = TestDispatchers,
             clock = FixedClock,
         )
     }
+
+    private fun rotationGenerator(): DeliveryKeyGenerator =
+        object : DeliveryKeyGenerator {
+            override fun generate(): CryptoResult<GeneratedDeliveryKey> =
+                CryptoResult.Success(
+                    GeneratedDeliveryKey(CryptoBytes(byteArrayOf(1, 2, 3)), CryptoBytes(ByteArray(32) { 9 })),
+                )
+
+            override fun hash(key: ByteArray): CryptoResult<CryptoBytes> =
+                CryptoResult.Success(CryptoBytes(ByteArray(32) { 9 }))
+
+            override fun verify(
+                key: ByteArray,
+                expectedSha256: ByteArray,
+            ): Boolean = true
+        }
+
+    private fun contactSecurity(
+        id: String,
+        blocked: Boolean,
+    ): ContactSecurityStorage =
+        ContactSecurityStorage(
+            contactId = ContactId(id),
+            mailboxId = "mbx_$id",
+            identityKey = null,
+            pendingIdentityKey = null,
+            deliveryKey = ImmutableBytes(ByteArray(16)),
+            trustState = ContactTrustState.PENDING_TOFU,
+            blocked = blocked,
+        )
 
     private class RotationKeyManagementApi : KeyManagementApi {
         var nextResult: NetworkResult<Unit> = NetworkResult.TransportFailure
@@ -206,6 +299,7 @@ class AuthRepositoryImplTest {
     }
 
     private class RotationKeyStore : LocalKeyStore {
+        var enqueuedNotices: List<ControlOutboxEnqueue> = emptyList()
         var accountState =
             AccountStateStorage(
                 mailboxId = "mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -216,6 +310,7 @@ class AuthRepositoryImplTest {
                 pendingDeliveryKey = null,
                 pendingDeliveryKeyHash = null,
                 pendingDeliveryKeyCreatedAtMillis = null,
+                nextDeliveryKeyGeneration = 2,
             )
         var activeDeliveryKey: DeliveryKeyStorage? = null
 
@@ -234,19 +329,26 @@ class AuthRepositoryImplTest {
         ): PreKeyIdReservation = error("unused")
 
         override suspend fun setPendingDeliveryKey(
-            key: ImmutableBytes?,
-            hash: ImmutableBytes?,
-            createdAtMillis: Long?,
-        ) {
+            key: ImmutableBytes,
+            hash: ImmutableBytes,
+            createdAtMillis: Long,
+            generation: Long,
+        ): Boolean {
             accountState =
                 requireNotNull(accountState).copy(
                     pendingDeliveryKey = key,
                     pendingDeliveryKeyHash = hash,
                     pendingDeliveryKeyCreatedAtMillis = createdAtMillis,
+                    pendingDeliveryKeyGeneration = generation,
                 )
+            return true
         }
 
-        override suspend fun promotePendingDeliveryKey() {
+        override suspend fun promotePendingDeliveryKeyAndEnqueueNotices(
+            generation: Long,
+            notices: List<ControlOutboxEnqueue>,
+        ): Boolean {
+            enqueuedNotices = notices
             val account = requireNotNull(accountState)
             activeDeliveryKey =
                 DeliveryKeyStorage(
@@ -258,7 +360,10 @@ class AuthRepositoryImplTest {
                     pendingDeliveryKey = null,
                     pendingDeliveryKeyHash = null,
                     pendingDeliveryKeyCreatedAtMillis = null,
+                    pendingDeliveryKeyGeneration = null,
+                    nextDeliveryKeyGeneration = generation + 1,
                 )
+            return true
         }
 
         override suspend fun getIdentityKey(): IdentityKeyStorage? = null
@@ -436,7 +541,7 @@ class AuthRepositoryImplTest {
 
         override suspend fun getSecurityByMailboxId(mailboxId: String): ContactSecurityStorage? = error("unused")
 
-        override suspend fun getAllSecurity(): List<ContactSecurityStorage> = error("unused")
+        override suspend fun getAllSecurity(): List<ContactSecurityStorage> = emptyList()
 
         override suspend fun getSecurityByContactId(contactId: ContactId): ContactSecurityStorage? = error("unused")
 
@@ -475,6 +580,7 @@ class AuthRepositoryImplTest {
             deliveryKey: ImmutableBytes,
             nowMillis: Long,
             displayNameOverride: String?,
+            acceptedGeneration: Long?,
         ): ContactDeliveryKeyUpdateResult = error("unused")
     }
 

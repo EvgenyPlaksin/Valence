@@ -3,7 +3,13 @@ package com.lnight.valence.core.model
 interface PlaintextCodec {
     fun encode(plaintext: Plaintext): PlaintextCodecResult<ByteArray>
 
-    fun decode(bytes: ByteArray): PlaintextCodecResult<Plaintext>
+    fun encodeControl(
+        control: PlaintextControl,
+        messageId: MessageId,
+        sentAtMillis: Long,
+    ): PlaintextCodecResult<ByteArray>
+
+    fun decode(bytes: ByteArray): PlaintextCodecResult<DecodedPlaintext>
 }
 
 sealed interface PlaintextCodecResult<out T> {

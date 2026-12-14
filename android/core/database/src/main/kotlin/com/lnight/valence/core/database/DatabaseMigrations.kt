@@ -236,3 +236,54 @@ internal val MIGRATION_8_9 =
             db.execSQL("ALTER TABLE contact ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0")
         }
     }
+
+internal val MIGRATION_9_10 =
+    object : Migration(9, 10) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE account_state ADD COLUMN next_delivery_key_generation INTEGER NOT NULL DEFAULT 1")
+            db.execSQL("ALTER TABLE account_state ADD COLUMN pending_delivery_key_generation INTEGER")
+            db.execSQL(
+                """
+                UPDATE account_state
+                SET next_delivery_key_generation = 2
+                WHERE registration_state = 'Registered'
+                    AND EXISTS (SELECT 1 FROM delivery_key WHERE delivery_key.id = 1)
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "ALTER TABLE contact ADD COLUMN accepted_delivery_key_generation INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS control_outbox (
+                    control_id TEXT NOT NULL,
+                    contact_id TEXT NOT NULL,
+                    control_kind TEXT NOT NULL,
+                    generation INTEGER NOT NULL,
+                    payload_blob BLOB,
+                    envelope_blob BLOB,
+                    state INTEGER NOT NULL DEFAULT 0,
+                    attempt_count INTEGER NOT NULL DEFAULT 0,
+                    next_attempt_at INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    last_error INTEGER,
+                    PRIMARY KEY(control_id),
+                    FOREIGN KEY(contact_id) REFERENCES contact(contact_id)
+                        ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS idx_control_outbox_due ON control_outbox (state, next_attempt_at)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_control_outbox_contact_id ON control_outbox (contact_id)",
+            )
+            db.execSQL(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS index_control_outbox_contact_id_control_kind_generation
+                ON control_outbox (contact_id, control_kind, generation)
+                """.trimIndent(),
+            )
+        }
+    }

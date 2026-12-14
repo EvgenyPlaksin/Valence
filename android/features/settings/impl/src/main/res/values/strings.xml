@@ -46,14 +46,14 @@
     <string name="settings_unlock_description">Authenticate to continue using Valence</string>
     <string name="settings_unlock_device_credentials">Use your device screen lock to unlock Valence</string>
     <string name="settings_rotate_title">Rotate Delivery Key</string>
-    <string name="settings_rotate_explainer">Your delivery key lets contacts drop encrypted messages in your inbox. Rotate it if spam starts arriving. Until encrypted key updates arrive in v1.1, your contacts must re-import your new invite to message you.</string>
+    <string name="settings_rotate_explainer">The server switches to the new key immediately. Encrypted notices are sent to active contacts in the background; offline contacts can receive them for up to 30 days. Blocked contacts are excluded and cannot deliver messages while blocked.</string>
     <string name="settings_rotate_button">Rotate Key</string>
     <string name="settings_rotate_confirm_title">Rotate delivery key?</string>
-    <string name="settings_rotate_confirm_body">Your old invite will stop working. Until v1.1, every contact must re-import your new invite before they can message you. Continue?</string>
+    <string name="settings_rotate_confirm_body">The server switches to the new key immediately. Encrypted notices are queued for active contacts and retry for up to 30 days when they are offline. Blocked contacts are excluded. Continue?</string>
     <string name="settings_rotate_confirm">Rotate Key</string>
     <string name="settings_rotate_cancel">Cancel</string>
     <string name="settings_rotating">Rotating…</string>
-    <string name="settings_rotate_success">Delivery key rotated. Share your new invite with every contact.</string>
+    <string name="settings_rotate_success">Delivery key switched. Encrypted notices are queued for active contacts and retry for up to 30 days. Blocked contacts are excluded.</string>
     <string name="settings_rotate_failed">Delivery key could not be rotated. Try again.</string>
     <string name="settings_encryption_status">Encryption Status</string>
     <string name="settings_encryption_active">PQXDH + SPQR Active</string>

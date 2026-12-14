@@ -34,7 +34,7 @@ class OwnInviteRepositoryImplTest {
             val result = repository().getOwnInvite("  ")
 
             assertTrue(
-                (result as OwnInviteResult.Available).invite.endsWith("d=AAAAAAAAAAAAAAAAAAAAAA"),
+                (result as OwnInviteResult.Available).invite.endsWith("d=AAAAAAAAAAAAAAAAAAAAAA&g=1"),
             )
         }
 
@@ -65,6 +65,7 @@ class OwnInviteRepositoryImplTest {
                             pendingDeliveryKey = null,
                             pendingDeliveryKeyHash = null,
                             pendingDeliveryKeyCreatedAtMillis = null,
+                            nextDeliveryKeyGeneration = 2,
                         )
                     }
 

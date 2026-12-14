@@ -52,6 +52,7 @@ data class ContactKeyStorage(
     val safetyNumberHash: ImmutableBytes?,
     val pendingIdentityKey: ImmutableBytes? = null,
     val trustState: ContactTrustState = ContactTrustState.PENDING_TOFU,
+    val acceptedDeliveryKeyGeneration: Long = 0,
 )
 
 data class DeliveryKeyStorage(

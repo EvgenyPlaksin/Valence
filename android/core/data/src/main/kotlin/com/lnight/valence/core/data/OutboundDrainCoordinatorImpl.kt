@@ -6,10 +6,12 @@ import com.lnight.valence.core.crypto.CryptoResult
 import com.lnight.valence.core.crypto.MailboxUuidMapper
 import com.lnight.valence.core.crypto.SealedSender
 import com.lnight.valence.core.database.ContactSecurityStorage
+import com.lnight.valence.core.database.ControlOutboxStorage
 import com.lnight.valence.core.database.DatabaseOpenResult
 import com.lnight.valence.core.database.DeliveryKeyPauseResult
 import com.lnight.valence.core.database.ImmutableBytes
 import com.lnight.valence.core.database.MessageMutationResult
+import com.lnight.valence.core.database.StoredControlOutboxItem
 import com.lnight.valence.core.database.StoredOutboxItem
 import com.lnight.valence.core.database.ValenceDatabase
 import com.lnight.valence.core.database.ValenceDatabaseProvider
@@ -38,16 +40,18 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
+import javax.inject.Provider
 import javax.inject.Singleton
 import kotlin.random.Random
 
 @Singleton
+@Suppress("LargeClass")
 internal class OutboundDrainCoordinatorImpl
     @Inject
     constructor(
         private val databaseProvider: ValenceDatabaseProvider,
         private val anonymousDeliveryApi: AnonymousDeliveryApi,
-        private val sessionRepository: SessionRepository,
+        private val sessionRepository: Provider<SessionRepository>,
         private val authRepository: AuthRepository,
         private val operationFactory: SignalStateOperationFactory,
         private val sealedSender: SealedSender,
@@ -68,9 +72,17 @@ internal class OutboundDrainCoordinatorImpl
                 val nowMillis = clock.nowMillis()
                 val database = openDatabase()
                 database.outboxStore.failExpired(nowMillis)
+                database.outboxStore.failExpiredControls(nowMillis)
                 val dueItems = database.outboxStore.dueItems(nowMillis)
                 dueItems.forEach { dispatch(it.contactId, it.outbox.messageId) }
-                database.outboxStore.nextAttemptAt()?.let { nextAttemptAt ->
+                database.outboxStore
+                    .dueControlItems(
+                        nowMillis,
+                    ).forEach { dispatchControl(it.control.contactId, it.control.controlId) }
+                listOfNotNull(
+                    database.outboxStore.nextAttemptAt(),
+                    database.outboxStore.nextControlAttemptAt(),
+                ).minOrNull()?.let { nextAttemptAt ->
                     val scheduleAt =
                         if (nextAttemptAt <= clock.nowMillis()) {
                             safeAdd(clock.nowMillis(), DUE_RECHECK_DELAY_MILLIS)
@@ -81,6 +93,333 @@ internal class OutboundDrainCoordinatorImpl
                     scheduleAt
                 }
             }
+
+        @Suppress("ReturnCount")
+        private suspend fun dispatchControl(
+            contactId: ContactId,
+            controlId: String,
+        ) {
+            val database = openDatabase()
+            val initial = database.outboxStore.dueControlItem(controlId, clock.nowMillis()) ?: return
+            val contact = database.contactStore.getSecurityByContactId(contactId) ?: return
+            if (contact.blocked) {
+                database.outboxStore.deleteControlsForContact(contactId)
+                return
+            }
+            if (initial.control.envelopeBlob == null) {
+                when (val session = sessionRepository.get().ensureControlSession(contactId)) {
+                    SessionSetupResult.Established,
+                    SessionSetupResult.AlreadyEstablished,
+                    -> {}
+
+                    SessionSetupResult.Blocked,
+                    SessionSetupResult.IdentityChanged,
+                    -> {
+                        database.outboxStore.pauseControlsForIdentityChange(contactId)
+                        return
+                    }
+
+                    SessionSetupResult.StaleDeliveryKey -> {
+                        pauseControlForStaleDeliveryKey(database, contact)
+                        return
+                    }
+
+                    SessionSetupResult.ContactBlocked -> {
+                        database.outboxStore.deleteControlsForContact(contactId)
+                        return
+                    }
+
+                    is SessionSetupResult.RateLimited -> {
+                        retryControl(database, initial, HTTP_TOO_MANY_REQUESTS, session.retryAfterSeconds)
+                        return
+                    }
+
+                    SessionSetupResult.UnknownContact -> {
+                        database.outboxStore.deleteControlsForContact(contactId)
+                        return
+                    }
+
+                    SessionSetupResult.AccountUnavailable,
+                    SessionSetupResult.InvalidBundle,
+                    SessionSetupResult.CryptographicFailure,
+                    SessionSetupResult.PersistenceFailure,
+                    SessionSetupResult.NetworkFailure,
+                    -> {
+                        retryControl(database, initial, HTTP_BAD_GATEWAY, null)
+                        return
+                    }
+                }
+            }
+            contactOperations.withContactLock(contactId) {
+                dispatchControlLocked(database, contactId, controlId)
+            }
+        }
+
+        @Suppress("ReturnCount")
+        private suspend fun dispatchControlLocked(
+            database: ValenceDatabase,
+            contactId: ContactId,
+            controlId: String,
+        ) {
+            val nowMillis = clock.nowMillis()
+            val item = database.outboxStore.dueControlItem(controlId, nowMillis) ?: return
+            if (item.control.expiresAtMillis <= nowMillis) {
+                database.outboxStore.completeControl(controlId)
+                return
+            }
+            val contact = database.contactStore.getSecurityByContactId(contactId) ?: return
+            if (contact.blocked) {
+                database.outboxStore.deleteControlsForContact(contactId)
+                return
+            }
+            if (contact.trustState == ContactTrustState.CHANGED) {
+                database.outboxStore.pauseControlsForIdentityChange(contactId)
+                return
+            }
+            val envelope =
+                item.control.envelopeBlob?.copyBytes()
+                    ?: sealControl(database, item, contact)
+                    ?: return
+            val currentContact =
+                database.contactStore.getSecurityByContactId(contactId) ?: run {
+                    envelope.fill(0)
+                    return
+                }
+            if (currentContact.blocked) {
+                envelope.fill(0)
+                database.outboxStore.deleteControlsForContact(contactId)
+                return
+            }
+            if (currentContact.trustState == ContactTrustState.CHANGED) {
+                envelope.fill(0)
+                database.outboxStore.pauseControlsForIdentityChange(contactId)
+                return
+            }
+            sendControlEnvelope(database, item, currentContact, envelope)
+        }
+
+        @Suppress("ReturnCount")
+        private suspend fun sealControl(
+            database: ValenceDatabase,
+            item: StoredControlOutboxItem,
+            contact: ContactSecurityStorage,
+        ): ByteArray? {
+            val nowMillis = clock.nowMillis()
+            if (item.control.expiresAtMillis <= nowMillis) {
+                database.outboxStore.completeControl(item.control.controlId)
+                return null
+            }
+            val payload = item.control.payloadBlob?.copyBytes() ?: return null
+            return try {
+                val mailboxId = MailboxId(contact.mailboxId)
+                val operation = openControlSession(database, item, mailboxId) ?: return null
+                try {
+                    sealControlWithSession(database, item, mailboxId, operation, payload, nowMillis)
+                } finally {
+                    operation.close()
+                }
+            } finally {
+                payload.fill(0)
+            }
+        }
+
+        @Suppress("ReturnCount")
+        private suspend fun openControlSession(
+            database: ValenceDatabase,
+            item: StoredControlOutboxItem,
+            mailboxId: MailboxId,
+        ): SignalStateOperation? {
+            val remoteUuid = mailboxUuidMapper.toUuid(mailboxId)?.toString()
+            if (remoteUuid == null) {
+                retryControl(database, item, HTTP_BAD_GATEWAY, null)
+                return null
+            }
+            val operation =
+                when (val opened = operationFactory.openForContact(mailboxId)) {
+                    is SignalStateOperationResult.Opened -> {
+                        opened.operation
+                    }
+
+                    is SignalStateOperationResult.Failed -> {
+                        retryControl(database, item, HTTP_BAD_GATEWAY, null)
+                        return null
+                    }
+                }
+            if (operation.stateStore.getSession(remoteUuid) == null) {
+                operation.close()
+                retryControl(database, item, HTTP_BAD_GATEWAY, null)
+                return null
+            }
+            return operation
+        }
+
+        @Suppress("ReturnCount")
+        private suspend fun sealControlWithSession(
+            database: ValenceDatabase,
+            item: StoredControlOutboxItem,
+            mailboxId: MailboxId,
+            operation: SignalStateOperation,
+            payload: ByteArray,
+            nowMillis: Long,
+        ): ByteArray? {
+            val localMailboxId = operation.localMailboxId ?: return null
+            val certificate =
+                senderCertificate(database) ?: run {
+                    retryControl(database, item, HTTP_BAD_GATEWAY, null)
+                    return null
+                }
+            return try {
+                when (
+                    val sealed =
+                        withContext(dispatchers.default) {
+                            sealedSender.seal(
+                                stateStore = operation.stateStore,
+                                localMailboxId = localMailboxId,
+                                remoteMailboxId = mailboxId,
+                                senderCertificate = certificate,
+                                plaintext = payload,
+                            )
+                        }
+                ) {
+                    is CryptoResult.Failure -> {
+                        retryControl(database, item, HTTP_BAD_GATEWAY, null)
+                        null
+                    }
+
+                    is CryptoResult.Success -> {
+                        persistSealedControl(database, item, operation, sealed.value, nowMillis)
+                    }
+                }
+            } finally {
+                certificate.fill(0)
+            }
+        }
+
+        private suspend fun persistSealedControl(
+            database: ValenceDatabase,
+            item: StoredControlOutboxItem,
+            operation: SignalStateOperation,
+            envelope: ByteArray,
+            nowMillis: Long,
+        ): ByteArray? =
+            try {
+                when (operation.sealControlOutbound(item.control.controlId, envelope, nowMillis)) {
+                    SignalStateCommitResult.Committed -> {
+                        envelope.copyOf()
+                    }
+
+                    SignalStateCommitResult.IdentityChanged -> {
+                        database.outboxStore.pauseControlsForIdentityChange(item.control.contactId)
+                        null
+                    }
+
+                    SignalStateCommitResult.MissingOutbox,
+                    SignalStateCommitResult.MissingMessage,
+                    SignalStateCommitResult.Duplicate,
+                    -> {
+                        null
+                    }
+
+                    SignalStateCommitResult.KeyMaterialUnavailable,
+                    SignalStateCommitResult.NotBlocked,
+                    SignalStateCommitResult.SessionConflict,
+                    -> {
+                        retryControl(database, item, HTTP_BAD_GATEWAY, null)
+                        null
+                    }
+                }
+            } finally {
+                envelope.fill(0)
+            }
+
+        private suspend fun sendControlEnvelope(
+            database: ValenceDatabase,
+            item: StoredControlOutboxItem,
+            contact: ContactSecurityStorage,
+            envelope: ByteArray,
+        ) {
+            val deliveryKey = contact.deliveryKey.copyBytes()
+            val sendResult =
+                try {
+                    anonymousDeliveryApi.send(
+                        mailboxId = contact.mailboxId,
+                        deliveryKey = deliveryKey,
+                        envelope = envelope,
+                    )
+                } finally {
+                    deliveryKey.fill(0)
+                    envelope.fill(0)
+                }
+            when (sendResult) {
+                is AnonymousSendResult.Accepted -> {
+                    database.outboxStore.completeControl(item.control.controlId)
+                }
+
+                AnonymousSendResult.Unauthorized -> {
+                    pauseControlForStaleDeliveryKey(database, contact)
+                }
+
+                is AnonymousSendResult.RateLimited -> {
+                    retryControl(database, item, HTTP_TOO_MANY_REQUESTS, sendResult.retryAfterSeconds)
+                }
+
+                is AnonymousSendResult.PermanentFailure -> {
+                    database.outboxStore.completeControl(item.control.controlId)
+                }
+
+                is AnonymousSendResult.TransientFailure -> {
+                    retryControl(database, item, sendResult.statusCode ?: HTTP_BAD_GATEWAY, null)
+                }
+
+                AnonymousSendResult.TransportFailure -> {
+                    retryControl(database, item, ERROR_TRANSPORT, null)
+                }
+
+                AnonymousSendResult.InvalidResponse -> {
+                    retryControl(database, item, HTTP_BAD_GATEWAY, null)
+                }
+            }
+        }
+
+        private suspend fun pauseControlForStaleDeliveryKey(
+            database: ValenceDatabase,
+            contact: ContactSecurityStorage,
+        ) {
+            when (
+                database.outboxStore.pauseControlForContactAtRevision(
+                    contact.contactId,
+                    contact.deliveryKeyRevision,
+                )
+            ) {
+                DeliveryKeyPauseResult.Paused -> Unit
+                DeliveryKeyPauseResult.RevisionChanged -> workScheduler.scheduleNow()
+            }
+        }
+
+        private suspend fun retryControl(
+            database: ValenceDatabase,
+            item: StoredControlOutboxItem,
+            errorCode: Int,
+            retryAfterSeconds: Long?,
+        ) {
+            val nowMillis = clock.nowMillis()
+            if (nowMillis >= item.control.expiresAtMillis) {
+                database.outboxStore.completeControl(item.control.controlId)
+                return
+            }
+            val attemptCount = item.control.attemptCount + 1
+            val nextAttemptAt =
+                minOf(
+                    safeAdd(nowMillis, retryPolicy.delayMillis(attemptCount, retryAfterSeconds)),
+                    item.control.expiresAtMillis,
+                )
+            database.outboxStore.scheduleControlRetry(
+                item.control.controlId,
+                attemptCount,
+                nextAttemptAt,
+                errorCode.coerceIn(0, MAX_ERROR_CODE),
+            )
+        }
 
         @Suppress("ReturnCount")
         private suspend fun dispatch(
@@ -94,7 +433,7 @@ internal class OutboundDrainCoordinatorImpl
                 return
             }
             if (initial.envelope == null) {
-                when (val session = sessionRepository.ensureSession(contactId)) {
+                when (val session = sessionRepository.get().ensureSession(contactId)) {
                     SessionSetupResult.Established,
                     SessionSetupResult.AlreadyEstablished,
                     -> {}

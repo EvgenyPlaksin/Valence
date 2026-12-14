@@ -31,6 +31,12 @@ import com.lnight.valence.core.model.ContactIdentityChangedEvent
 import com.lnight.valence.core.model.ContactSafetyNumberResult
 import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.MailboxId
+import com.lnight.valence.core.model.MessageId
+import com.lnight.valence.core.model.Plaintext
+import com.lnight.valence.core.model.PlaintextCodec
+import com.lnight.valence.core.model.PlaintextCodecFailure
+import com.lnight.valence.core.model.PlaintextCodecResult
+import com.lnight.valence.core.model.PlaintextControl
 import com.lnight.valence.core.model.SessionSetupResult
 import com.lnight.valence.core.model.repository.OutboundWorkScheduler
 import com.lnight.valence.core.network.http.NetworkPreKey
@@ -318,6 +324,20 @@ class SessionRepositoryImplTest {
                 quarantineReplayer =
                     object : InboundQuarantineReplayer {
                         override suspend fun replayForMailbox(mailboxId: String) = Unit
+                    },
+                plaintextCodec =
+                    object : PlaintextCodec {
+                        override fun encode(plaintext: Plaintext) =
+                            PlaintextCodecResult.Failure(PlaintextCodecFailure.InvalidPayload)
+
+                        override fun encodeControl(
+                            control: PlaintextControl,
+                            messageId: MessageId,
+                            sentAtMillis: Long,
+                        ) = PlaintextCodecResult.Failure(PlaintextCodecFailure.InvalidPayload)
+
+                        override fun decode(bytes: ByteArray) =
+                            PlaintextCodecResult.Failure(PlaintextCodecFailure.InvalidPayload)
                     },
             )
         return Harness(repository, operationFactory) { fetchCount }

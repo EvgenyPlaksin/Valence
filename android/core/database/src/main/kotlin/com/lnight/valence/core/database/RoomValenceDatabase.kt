@@ -17,6 +17,7 @@ import androidx.room.TypeConverters
         ConversationEntity::class,
         MessageEntity::class,
         OutboxEntity::class,
+        ControlOutboxEntity::class,
         SyncCursorEntity::class,
         InboundDispositionEntity::class,
         QuarantinedInboundEntity::class,
@@ -24,13 +25,14 @@ import androidx.room.TypeConverters
         AccountStateEntity::class,
         UserPreferencesEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 @TypeConverters(
     IdentifierTypeConverters::class,
     EnumTypeConverters::class,
 )
+@Suppress("TooManyFunctions")
 internal abstract class RoomValenceDatabase : RoomDatabase() {
     abstract fun keyDao(): KeyDao
 
@@ -43,6 +45,8 @@ internal abstract class RoomValenceDatabase : RoomDatabase() {
     abstract fun messageDao(): MessageDao
 
     abstract fun outboxDao(): OutboxDao
+
+    abstract fun controlOutboxDao(): ControlOutboxDao
 
     abstract fun syncCursorDao(): SyncCursorDao
 

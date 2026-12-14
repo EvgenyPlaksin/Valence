@@ -1,11 +1,13 @@
 package com.lnight.valence.core.network.plaintext
 
 import com.lnight.valence.core.model.ConversationId
+import com.lnight.valence.core.model.DecodedPlaintext
 import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.Plaintext
 import com.lnight.valence.core.model.PlaintextCodecFailure
 import com.lnight.valence.core.model.PlaintextCodecResult
+import com.lnight.valence.core.model.PlaintextControl
 import com.lnight.valence.protocol.ProtocolJson
 import com.lnight.valence.protocol.plaintext.AttachmentRef
 import com.lnight.valence.protocol.plaintext.PlaintextPayload
@@ -20,7 +22,7 @@ class PlaintextCodecImplTest {
         val plaintext = plaintext()
 
         val encoded = assertSuccess(codec.encode(plaintext))
-        assertEquals(plaintext, assertSuccess(codec.decode(encoded)))
+        assertEquals(plaintext, assertMessage(codec.decode(encoded)))
     }
 
     @Test
@@ -34,7 +36,32 @@ class PlaintextCodecImplTest {
     fun `round trips multi byte utf8 text`() {
         val plaintext = plaintext(body = "Grüße! Привет 🚀")
 
-        assertEquals(plaintext, assertSuccess(codec.decode(assertSuccess(codec.encode(plaintext)))))
+        assertEquals(plaintext, assertMessage(codec.decode(assertSuccess(codec.encode(plaintext)))))
+    }
+
+    @Test
+    fun `encodes and decodes delivery key rotation controls`() {
+        val control = PlaintextControl.DeliveryKeyRotation("AAAAAAAAAAAAAAAAAAAAAA", 2)
+
+        val encoded = assertSuccess(codec.encodeControl(control, MessageId("control-1"), 100L))
+        val decoded = assertSuccess(codec.decode(encoded))
+
+        assertEquals(0, encoded.size % 256)
+        assertEquals(
+            DecodedPlaintext.Control(MessageId("control-1"), 100L, control),
+            decoded,
+        )
+    }
+
+    @Test
+    fun `settles delivery receipt controls as typed plaintext`() {
+        val control = PlaintextControl.DeliveryReceipt(listOf(MessageId("message-1")))
+        val encoded = assertSuccess(codec.encodeControl(control, MessageId("control-2"), 100L))
+
+        assertEquals(
+            DecodedPlaintext.Control(MessageId("control-2"), 100L, control),
+            assertSuccess(codec.decode(encoded)),
+        )
     }
 
     @Test
@@ -143,6 +170,12 @@ class PlaintextCodecImplTest {
         when (result) {
             is PlaintextCodecResult.Success -> result.value
             is PlaintextCodecResult.Failure -> throw AssertionError("Expected success but got $result")
+        }
+
+    private fun assertMessage(result: PlaintextCodecResult<DecodedPlaintext>): Plaintext =
+        when (val decoded = assertSuccess(result)) {
+            is DecodedPlaintext.Message -> decoded.plaintext
+            is DecodedPlaintext.Control -> throw AssertionError("Expected visible message but got control")
         }
 
     private fun assertFailure(

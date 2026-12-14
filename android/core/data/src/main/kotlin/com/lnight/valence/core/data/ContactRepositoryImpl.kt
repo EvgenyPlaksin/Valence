@@ -392,6 +392,7 @@ internal class ContactRepositoryImpl
                         ImmutableBytes(parsed.deliveryKey),
                         clock.nowMillis(),
                         displayNameOverride,
+                        parsed.generation,
                     )
             ) {
                 is ContactDeliveryKeyUpdateResult.Updated -> {
@@ -427,6 +428,7 @@ internal class ContactRepositoryImpl
                         deliveryKey = ImmutableBytes(parsed.deliveryKey),
                         safetyNumberHash = null,
                         trustState = ContactTrustState.PENDING_TOFU,
+                        acceptedDeliveryKeyGeneration = parsed.generation ?: 0,
                     ),
                 )
             ) {

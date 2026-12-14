@@ -102,6 +102,7 @@ object ValenceDatabaseFactory {
                                 MIGRATION_6_7,
                                 MIGRATION_7_8,
                                 MIGRATION_8_9,
+                                MIGRATION_9_10,
                             ).addCallback(singletonConstraintCallback())
                             .build()
                     roomDatabase.openHelper.writableDatabase
@@ -161,6 +162,8 @@ object ValenceDatabaseFactory {
                 pending_delivery_key BLOB,
                 pending_delivery_key_hash BLOB,
                 pending_delivery_key_created_at INTEGER,
+                next_delivery_key_generation INTEGER NOT NULL DEFAULT 1,
+                pending_delivery_key_generation INTEGER,
                 PRIMARY KEY(id)
             )
             """.trimIndent(),
@@ -173,8 +176,9 @@ object ValenceDatabaseFactory {
             INSERT INTO account_state (
                 id, mailbox_id, registration_state,
                 next_signed_prekey_id, next_one_time_prekey_id, next_kyber_prekey_id,
-                pending_delivery_key, pending_delivery_key_hash, pending_delivery_key_created_at
-            ) VALUES (1, NULL, 'Unregistered', 1, 1, 1, NULL, NULL, NULL)
+                pending_delivery_key, pending_delivery_key_hash, pending_delivery_key_created_at,
+                next_delivery_key_generation, pending_delivery_key_generation
+            ) VALUES (1, NULL, 'Unregistered', 1, 1, 1, NULL, NULL, NULL, 1, NULL)
             """.trimIndent(),
         )
     }

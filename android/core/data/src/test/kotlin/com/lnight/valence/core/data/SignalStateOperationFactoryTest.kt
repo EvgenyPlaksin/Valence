@@ -13,6 +13,7 @@ import com.lnight.valence.core.database.ContactDeliveryKeyUpdateResult
 import com.lnight.valence.core.database.ContactIdentityUpdateResult
 import com.lnight.valence.core.database.ContactKeyStorage
 import com.lnight.valence.core.database.ContactSecurityStorage
+import com.lnight.valence.core.database.ControlOutboxEnqueue
 import com.lnight.valence.core.database.DatabaseOpenResult
 import com.lnight.valence.core.database.DeliveryKeyStorage
 import com.lnight.valence.core.database.IdentityKeyStorage
@@ -346,12 +347,16 @@ class SignalStateOperationFactoryTest {
                 .Reserved((1..count).toList())
 
         override suspend fun setPendingDeliveryKey(
-            key: ImmutableBytes?,
-            hash: ImmutableBytes?,
-            createdAtMillis: Long?,
-        ) = Unit
+            key: ImmutableBytes,
+            hash: ImmutableBytes,
+            createdAtMillis: Long,
+            generation: Long,
+        ) = true
 
-        override suspend fun promotePendingDeliveryKey() = Unit
+        override suspend fun promotePendingDeliveryKeyAndEnqueueNotices(
+            generation: Long,
+            notices: List<ControlOutboxEnqueue>,
+        ) = true
 
         override suspend fun getIdentityKey(): IdentityKeyStorage? = null
 
@@ -499,6 +504,7 @@ class SignalStateOperationFactoryTest {
             deliveryKey: ImmutableBytes,
             nowMillis: Long,
             displayNameOverride: String?,
+            acceptedGeneration: Long?,
         ): ContactDeliveryKeyUpdateResult = ContactDeliveryKeyUpdateResult.UnknownContact
     }
 

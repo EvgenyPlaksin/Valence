@@ -15,6 +15,8 @@ import com.lnight.valence.core.crypto.RegistrationKeyMaterial
 import com.lnight.valence.core.crypto.SenderCertificateValidator
 import com.lnight.valence.core.data.SignalStateOperationResult.Failed
 import com.lnight.valence.core.data.SignalStateOperationResult.Opened
+import com.lnight.valence.core.database.AccountStateStorage
+import com.lnight.valence.core.database.ControlOutboxEnqueue
 import com.lnight.valence.core.database.DatabaseOpenResult
 import com.lnight.valence.core.database.ImmutableBytes
 import com.lnight.valence.core.database.KyberPreKeyRole
@@ -27,10 +29,15 @@ import com.lnight.valence.core.database.SignedPreKeyStorage
 import com.lnight.valence.core.database.ValenceDatabase
 import com.lnight.valence.core.database.ValenceDatabaseProvider
 import com.lnight.valence.core.model.MailboxId
+import com.lnight.valence.core.model.MessageId
+import com.lnight.valence.core.model.PlaintextCodec
+import com.lnight.valence.core.model.PlaintextCodecResult
+import com.lnight.valence.core.model.PlaintextControl
 import com.lnight.valence.core.model.auth.AccountRegistrationState
 import com.lnight.valence.core.model.auth.AuthAccountState
 import com.lnight.valence.core.model.auth.AuthOperationResult
 import com.lnight.valence.core.model.repository.AuthRepository
+import com.lnight.valence.core.model.repository.OutboundWorkScheduler
 import com.lnight.valence.core.network.http.AnonymousAuthApi
 import com.lnight.valence.core.network.http.AuthenticatedTokenProvider
 import com.lnight.valence.core.network.http.KeyManagementApi
@@ -51,7 +58,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 import java.security.SecureRandom
+import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Provider
 import javax.inject.Singleton
@@ -73,6 +82,8 @@ internal class AuthRepositoryImpl
         private val anonymousAuthApi: AnonymousAuthApi,
         private val senderCertificateApi: Provider<SenderCertificateApi>,
         private val keyManagementApi: Provider<KeyManagementApi>,
+        private val plaintextCodec: PlaintextCodec,
+        private val outboundWorkScheduler: OutboundWorkScheduler,
         private val dispatchers: DispatcherProvider,
         private val clock: Clock,
     ) : AuthRepository,
@@ -250,38 +261,72 @@ internal class AuthRepositoryImpl
                 }
             }
 
-        @Suppress("CyclomaticComplexMethod")
         override suspend fun rotateDeliveryKey(): AuthOperationResult =
             withContext(dispatchers.default) {
                 val database = openDatabase() ?: return@withContext AuthOperationResult.LocalStateUnavailable
-                if (database.keyStore.getAccountState()?.registrationState != RegistrationState.Registered) {
-                    return@withContext AuthOperationResult.NotRegistered
-                }
-                var account =
+                val account =
                     database.keyStore.getAccountState()
                         ?: return@withContext AuthOperationResult.LocalStateUnavailable
-                if (account.pendingDeliveryKey == null || account.pendingDeliveryKeyHash == null) {
-                    val generated =
-                        when (val result = deliveryKeyGenerator.generate()) {
-                            is Failure -> return@withContext AuthOperationResult.KeyMaterialFailure
-                            is Success -> result.value
-                        }
-                    database.keyStore.setPendingDeliveryKey(
-                        generated.key.toImmutable(),
-                        generated.sha256.toImmutable(),
-                        clock.nowMillis(),
-                    )
-                    account =
-                        database.keyStore.getAccountState()
-                            ?: return@withContext AuthOperationResult.LocalStateUnavailable
+                if (account.registrationState != RegistrationState.Registered) {
+                    return@withContext AuthOperationResult.NotRegistered
                 }
-                val hash =
-                    account.pendingDeliveryKeyHash?.copyBytes()
+                ensurePendingDeliveryKey(database, account)?.let { return@withContext it }
+                val pending =
+                    database.keyStore.getAccountState()
                         ?: return@withContext AuthOperationResult.LocalStateUnavailable
+                submitDeliveryKeyRotation(database, pending)
+            }
+
+        @Suppress("ReturnCount")
+        private suspend fun ensurePendingDeliveryKey(
+            database: ValenceDatabase,
+            account: AccountStateStorage,
+        ): AuthOperationResult? {
+            if (account.pendingDeliveryKey != null && account.pendingDeliveryKeyHash != null) return null
+            val generated =
+                when (val result = deliveryKeyGenerator.generate()) {
+                    is Failure -> return AuthOperationResult.KeyMaterialFailure
+                    is Success -> result.value
+                }
+            return if (
+                database.keyStore.setPendingDeliveryKey(
+                    generated.key.toImmutable(),
+                    generated.sha256.toImmutable(),
+                    clock.nowMillis(),
+                    account.nextDeliveryKeyGeneration,
+                )
+            ) {
+                null
+            } else {
+                AuthOperationResult.LocalStateUnavailable
+            }
+        }
+
+        @Suppress("ReturnCount")
+        private suspend fun submitDeliveryKeyRotation(
+            database: ValenceDatabase,
+            account: AccountStateStorage,
+        ): AuthOperationResult {
+            val hash = account.pendingDeliveryKeyHash?.copyBytes() ?: return AuthOperationResult.LocalStateUnavailable
+            return try {
+                val generation =
+                    account.pendingDeliveryKeyGeneration ?: return AuthOperationResult.LocalStateUnavailable
+                val candidate =
+                    account.pendingDeliveryKey?.copyBytes() ?: return AuthOperationResult.LocalStateUnavailable
+                val notices =
+                    try {
+                        buildRotationNotices(database, candidate, generation)
+                            ?: return AuthOperationResult.KeyMaterialFailure
+                    } finally {
+                        candidate.fill(0)
+                    }
                 when (val result = keyManagementApi.get().updateDeliveryKey(hash)) {
                     is NetworkResult.Success -> {
-                        if (result.statusCode != 204) return@withContext AuthOperationResult.InvalidServerResponse
-                        database.keyStore.promotePendingDeliveryKey()
+                        if (result.statusCode != 204) return AuthOperationResult.InvalidServerResponse
+                        if (!database.keyStore.promotePendingDeliveryKeyAndEnqueueNotices(generation, notices)) {
+                            return AuthOperationResult.LocalStateUnavailable
+                        }
+                        outboundWorkScheduler.scheduleNow()
                         AuthOperationResult.Completed
                     }
 
@@ -297,7 +342,51 @@ internal class AuthRepositoryImpl
                         AuthOperationResult.NetworkFailure
                     }
                 }
+            } finally {
+                hash.fill(0)
             }
+        }
+
+        private suspend fun buildRotationNotices(
+            database: ValenceDatabase,
+            deliveryKey: ByteArray,
+            generation: Long,
+        ): List<ControlOutboxEnqueue>? {
+            val encodedKey = Base64.getUrlEncoder().withoutPadding().encodeToString(deliveryKey)
+            val now = clock.nowMillis()
+            val expiresAt = now + TimeUnit.DAYS.toMillis(30)
+            val notices = mutableListOf<ControlOutboxEnqueue>()
+            for (contact in database.contactStore.getAllSecurity().filterNot { it.blocked }) {
+                val controlId = UUID.randomUUID().toString()
+                val payload =
+                    when (
+                        val result =
+                            plaintextCodec.encodeControl(
+                                PlaintextControl.DeliveryKeyRotation(encodedKey, generation),
+                                MessageId(controlId),
+                                now,
+                            )
+                    ) {
+                        is PlaintextCodecResult.Success -> result.value
+                        is PlaintextCodecResult.Failure -> return null
+                    }
+                try {
+                    notices +=
+                        ControlOutboxEnqueue(
+                            controlId = controlId,
+                            contactId = contact.contactId,
+                            controlKind = "delivery_key_rotation",
+                            generation = generation,
+                            payloadBlob = ImmutableBytes(payload),
+                            nextAttemptAtMillis = now,
+                            expiresAtMillis = expiresAt,
+                        )
+                } finally {
+                    payload.fill(0)
+                }
+            }
+            return notices
+        }
 
         @Suppress("ReturnCount")
         private suspend fun createAndRegister(database: ValenceDatabase): AuthOperationResult {
