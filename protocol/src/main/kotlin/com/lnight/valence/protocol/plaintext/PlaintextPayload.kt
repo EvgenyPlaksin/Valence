@@ -1,6 +1,7 @@
 package com.lnight.valence.protocol.plaintext
 
 import com.lnight.valence.protocol.ProtocolVersion
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -9,12 +10,29 @@ data class PlaintextPayload(
     val kind: String,
     val messageId: String,
     val sentAt: Long,
-    val conversationId: String,
+    val conversationId: String? = null,
     val body: String? = null,
     val replyTo: String? = null,
     val attachments: List<AttachmentRef> = emptyList(),
+    val control: PlaintextControl? = null,
     val padding: String? = null,
 )
+
+@Serializable
+sealed interface PlaintextControl
+
+@Serializable
+@SerialName("delivery_key_rotation")
+data class DeliveryKeyRotationControl(
+    val deliveryKey: String,
+    val generation: Long,
+) : PlaintextControl
+
+@Serializable
+@SerialName("delivery_receipt")
+data class DeliveryReceiptControl(
+    val messageIds: List<String>,
+) : PlaintextControl
 
 @Serializable
 data class AttachmentRef(

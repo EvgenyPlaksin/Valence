@@ -7,7 +7,7 @@ import kotlin.test.Test
 
 class DtoRulesTest {
     private val bodySuffixes = listOf("Request", "Response", "Frame", "Payload")
-    private val wireSuffixes = bodySuffixes + listOf("Dto", "Ref", "Unknown")
+    private val wireSuffixes = bodySuffixes + listOf("Dto", "Ref", "Unknown", "Control")
 
     @Test
     fun `wire types are serializable`() {
@@ -22,7 +22,12 @@ class DtoRulesTest {
         Konsist
             .scopeFromProduction()
             .classes()
-            .assertTrue { !it.isWireType() || it.hasDataModifier || it.hasEnumModifier }
+            .assertTrue {
+                !it.isWireType() ||
+                    it.hasDataModifier ||
+                    it.hasEnumModifier ||
+                    it.name == "PlaintextControl"
+            }
     }
 
     @Test

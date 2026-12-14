@@ -1,5 +1,7 @@
 package com.lnight.valence.protocol
 
+import com.lnight.valence.protocol.plaintext.DeliveryKeyRotationControl
+import com.lnight.valence.protocol.plaintext.DeliveryReceiptControl
 import com.lnight.valence.protocol.plaintext.PlaintextCodec
 import com.lnight.valence.protocol.plaintext.PlaintextPayload
 import kotlin.test.Test
@@ -63,5 +65,52 @@ class PlaintextContractTest {
         val decoded = PlaintextCodec.decode(json.encodeToByteArray())
         assertEquals(1, decoded.v)
         assertEquals("v1 message", decoded.body)
+    }
+
+    @Test
+    fun `delivery key rotation control matches its fixture`() {
+        val payload = ContractAssertions.roundTrip("plaintext-delivery-key-rotation", PlaintextPayload.serializer())
+        assertEquals("control", payload.kind)
+        assertEquals(
+            DeliveryKeyRotationControl("AAAAAAAAAAAAAAAAAAAAAA", 1),
+            payload.control,
+        )
+        assertNull(payload.conversationId)
+    }
+
+    @Test
+    fun `delivery receipt control matches its fixture`() {
+        val payload = ContractAssertions.roundTrip("plaintext-delivery-receipt", PlaintextPayload.serializer())
+        assertEquals(
+            DeliveryReceiptControl(listOf("msg_receipt_01", "msg_receipt_02")),
+            payload.control,
+        )
+        assertNull(payload.conversationId)
+    }
+
+    @Test
+    fun `padded control fixtures decode and preserve the 256 byte bucket`() {
+        listOf(
+            "plaintext-delivery-key-rotation-padded-256",
+            "plaintext-delivery-receipt-padded-256",
+        ).forEach { fixture ->
+            val text = GoldenFixtures.read(fixture)
+            assertEquals(256, text.encodeToByteArray().size)
+            val decoded = PlaintextCodec.decode(text.encodeToByteArray())
+            assertEquals("control", decoded.kind)
+            assertNull(decoded.padding)
+        }
+    }
+
+    @Test
+    fun `unknown control fields are ignored`() {
+        val json =
+            """
+            {"v":2,"kind":"control","messageId":"control_1","sentAt":100,"attachments":[],"control":{"type":"delivery_receipt","messageIds":["msg_1"],"futureField":true},"futureField":true}
+            """.trimIndent()
+
+        val decoded = PlaintextCodec.decode(json.encodeToByteArray())
+
+        assertEquals(DeliveryReceiptControl(listOf("msg_1")), decoded.control)
     }
 }
