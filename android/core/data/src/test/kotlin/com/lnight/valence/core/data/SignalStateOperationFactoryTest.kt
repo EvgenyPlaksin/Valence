@@ -287,6 +287,7 @@ class SignalStateOperationFactoryTest {
         override val contactStore = FakeContactStore(contacts)
         override val messageStore = FakeMessageStore(sessionStore)
         override val inboundStore = NoOpInboundStore
+        override val messageRequestStore = NoOpMessageRequestStore
         override val conversationStore: LocalConversationStore =
             object : LocalConversationStore {
                 override fun observeConversations(): Flow<List<Conversation>> = emptyFlow()

@@ -33,6 +33,7 @@ import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.ConversationSummary
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.MessageKind
+import com.lnight.valence.core.model.MessageRequestSummary
 import com.lnight.valence.core.uitheme.ValenceTheme
 import com.lnight.valence.features.chatlist.api.AddContactTab
 import com.lnight.valence.features.chatlist.impl.presentation.AddContactUiState
@@ -82,6 +83,30 @@ class ChatListVisualSnapshotTest {
     @Test
     fun chatListEmptyStateRendersInDarkTheme() {
         captureChatList(ChatListUiState(isLoading = false), true, "chat-list/empty_dark.png")
+    }
+
+    @Test
+    fun messageRequestListRendersInLightTheme() {
+        captureMessageRequests(false, "message-requests/list_light.png")
+        composeRule.onNodeWithText("Riley").assertIsDisplayed()
+    }
+
+    @Test
+    fun messageRequestListRendersInDarkTheme() {
+        captureMessageRequests(true, "message-requests/list_dark.png")
+        composeRule.onNodeWithText("Riley").assertIsDisplayed()
+    }
+
+    @Test
+    fun messageRequestDetailRendersInLightTheme() {
+        captureMessageRequestDetail(false, "message-requests/detail_light.png")
+        composeRule.onNodeWithText("Accept").assertIsDisplayed()
+    }
+
+    @Test
+    fun messageRequestDetailRendersInDarkTheme() {
+        captureMessageRequestDetail(true, "message-requests/detail_dark.png")
+        composeRule.onNodeWithText("Accept").assertIsDisplayed()
     }
 
     @Test
@@ -403,6 +428,51 @@ class ChatListVisualSnapshotTest {
         composeRule.mainClock.advanceTimeBy(900L)
         composeRule.onRoot().captureRoboImage(snapshotPath(path))
     }
+
+    private fun captureMessageRequests(
+        darkTheme: Boolean,
+        path: String,
+    ) {
+        val request = messageRequestSummary()
+        composeRule.setContent {
+            SnapshotTheme(darkTheme) {
+                MessageRequestsScreen(
+                    ChatListUiState(messageRequests = listOf(request)),
+                    onAction = {},
+                )
+            }
+        }
+        composeRule.onRoot().captureRoboImage(snapshotPath(path))
+    }
+
+    private fun captureMessageRequestDetail(
+        darkTheme: Boolean,
+        path: String,
+    ) {
+        val request = messageRequestSummary()
+        composeRule.setContent {
+            SnapshotTheme(darkTheme) {
+                MessageRequestsScreen(
+                    ChatListUiState(
+                        messageRequests = listOf(request),
+                        selectedMessageRequest = request,
+                    ),
+                    onAction = {},
+                )
+            }
+        }
+        composeRule.onRoot().captureRoboImage(snapshotPath(path))
+    }
+
+    private fun messageRequestSummary() =
+        MessageRequestSummary(
+            senderMailboxId = MailboxId("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa"),
+            displayName = "Riley",
+            preview = "Hello, would you like to chat?",
+            receivedAtMillis = 1_760_000_000_000L,
+            messageCount = 1,
+            requiresInvite = false,
+        )
 
     private fun captureFabKeyframes(
         darkTheme: Boolean,

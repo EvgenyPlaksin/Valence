@@ -169,6 +169,24 @@ internal interface ContactDao {
         WHERE contact_id = :contactId
             AND accepted_delivery_key_generation = :expectedGeneration
             AND blocked = 0
+        """,
+    )
+    suspend fun updateAcceptedDeliveryKey(
+        contactId: String,
+        deliveryKey: ByteArray,
+        expectedGeneration: Long,
+        generation: Long,
+    ): Int
+
+    @Query(
+        """
+        UPDATE contact
+        SET delivery_key = :deliveryKey,
+            delivery_key_revision = delivery_key_revision + 1,
+            accepted_delivery_key_generation = :generation
+        WHERE contact_id = :contactId
+            AND accepted_delivery_key_generation = :expectedGeneration
+            AND blocked = 0
             AND trust_state != :changedTrustState
         """,
     )

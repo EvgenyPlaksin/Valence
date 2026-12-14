@@ -7,4 +7,5 @@ data class Plaintext(
     val conversationId: ConversationId,
     val body: String?,
     val replyToId: MessageId?,
+    val senderProfile: SenderProfile? = null,
 )

@@ -27,6 +27,9 @@ import com.lnight.valence.core.database.KyberPreKeyStorage
 import com.lnight.valence.core.database.LocalKeyStore
 import com.lnight.valence.core.database.MessageMutationResult
 import com.lnight.valence.core.database.OneTimePreKeyStorage
+import com.lnight.valence.core.database.PendingSenderInboundCommit
+import com.lnight.valence.core.database.PendingSenderInboundResult
+import com.lnight.valence.core.database.PendingSenderSessionStorage
 import com.lnight.valence.core.database.PreKeyIdReservation
 import com.lnight.valence.core.database.PreKeyNamespace
 import com.lnight.valence.core.database.RegistrationKeySetStorage
@@ -115,6 +118,7 @@ internal class SignalStateOperationFactoryImpl
                             contact = null,
                             contacts = database.contactStore.getAllSecurity(),
                             sessions = database.sessionStore.getSessions(),
+                            pendingSessions = database.messageRequestStore.pendingSessions(),
                         )
                     }
 
@@ -132,6 +136,7 @@ internal class SignalStateOperationFactoryImpl
             sessionAddress: String? = null,
             contacts: List<ContactSecurityStorage> = listOfNotNull(contact),
             sessions: List<com.lnight.valence.core.database.SignalSessionStorage> = emptyList(),
+            pendingSessions: List<PendingSenderSessionStorage> = emptyList(),
         ): SignalStateOperationResult {
             val store = LazySignalStateStore(wrapper)
             val keyStore = database.keyStore
@@ -144,7 +149,8 @@ internal class SignalStateOperationFactoryImpl
             val stateLoaded =
                 identityLoaded &&
                     loadPreKeys(keyStore, store) &&
-                    loadContactSessions(contacts, sessions, store)
+                    loadContactSessions(contacts, sessions, store) &&
+                    loadPendingSessions(pendingSessions, store)
             return if (!stateLoaded) {
                 store.clear()
                 SignalStateOperationResult.Failed(SignalStateOperationFailure.KeyMaterialUnavailable)
@@ -159,6 +165,10 @@ internal class SignalStateOperationFactoryImpl
                         recordMapper = recordMapper,
                         dispatchers = dispatchers,
                         sessionRevisions = sessions.associate { it.contactId to it.sessionRevision },
+                        pendingSessionRevisions =
+                            pendingSessions.associate {
+                                it.senderMailboxId to it.expectedSessionRevision
+                            },
                         contactsByMailboxId = contacts.associateBy { it.mailboxId },
                         mailboxUuidMapper = mailboxUuidMapper,
                     ),
@@ -200,9 +210,33 @@ internal class SignalStateOperationFactoryImpl
                 val address =
                     mailboxUuidMapper.toUuid(MailboxId(contact.mailboxId))?.toString()
                         ?: return false
-                store.addSession(address, session)
+                store.addSession(address, session.recordBlob, session.recordIv)
             }
             return true
+        }
+
+        private fun loadPendingSessions(
+            sessions: List<PendingSenderSessionStorage>,
+            store: LazySignalStateStore,
+        ): Boolean = sessions.all { session -> loadPendingSession(session, store) }
+
+        private fun loadPendingSession(
+            session: PendingSenderSessionStorage,
+            store: LazySignalStateStore,
+        ): Boolean {
+            val mailboxId = MailboxId(session.senderMailboxId)
+            val address = mailboxUuidMapper.toUuid(mailboxId)?.toString()
+            val identityFailed =
+                address?.let {
+                    store.saveRemoteIdentity(
+                        it,
+                        CryptoBytes(session.verifiedIdentityKey.copyBytes()),
+                    )
+                } ?: true
+            if (address != null && !identityFailed) {
+                store.addSession(address, session.recordBlob, session.recordIv)
+            }
+            return address != null && !identityFailed
         }
 
         private fun storeIdentity(
@@ -233,6 +267,7 @@ internal class SignalStateOperationFactoryImpl
             }
     }
 
+@Suppress("TooManyFunctions")
 private class Operation(
     private val database: ValenceDatabase,
     private val contactId: ContactId?,
@@ -242,6 +277,7 @@ private class Operation(
     private val recordMapper: CryptoRecordStorageMapper,
     private val dispatchers: DispatcherProvider,
     private val sessionRevisions: Map<ContactId, Long>,
+    private val pendingSessionRevisions: Map<String, Long?>,
     private val contactsByMailboxId: Map<String, ContactSecurityStorage>,
     private val mailboxUuidMapper: MailboxUuidMapper,
 ) : SignalStateOperation {
@@ -257,6 +293,11 @@ private class Operation(
         get() = store.hasKeyMaterialFailure
 
     override fun contactForMailbox(mailboxId: MailboxId): ContactSecurityStorage? = contactsByMailboxId[mailboxId.value]
+
+    override fun hasSessionForMailbox(mailboxId: MailboxId): Boolean {
+        val address = mailboxUuidMapper.toUuid(mailboxId)?.toString() ?: return false
+        return store.getSession(address) != null
+    }
 
     override suspend fun reservePreKeyIds(
         namespace: PreKeyNamespace,
@@ -390,6 +431,60 @@ private class Operation(
                     InboundCommitResult.UnknownContact,
                     InboundCommitResult.MissingConsumedPreKey,
                     -> SignalStateCommitResult.KeyMaterialUnavailable
+                }
+            }
+        } finally {
+            close()
+        }
+
+    override suspend fun commitPendingSenderInbound(request: PendingSenderInboundRequest): SignalStateCommitResult =
+        try {
+            withContext(dispatchers.io) {
+                val address =
+                    mailboxUuidMapper.toUuid(request.senderMailboxId)?.toString()
+                        ?: return@withContext SignalStateCommitResult.KeyMaterialUnavailable
+                val serializedSession =
+                    store.mutatedSession(address)
+                        ?: return@withContext SignalStateCommitResult.KeyMaterialUnavailable
+                val wrappedSession =
+                    recordMapper.wrap(serializedSession)
+                        ?: return@withContext SignalStateCommitResult.KeyMaterialUnavailable
+                val consumedEc = store.consumedOneTimePreKeyIds.singleOrNull()
+                val consumedKyber = store.consumedOneTimeKyberPreKeyIds.singleOrNull()
+                if (store.consumedOneTimePreKeyIds.size > 1 || store.consumedOneTimeKyberPreKeyIds.size > 1) {
+                    return@withContext SignalStateCommitResult.KeyMaterialUnavailable
+                }
+                when (
+                    database.inboundStore.commitPendingSenderInbound(
+                        PendingSenderInboundCommit(
+                            serverSeq = request.serverSeq,
+                            serverTsMillis = request.serverTsMillis,
+                            senderMailboxId = request.senderMailboxId.value,
+                            session =
+                                PendingSenderSessionStorage(
+                                    senderMailboxId = request.senderMailboxId.value,
+                                    verifiedIdentityKey = ImmutableBytes(request.identityKey.copyBytes()),
+                                    recordBlob = ImmutableBytes(wrappedSession.ciphertext.copyBytes()),
+                                    recordIv = ImmutableBytes(wrappedSession.iv.copyBytes()),
+                                    recordVersion = 1,
+                                    expectedSessionRevision = pendingSessionRevisions[request.senderMailboxId.value],
+                                    updatedAtMillis = request.committedAtMillis,
+                                    expiresAtMillis = request.expiresAtMillis,
+                                ),
+                            request = request.messageRequest,
+                            consumedOneTimePreKeyId = consumedEc,
+                            consumedOneTimeKyberPreKeyId = consumedKyber,
+                            disposition = request.disposition,
+                            committedAtMillis = request.committedAtMillis,
+                        ),
+                    )
+                ) {
+                    is PendingSenderInboundResult.Committed -> SignalStateCommitResult.Committed
+                    is PendingSenderInboundResult.AlreadySettled -> SignalStateCommitResult.Duplicate
+                    PendingSenderInboundResult.SessionConflict -> SignalStateCommitResult.SessionConflict
+                    PendingSenderInboundResult.CapacityExceeded -> SignalStateCommitResult.CapacityExceeded
+                    PendingSenderInboundResult.Blocked -> SignalStateCommitResult.NotBlocked
+                    PendingSenderInboundResult.MissingConsumedPreKey -> SignalStateCommitResult.KeyMaterialUnavailable
                 }
             }
         } finally {
@@ -616,7 +711,7 @@ private class LazySignalStateStore(
     private var identityKeyPair: ByteArray? = null
     private var registrationId: Int? = null
     private val remoteIdentities = mutableMapOf<String, ByteArray>()
-    private val sessionRecords = mutableMapOf<String, SignalSessionStorage>()
+    private val sessionRecords = mutableMapOf<String, WrappedSessionRecord>()
     private val sessions = mutableMapOf<String, ByteArray>()
     private val mutatedSessions = mutableSetOf<String>()
     private val preKeyRecords = mutableMapOf<Int, OneTimePreKeyStorage>()
@@ -671,9 +766,14 @@ private class LazySignalStateStore(
 
     fun addSession(
         address: String,
-        record: SignalSessionStorage,
+        recordBlob: ImmutableBytes,
+        recordIv: ImmutableBytes,
     ) {
-        sessionRecords[address] = record
+        sessionRecords[address] =
+            WrappedSessionRecord(
+                recordBlob = recordBlob,
+                recordIv = recordIv,
+            )
     }
 
     fun mutatedSession(address: String): CryptoBytes? {
@@ -687,6 +787,11 @@ private class LazySignalStateStore(
         val record = sessionRecords[address] ?: return null
         return unwrap(record.recordBlob, record.recordIv)?.copyBytes()?.also { sessions[address] = it }
     }
+
+    private data class WrappedSessionRecord(
+        val recordBlob: ImmutableBytes,
+        val recordIv: ImmutableBytes,
+    )
 
     override fun putSession(
         address: String,

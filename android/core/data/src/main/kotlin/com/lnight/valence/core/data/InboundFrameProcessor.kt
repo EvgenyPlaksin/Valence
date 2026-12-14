@@ -13,7 +13,9 @@ import com.lnight.valence.core.database.DeliveryReceiptOutboxCandidate
 import com.lnight.valence.core.database.ImmutableBytes
 import com.lnight.valence.core.database.InboundDisposition
 import com.lnight.valence.core.database.InboundDispositionResult
+import com.lnight.valence.core.database.MessageRequestStorage
 import com.lnight.valence.core.database.QuarantineReason
+import com.lnight.valence.core.database.QuarantineResult
 import com.lnight.valence.core.database.QuarantinedInboundStorage
 import com.lnight.valence.core.database.ValenceDatabase
 import com.lnight.valence.core.database.ValenceDatabaseProvider
@@ -31,6 +33,7 @@ import com.lnight.valence.core.model.PlaintextControl
 import com.lnight.valence.core.model.repository.IdentityChangeObserver
 import com.lnight.valence.core.model.repository.OutboundDrainCoordinator
 import kotlinx.coroutines.withContext
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -40,6 +43,7 @@ internal interface InboundQuarantineReplayer {
 }
 
 @Singleton
+@Suppress("LargeClass")
 internal class InboundFrameProcessor
     @Inject
     constructor(
@@ -173,10 +177,12 @@ internal class InboundFrameProcessor
             if (contactSnapshot == null) {
                 return settleUnknownSender(
                     database,
+                    operation,
                     serverSeq,
                     serverTsMillis,
                     envelope,
                     senderMailboxId,
+                    result,
                 )
             }
             var drainAfterCommit = false
@@ -187,10 +193,12 @@ internal class InboundFrameProcessor
                             ?: run {
                                 return@withContactLock settleUnknownSender(
                                     database,
+                                    operation,
                                     serverSeq,
                                     serverTsMillis,
                                     envelope,
                                     senderMailboxId,
+                                    result,
                                 )
                             }
                     processDecryptedLocked(
@@ -423,23 +431,147 @@ internal class InboundFrameProcessor
             )
         }
 
+        @Suppress("CyclomaticComplexMethod", "LongMethod", "NestedBlockDepth")
         private suspend fun settleUnknownSender(
+            database: ValenceDatabase,
+            operation: SignalStateOperation,
+            serverSeq: Long,
+            serverTsMillis: Long,
+            envelope: ByteArray,
+            senderMailboxId: MailboxId,
+            result: SealedUnsealResult.Decrypted,
+        ): DecryptedProcessingResult {
+            val plaintextBytes = result.message.plaintext.copyBytes()
+            return try {
+                val decoded =
+                    withContext(dispatchers.default) {
+                        when (val plaintext = plaintextCodec.decode(plaintextBytes)) {
+                            is PlaintextCodecResult.Success -> plaintext.value
+                            is PlaintextCodecResult.Failure -> null
+                        }
+                    }
+                when (decoded) {
+                    is DecodedPlaintext.Control -> {
+                        settle(database, serverSeq, InboundDisposition.Rejected)
+                            ?.let { DecryptedProcessingResult.Settled }
+                            ?: DecryptedProcessingResult.Failed
+                    }
+
+                    is DecodedPlaintext.Message -> {
+                        val profile = decoded.plaintext.senderProfile
+                        if (profile == null) {
+                            quarantineUnknownSender(database, serverSeq, serverTsMillis, envelope, senderMailboxId)
+                        } else {
+                            val nowMillis = clock.nowMillis()
+                            val deliveryKey =
+                                profile.deliveryKey?.let { Base64.getUrlDecoder().decode(it) }
+                            val request =
+                                MessageRequestStorage(
+                                    requestId = idGenerator.newMessageId().value,
+                                    senderMailboxId = senderMailboxId.value,
+                                    serverSeq = serverSeq,
+                                    serverTsMillis = serverTsMillis,
+                                    envelope = ImmutableBytes(envelope),
+                                    plaintextPayload = ImmutableBytes(plaintextBytes),
+                                    messageId = decoded.plaintext.messageId.value,
+                                    kind = decoded.plaintext.kind.ordinal,
+                                    sentAtMillis = decoded.plaintext.sentAt,
+                                    replyToId = decoded.plaintext.replyToId?.value,
+                                    body = decoded.plaintext.body,
+                                    displayName = profile.displayName,
+                                    deliveryKey = deliveryKey?.let(::ImmutableBytes),
+                                    deliveryKeyGeneration = profile.deliveryKeyGeneration,
+                                    receivedAtMillis = nowMillis,
+                                    expiresAtMillis = nowMillis + MESSAGE_REQUEST_RETENTION_MILLIS,
+                                )
+                            try {
+                                when (
+                                    operation.commitPendingSenderInbound(
+                                        PendingSenderInboundRequest(
+                                            serverSeq = serverSeq,
+                                            serverTsMillis = serverTsMillis,
+                                            senderMailboxId = senderMailboxId,
+                                            identityKey = result.message.senderIdentityKey,
+                                            messageRequest = request,
+                                            disposition = InboundDisposition.MessageRequest,
+                                            committedAtMillis = nowMillis,
+                                            expiresAtMillis = request.expiresAtMillis,
+                                        ),
+                                    )
+                                ) {
+                                    SignalStateCommitResult.Committed,
+                                    SignalStateCommitResult.Duplicate,
+                                    -> {
+                                        DecryptedProcessingResult.Committed
+                                    }
+
+                                    SignalStateCommitResult.CapacityExceeded -> {
+                                        quarantineUnknownSender(
+                                            database,
+                                            serverSeq,
+                                            serverTsMillis,
+                                            envelope,
+                                            senderMailboxId,
+                                        )
+                                    }
+
+                                    SignalStateCommitResult.SessionConflict -> {
+                                        DecryptedProcessingResult.Retry
+                                    }
+
+                                    SignalStateCommitResult.NotBlocked -> {
+                                        DecryptedProcessingResult.Retry
+                                    }
+
+                                    SignalStateCommitResult.IdentityChanged -> {
+                                        DecryptedProcessingResult.Failed
+                                    }
+
+                                    SignalStateCommitResult.KeyMaterialUnavailable,
+                                    SignalStateCommitResult.MissingMessage,
+                                    SignalStateCommitResult.MissingOutbox,
+                                    -> {
+                                        DecryptedProcessingResult.Failed
+                                    }
+                                }
+                            } finally {
+                                deliveryKey?.fill(0)
+                            }
+                        }
+                    }
+
+                    null -> {
+                        quarantineUnknownSender(database, serverSeq, serverTsMillis, envelope, senderMailboxId)
+                    }
+                }
+            } finally {
+                plaintextBytes.fill(0)
+            }
+        }
+
+        private suspend fun quarantineUnknownSender(
             database: ValenceDatabase,
             serverSeq: Long,
             serverTsMillis: Long,
             envelope: ByteArray,
             senderMailboxId: MailboxId,
-        ): DecryptedProcessingResult {
-            quarantine(
-                database,
-                serverSeq,
-                serverTsMillis,
-                envelope,
-                senderMailboxId,
-                QuarantineReason.UnknownSender,
-            )
-            return DecryptedProcessingResult.Settled
-        }
+        ): DecryptedProcessingResult =
+            when (
+                quarantine(
+                    database,
+                    serverSeq,
+                    serverTsMillis,
+                    envelope,
+                    senderMailboxId,
+                    QuarantineReason.UnknownSender,
+                )
+            ) {
+                is QuarantineResult.Stored,
+                is QuarantineResult.AlreadySettled,
+                -> DecryptedProcessingResult.Settled
+
+                QuarantineResult.CapacityExceeded -> DecryptedProcessingResult.Failed
+            }
 
         private suspend fun commitDecrypted(
             database: ValenceDatabase,
@@ -480,6 +612,7 @@ internal class InboundFrameProcessor
 
                 SignalStateCommitResult.SessionConflict,
                 SignalStateCommitResult.NotBlocked,
+                SignalStateCommitResult.CapacityExceeded,
                 -> {
                     DecryptedProcessingResult.Retry
                 }
@@ -592,9 +725,9 @@ internal class InboundFrameProcessor
             envelope: ByteArray,
             senderMailboxId: MailboxId,
             reason: QuarantineReason,
-        ) {
+        ): QuarantineResult {
             val now = clock.nowMillis()
-            database.inboundStore.quarantine(
+            return database.inboundStore.quarantine(
                 QuarantinedInboundStorage(
                     serverSeq = serverSeq,
                     senderMailboxId = senderMailboxId.value,
@@ -642,6 +775,7 @@ internal class InboundFrameProcessor
             const val QUARANTINE_RETENTION_MILLIS = 30L * 24 * 60 * 60 * 1000
             const val RECEIPT_DEBOUNCE_MILLIS = 250L
             val CONTROL_EXPIRY_MILLIS = TimeUnit.DAYS.toMillis(30)
+            val MESSAGE_REQUEST_RETENTION_MILLIS = TimeUnit.DAYS.toMillis(30)
         }
 
         private enum class DecryptedProcessingResult {

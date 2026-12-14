@@ -8,6 +8,7 @@ import com.lnight.valence.core.crypto.MailboxUuidMapper
 import com.lnight.valence.core.crypto.SealedSender
 import com.lnight.valence.core.crypto.SignalStateStore
 import com.lnight.valence.core.crypto.UnsealedMessage
+import com.lnight.valence.core.database.AccountStateStorage
 import com.lnight.valence.core.database.ContactDeliveryKeyUpdateResult
 import com.lnight.valence.core.database.ContactIdentityConfirmationStoreResult
 import com.lnight.valence.core.database.ContactIdentityUpdateResult
@@ -21,6 +22,7 @@ import com.lnight.valence.core.database.DELIVERY_RECEIPT_CONTROL_KIND
 import com.lnight.valence.core.database.DELIVERY_RECEIPT_MAX_IDS
 import com.lnight.valence.core.database.DatabaseOpenResult
 import com.lnight.valence.core.database.DeliveryKeyPauseResult
+import com.lnight.valence.core.database.DeliveryKeyStorage
 import com.lnight.valence.core.database.IdentityKeyStorage
 import com.lnight.valence.core.database.ImmutableBytes
 import com.lnight.valence.core.database.InboundCommitResult
@@ -337,6 +339,24 @@ class OutboundDrainCoordinatorImplTest {
         val keyStore =
             proxy(LocalKeyStore::class.java) { method, _ ->
                 when (method.name.substringBefore('-')) {
+                    "getAccountState" -> {
+                        AccountStateStorage(
+                            mailboxId = localMailboxId.value,
+                            registrationState = RegistrationState.Registered,
+                            nextSignedPreKeyId = 1,
+                            nextOneTimePreKeyId = 1,
+                            nextKyberPreKeyId = 1,
+                            pendingDeliveryKey = null,
+                            pendingDeliveryKeyHash = null,
+                            pendingDeliveryKeyCreatedAtMillis = null,
+                            nextDeliveryKeyGeneration = 2,
+                        )
+                    }
+
+                    "getDeliveryKey" -> {
+                        DeliveryKeyStorage(ImmutableBytes(ByteArray(16)), 1_000)
+                    }
+
                     "getSenderCertificate" -> {
                         SenderCertificateStorage(ImmutableBytes(byteArrayOf(4, 5)), 100_000)
                     }
@@ -373,6 +393,7 @@ class OutboundDrainCoordinatorImplTest {
                 override val conversationStore = conversationStore
                 override val messageStore = messageStore
                 override val inboundStore = NoOpInboundStore
+                override val messageRequestStore = NoOpMessageRequestStore
                 override val outboxStore = outboxStore
                 override val preferencesStore: LocalPreferencesStore =
                     object : LocalPreferencesStore {

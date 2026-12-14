@@ -71,7 +71,7 @@ internal data class ContactEntity(
     @ColumnInfo(name = "display_name") val displayName: String,
     @ColumnInfo(name = "identity_key") val identityKey: ByteArray?,
     @ColumnInfo(name = "pending_identity_key") val pendingIdentityKey: ByteArray?,
-    @ColumnInfo(name = "delivery_key") val deliveryKey: ByteArray,
+    @ColumnInfo(name = "delivery_key") val deliveryKey: ByteArray?,
     @ColumnInfo(name = "trust_state") val trustState: Int = 0,
     @ColumnInfo(name = "safety_number_hash") val safetyNumberHash: ByteArray?,
     @ColumnInfo(name = "created_at") val createdAtMillis: Long,
@@ -267,6 +267,50 @@ internal data class QuarantinedInboundEntity(
     @ColumnInfo(name = "server_ts") val serverTsMillis: Long,
     val envelope: ByteArray,
     val reason: Int,
+    @ColumnInfo(name = "expires_at") val expiresAtMillis: Long,
+)
+
+@Entity(
+    tableName = "message_request",
+    indices = [
+        Index(
+            value = ["sender_mailbox_id", "received_at"],
+            name = "index_message_request_sender_mailbox_id_received_at",
+        ),
+        Index(value = ["expires_at"], name = "index_message_request_expires_at"),
+    ],
+)
+internal data class MessageRequestEntity(
+    @PrimaryKey @ColumnInfo(name = "request_id") val requestId: String,
+    @ColumnInfo(name = "sender_mailbox_id") val senderMailboxId: String,
+    @ColumnInfo(name = "server_seq") val serverSeq: Long?,
+    @ColumnInfo(name = "server_ts") val serverTsMillis: Long?,
+    val envelope: ByteArray,
+    @ColumnInfo(name = "plaintext_payload") val plaintextPayload: ByteArray,
+    @ColumnInfo(name = "message_id") val messageId: String,
+    val kind: Int,
+    @ColumnInfo(name = "sent_at") val sentAtMillis: Long,
+    @ColumnInfo(name = "reply_to_id") val replyToId: String?,
+    val body: String?,
+    @ColumnInfo(name = "display_name") val displayName: String?,
+    @ColumnInfo(name = "delivery_key") val deliveryKey: ByteArray?,
+    @ColumnInfo(name = "delivery_key_generation") val deliveryKeyGeneration: Long?,
+    @ColumnInfo(name = "received_at") val receivedAtMillis: Long,
+    @ColumnInfo(name = "expires_at") val expiresAtMillis: Long,
+)
+
+@Entity(
+    tableName = "pending_sender_session",
+    indices = [Index(value = ["expires_at"], name = "index_pending_sender_session_expires_at")],
+)
+internal data class PendingSenderSessionEntity(
+    @PrimaryKey @ColumnInfo(name = "sender_mailbox_id") val senderMailboxId: String,
+    @ColumnInfo(name = "verified_identity_key") val verifiedIdentityKey: ByteArray,
+    @ColumnInfo(name = "record_blob") val recordBlob: ByteArray,
+    @ColumnInfo(name = "record_iv") val recordIv: ByteArray,
+    @ColumnInfo(name = "record_version") val recordVersion: Int,
+    @ColumnInfo(name = "session_revision", defaultValue = "0") val sessionRevision: Long = 0,
+    @ColumnInfo(name = "updated_at") val updatedAtMillis: Long,
     @ColumnInfo(name = "expires_at") val expiresAtMillis: Long,
 )
 

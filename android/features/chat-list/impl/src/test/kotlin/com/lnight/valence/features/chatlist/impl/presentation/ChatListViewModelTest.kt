@@ -10,16 +10,24 @@ import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.Conversation
 import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.ConversationSummary
+import com.lnight.valence.core.model.MailboxId
+import com.lnight.valence.core.model.MessageRequestSummary
 import com.lnight.valence.core.model.repository.ContactRepository
 import com.lnight.valence.core.model.repository.ConversationMutationResult
 import com.lnight.valence.core.model.repository.ConversationRepository
 import com.lnight.valence.core.model.repository.InboundConnectionController
+import com.lnight.valence.core.model.repository.MessageRequestRepository
+import com.lnight.valence.core.model.repository.MessageRequestResult
 import com.lnight.valence.core.model.repository.UnknownSenderMessageRequestRepository
 import com.lnight.valence.features.chatlist.api.AddContactTab
+import com.lnight.valence.features.chatlist.impl.domain.AcceptMessageRequestUseCase
+import com.lnight.valence.features.chatlist.impl.domain.BlockMessageRequestUseCase
+import com.lnight.valence.features.chatlist.impl.domain.DeclineMessageRequestUseCase
 import com.lnight.valence.features.chatlist.impl.domain.DeleteChatUseCase
 import com.lnight.valence.features.chatlist.impl.domain.FilterChatListUseCase
 import com.lnight.valence.features.chatlist.impl.domain.ObserveChatListUseCase
 import com.lnight.valence.features.chatlist.impl.domain.ObserveConnectionStateUseCase
+import com.lnight.valence.features.chatlist.impl.domain.ObserveMessageRequestsUseCase
 import com.lnight.valence.features.chatlist.impl.domain.ObserveUnknownSenderRequestCountUseCase
 import com.lnight.valence.features.chatlist.impl.domain.SetChatBlockedUseCase
 import com.lnight.valence.features.chatlist.impl.domain.SetChatMutedUseCase
@@ -32,6 +40,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -182,6 +191,10 @@ class ChatListViewModelTest {
         ObserveConnectionStateUseCase(connectionController),
         FilterChatListUseCase(),
         ObserveUnknownSenderRequestCountUseCase(requestRepository),
+        ObserveMessageRequestsUseCase(FakeMessageRequestRepository()),
+        AcceptMessageRequestUseCase(FakeMessageRequestRepository()),
+        DeclineMessageRequestUseCase(FakeMessageRequestRepository()),
+        BlockMessageRequestUseCase(FakeMessageRequestRepository()),
         SetChatPinnedUseCase(repository),
         SetChatMutedUseCase(repository),
         SetChatBlockedUseCase(FakeContactRepository()),
@@ -239,6 +252,16 @@ class ChatListViewModelTest {
         val count = MutableStateFlow(0)
 
         override fun observeCount(): Flow<Int> = count
+    }
+
+    private class FakeMessageRequestRepository : MessageRequestRepository {
+        override fun observeRequests(): Flow<List<MessageRequestSummary>> = flowOf(emptyList())
+
+        override suspend fun accept(senderMailboxId: MailboxId) = MessageRequestResult.NotFound
+
+        override suspend fun decline(senderMailboxId: MailboxId) = MessageRequestResult.NotFound
+
+        override suspend fun block(senderMailboxId: MailboxId) = MessageRequestResult.NotFound
     }
 
     private class FakeContactRepository : ContactRepository {

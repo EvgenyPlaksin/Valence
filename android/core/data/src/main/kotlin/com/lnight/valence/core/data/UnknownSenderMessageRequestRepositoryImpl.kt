@@ -6,6 +6,7 @@ import com.lnight.valence.core.model.repository.UnknownSenderMessageRequestRepos
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -18,9 +19,21 @@ internal class UnknownSenderMessageRequestRepositoryImpl
         override fun observeCount(): Flow<Int> =
             flow {
                 when (val result = databaseProvider.open()) {
-                    is DatabaseOpenResult.Opened -> emitAll(result.database.inboundStore.observeUnknownSenderCount())
-                    is DatabaseOpenResult.OpenFailed -> throw result.cause
-                    DatabaseOpenResult.PassphraseUnavailable -> error("Database passphrase unavailable")
+                    is DatabaseOpenResult.Opened -> {
+                        emitAll(
+                            result.database.messageRequestStore
+                                .observeRequests()
+                                .map { it.size },
+                        )
+                    }
+
+                    is DatabaseOpenResult.OpenFailed -> {
+                        throw result.cause
+                    }
+
+                    DatabaseOpenResult.PassphraseUnavailable -> {
+                        error("Database passphrase unavailable")
+                    }
                 }
             }
     }

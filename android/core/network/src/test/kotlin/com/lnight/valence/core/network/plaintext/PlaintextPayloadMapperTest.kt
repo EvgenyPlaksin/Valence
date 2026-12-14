@@ -6,6 +6,7 @@ import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.Plaintext
 import com.lnight.valence.core.model.PlaintextControl
+import com.lnight.valence.core.model.SenderProfile
 import com.lnight.valence.protocol.plaintext.DeliveryReceiptControl
 import com.lnight.valence.protocol.plaintext.PlaintextPayload
 import org.junit.Assert.assertEquals
@@ -37,6 +38,33 @@ class PlaintextPayloadMapperTest {
                 replyTo = "message-0",
             ),
             mapper.toPayload(plaintext),
+        )
+    }
+
+    @Test
+    fun `maps sender profile into and out of message payloads`() {
+        val profile =
+            SenderProfile(
+                displayName = "Riley",
+                deliveryKey = "AAAAAAAAAAAAAAAAAAAAAA",
+                deliveryKeyGeneration = 3,
+            )
+        val plaintext =
+            Plaintext(
+                kind = MessageKind.Text,
+                messageId = MessageId("message-profile"),
+                sentAt = 1_760_000_000_000L,
+                conversationId = ConversationId("conversation-profile"),
+                body = "hello",
+                replyToId = null,
+                senderProfile = profile,
+            )
+
+        assertEquals(
+            profile,
+            mapper.toDecodedPlaintext(mapper.toPayload(plaintext))?.let {
+                (it as DecodedPlaintext.Message).plaintext.senderProfile
+            },
         )
     }
 

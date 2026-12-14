@@ -26,6 +26,7 @@ import com.lnight.valence.core.model.Plaintext
 import com.lnight.valence.core.model.PlaintextCodec
 import com.lnight.valence.core.model.PlaintextCodecResult
 import com.lnight.valence.core.model.PlaintextControl
+import com.lnight.valence.core.model.SenderProfile
 import com.lnight.valence.core.model.SessionSetupResult
 import com.lnight.valence.core.model.auth.AuthOperationResult
 import com.lnight.valence.core.model.repository.AuthRepository
@@ -40,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -567,6 +569,7 @@ internal class OutboundDrainCoordinatorImpl
                     SignalStateCommitResult.KeyMaterialUnavailable,
                     SignalStateCommitResult.NotBlocked,
                     SignalStateCommitResult.SessionConflict,
+                    SignalStateCommitResult.CapacityExceeded,
                     -> {
                         retryControls(database, retryItems, HTTP_BAD_GATEWAY, null)
                         null
@@ -582,7 +585,12 @@ internal class OutboundDrainCoordinatorImpl
             contact: ContactSecurityStorage,
             envelope: ByteArray,
         ) {
-            val deliveryKey = contact.deliveryKey.copyBytes()
+            val deliveryKey = contact.deliveryKey?.copyBytes()
+            if (deliveryKey == null) {
+                pauseControlForStaleDeliveryKey(database, contact)
+                envelope.fill(0)
+                return
+            }
             val sendResult =
                 try {
                     anonymousDeliveryApi.send(
@@ -809,7 +817,20 @@ internal class OutboundDrainCoordinatorImpl
             contact: ContactSecurityStorage,
             envelope: ByteArray,
         ) {
-            val deliveryKey = contact.deliveryKey.copyBytes()
+            val deliveryKey = contact.deliveryKey?.copyBytes()
+            if (deliveryKey == null) {
+                when (
+                    database.outboxStore.pauseForContactAtRevision(
+                        contact.contactId,
+                        contact.deliveryKeyRevision,
+                    )
+                ) {
+                    DeliveryKeyPauseResult.Paused -> Unit
+                    DeliveryKeyPauseResult.RevisionChanged -> Unit
+                }
+                envelope.fill(0)
+                return
+            }
             val sendResult =
                 try {
                     anonymousDeliveryApi.send(
@@ -920,13 +941,22 @@ internal class OutboundDrainCoordinatorImpl
             val localMailboxId = operation.localMailboxId ?: return SealResult.Retry
             val certificate = senderCertificate(database) ?: return SealResult.Retry
             return try {
-                sealWithCertificate(message, mailboxId, nowMillis, operation, localMailboxId, certificate)
+                sealWithCertificate(
+                    database,
+                    message,
+                    mailboxId,
+                    nowMillis,
+                    operation,
+                    localMailboxId,
+                    certificate,
+                )
             } finally {
                 certificate.fill(0)
             }
         }
 
         private suspend fun sealWithCertificate(
+            database: ValenceDatabase,
             message: Message,
             mailboxId: MailboxId,
             nowMillis: Long,
@@ -934,6 +964,7 @@ internal class OutboundDrainCoordinatorImpl
             localMailboxId: MailboxId,
             certificate: ByteArray,
         ): SealResult {
+            val senderProfile = senderProfile(database)
             val encoded =
                 when (
                     val result =
@@ -945,6 +976,7 @@ internal class OutboundDrainCoordinatorImpl
                                 conversationId = message.conversationId,
                                 body = message.body,
                                 replyToId = message.replyToId,
+                                senderProfile = senderProfile,
                             ),
                         )
                 ) {
@@ -970,6 +1002,50 @@ internal class OutboundDrainCoordinatorImpl
             } finally {
                 encoded.fill(0)
             }
+        }
+
+        private suspend fun senderProfile(database: ValenceDatabase): SenderProfile? {
+            val account = database.keyStore.getAccountState()
+            val generation = account?.nextDeliveryKeyGeneration?.minus(1)?.takeIf { it >= 1 }
+            val displayName =
+                database.preferencesStore
+                    .get()
+                    ?.nickname
+                    ?.let(::sanitizeDisplayName)
+                    ?.takeIf(String::isNotBlank)
+            val storedKey = database.keyStore.getDeliveryKey()
+            val keyBytes = storedKey?.keyBytes?.copyBytes()
+            val deliveryKey =
+                if (keyBytes != null && keyBytes.size == DELIVERY_KEY_BYTES && generation != null) {
+                    Base64.getUrlEncoder().withoutPadding().encodeToString(keyBytes)
+                } else {
+                    null
+                }
+            keyBytes?.fill(0)
+            return if (displayName == null && deliveryKey == null) {
+                null
+            } else {
+                SenderProfile(
+                    displayName = displayName,
+                    deliveryKey = deliveryKey,
+                    deliveryKeyGeneration = generation.takeIf { deliveryKey != null },
+                )
+            }
+        }
+
+        private fun sanitizeDisplayName(value: String): String {
+            val result = StringBuilder()
+            var index = 0
+            var count = 0
+            while (index < value.length && count < MAX_SENDER_NAME_CODE_POINTS) {
+                val codePoint = value.codePointAt(index)
+                if (!Character.isISOControl(codePoint)) {
+                    result.appendCodePoint(codePoint)
+                    count += 1
+                }
+                index += Character.charCount(codePoint)
+            }
+            return result.toString().trim()
         }
 
         private suspend fun commitSealedMessage(
@@ -999,6 +1075,7 @@ internal class OutboundDrainCoordinatorImpl
 
                     SignalStateCommitResult.NotBlocked,
                     SignalStateCommitResult.SessionConflict,
+                    SignalStateCommitResult.CapacityExceeded,
                     -> SealResult.Retry
                 }
             } finally {
@@ -1101,6 +1178,8 @@ internal class OutboundDrainCoordinatorImpl
         }
 
         private companion object {
+            const val DELIVERY_KEY_BYTES = 16
+            const val MAX_SENDER_NAME_CODE_POINTS = 64
             const val CERTIFICATE_REFRESH_WINDOW_MILLIS = 6 * 60 * 60 * 1_000L
             val OUTBOX_TTL_MILLIS = TimeUnit.DAYS.toMillis(30)
             const val MAX_ERROR_CODE = 9_999

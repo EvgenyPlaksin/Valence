@@ -18,6 +18,7 @@ enum class InboundDisposition(
     StaleDeliveryKeyRotation(6),
     DuplicateDeliveryKeyRotation(7),
     DeliveryReceipt(8),
+    MessageRequest(9),
 }
 
 enum class QuarantineReason(
@@ -132,4 +133,7 @@ interface LocalInboundStore {
     suspend fun quarantinedForMailbox(mailboxId: String): List<QuarantinedInboundStorage>
 
     suspend fun pruneExpiredQuarantine(nowMillis: Long): Int
+
+    suspend fun commitPendingSenderInbound(commit: PendingSenderInboundCommit): PendingSenderInboundResult =
+        PendingSenderInboundResult.SessionConflict
 }

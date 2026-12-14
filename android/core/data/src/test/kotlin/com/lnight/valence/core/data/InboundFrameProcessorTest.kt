@@ -25,11 +25,13 @@ import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.DecodedPlaintext
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.MessageId
+import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.Plaintext
 import com.lnight.valence.core.model.PlaintextCodec
 import com.lnight.valence.core.model.PlaintextCodecFailure
 import com.lnight.valence.core.model.PlaintextCodecResult
 import com.lnight.valence.core.model.PlaintextControl
+import com.lnight.valence.core.model.SenderProfile
 import com.lnight.valence.core.model.repository.OutboundDrainCoordinator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.emptyFlow
@@ -43,6 +45,166 @@ import java.lang.reflect.Proxy
 import kotlin.coroutines.CoroutineContext
 
 class InboundFrameProcessorTest {
+    @Test
+    @Suppress("LongMethod")
+    fun `unknown sender profile is staged with session commit and no visible message`() =
+        runBlocking {
+            val senderMailbox = MailboxId("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa")
+            val localMailbox = MailboxId("mbx_aaaaaaaaaaaaaaaaaaaaaaaaae")
+            var stagedRequest: PendingSenderInboundRequest? = null
+            var visibleCommit: InboundCommitRequest? = null
+            val profile = SenderProfile("Riley", "AAAAAAAAAAAAAAAAAAAAAA", 1)
+            val plaintext =
+                Plaintext(
+                    kind = MessageKind.Text,
+                    messageId = MessageId("message-request"),
+                    sentAt = 2_000L,
+                    conversationId = ConversationId("conversation-remote"),
+                    body = "hello",
+                    replyToId = null,
+                    senderProfile = profile,
+                )
+            val operation =
+                object : SignalStateOperation {
+                    override val stateStore: SignalStateStore = proxy(SignalStateStore::class.java) { _, _ -> null }
+                    override val localMailboxId = localMailbox
+                    override val hasKeyMaterialFailure = false
+
+                    override fun contactForMailbox(mailboxId: MailboxId) = null
+
+                    override suspend fun reservePreKeyIds(
+                        namespace: com.lnight.valence.core.database.PreKeyNamespace,
+                        count: Int,
+                    ) = error("unused")
+
+                    override suspend fun persistRegistrationMaterial(
+                        material: com.lnight.valence.core.crypto.RegistrationKeyMaterial,
+                        mailboxId: String,
+                        deliveryKey: CryptoBytes,
+                    ) = error("unused")
+
+                    override suspend fun commitInbound(request: InboundCommitRequest): SignalStateCommitResult {
+                        visibleCommit = request
+                        return SignalStateCommitResult.Committed
+                    }
+
+                    override suspend fun commitPendingSenderInbound(
+                        request: PendingSenderInboundRequest,
+                    ): SignalStateCommitResult {
+                        stagedRequest = request
+                        return SignalStateCommitResult.Committed
+                    }
+
+                    override suspend fun commitSessionSetup(
+                        identityKey: CryptoBytes,
+                        conversationId: ConversationId,
+                        nowMillis: Long,
+                    ) = error("unused")
+
+                    override suspend fun recordPendingIdentity(
+                        contactId: ContactId,
+                        identityKey: CryptoBytes,
+                    ) = ContactIdentityUpdateResult.Recorded
+
+                    override suspend fun sealOutbound(
+                        messageId: MessageId,
+                        envelope: ByteArray,
+                        updatedAtMillis: Long,
+                    ) = error("unused")
+
+                    override fun close() = Unit
+                }
+            val database = createDatabase(null)
+            val processor =
+                InboundFrameProcessor(
+                    databaseProvider =
+                        object : ValenceDatabaseProvider {
+                            override suspend fun open() = DatabaseOpenResult.Opened(database)
+
+                            override suspend fun close() = Unit
+                        },
+                    operationFactory =
+                        object : SignalStateOperationFactory {
+                            override suspend fun openLocal() = error("unused")
+
+                            override suspend fun openForContact(mailboxId: MailboxId) = error("unused")
+
+                            override suspend fun openInboundSnapshot() = SignalStateOperationResult.Opened(operation)
+                        },
+                    sealedSender =
+                        object : SealedSender {
+                            override fun seal(
+                                stateStore: SignalStateStore,
+                                localMailboxId: MailboxId,
+                                remoteMailboxId: MailboxId,
+                                senderCertificate: ByteArray,
+                                plaintext: ByteArray,
+                            ): CryptoResult<ByteArray> = error("unused")
+
+                            override fun unseal(
+                                stateStore: SignalStateStore,
+                                localMailboxId: MailboxId,
+                                envelope: ByteArray,
+                                serverTsMillis: Long,
+                            ) = SealedUnsealResult.Decrypted(
+                                UnsealedMessage(
+                                    senderMailboxId = senderMailbox,
+                                    senderIdentityKey = CryptoBytes(byteArrayOf(1)),
+                                    plaintext = CryptoBytes(byteArrayOf(2)),
+                                ),
+                            )
+                        },
+                    plaintextCodec =
+                        object : PlaintextCodec {
+                            override fun encode(plaintext: Plaintext) =
+                                PlaintextCodecResult.Failure(PlaintextCodecFailure.InvalidPayload)
+
+                            override fun encodeControl(
+                                control: PlaintextControl,
+                                messageId: MessageId,
+                                sentAtMillis: Long,
+                            ) = PlaintextCodecResult.Failure(PlaintextCodecFailure.InvalidPayload)
+
+                            override fun decode(bytes: ByteArray): PlaintextCodecResult<DecodedPlaintext> =
+                                PlaintextCodecResult.Success(DecodedPlaintext.Message(plaintext))
+                        },
+                    idGenerator =
+                        object : IdGenerator {
+                            override fun newMessageId() = MessageId("request-id")
+
+                            override fun newConversationId() = error("unused")
+                        },
+                    identityChangeObserver = IdentityChangeEventHub(),
+                    contactOperations = ContactOperationCoordinator(),
+                    outboundDrainCoordinator =
+                        object : OutboundDrainCoordinator {
+                            override suspend fun drainDue(): Long? = null
+                        },
+                    dispatchers =
+                        object : DispatcherProvider {
+                            override val main: CoroutineContext = Dispatchers.Unconfined
+                            override val io: CoroutineContext = Dispatchers.Unconfined
+                            override val default: CoroutineContext = Dispatchers.Unconfined
+                        },
+                    clock =
+                        object : Clock {
+                            override fun nowMillis() = 3_000L
+                        },
+                )
+
+            assertEquals(17L, processor.process(1L, 2_000L, byteArrayOf(3)))
+            assertNull(visibleCommit)
+            assertEquals(InboundDisposition.MessageRequest, stagedRequest?.disposition)
+            assertEquals(senderMailbox.value, stagedRequest?.senderMailboxId?.value)
+            assertEquals("Riley", stagedRequest?.messageRequest?.displayName)
+            assertEquals(1L, stagedRequest?.messageRequest?.deliveryKeyGeneration)
+            assertEquals("message-request", stagedRequest?.messageRequest?.messageId)
+            assertEquals(
+                InboundDisposition.MessageRequest,
+                stagedRequest?.disposition,
+            )
+        }
+
     @Test
     @Suppress("LongMethod")
     fun `delivery receipt is settled without storing a message or draining outbound work`() =
@@ -207,7 +369,7 @@ class InboundFrameProcessorTest {
             assertTrue(committedRequest?.allowSettledReplay == false)
         }
 
-    private fun createDatabase(contact: ContactSecurityStorage): ValenceDatabase {
+    private fun createDatabase(contact: ContactSecurityStorage?): ValenceDatabase {
         val contactStore =
             proxy(LocalContactStore::class.java) { method, _ ->
                 when (method.name.substringBefore('-')) {

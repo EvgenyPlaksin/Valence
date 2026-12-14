@@ -178,6 +178,7 @@ class AuthRepositoryImplTest {
                 override val conversationStore: LocalConversationStore = UnusedConversationStore
                 override val messageStore: LocalMessageStore = UnusedMessageStore
                 override val inboundStore = NoOpInboundStore
+                override val messageRequestStore = NoOpMessageRequestStore
                 override val outboxStore: LocalOutboxStore = UnusedOutboxStore
                 override val preferencesStore: LocalPreferencesStore =
                     object : LocalPreferencesStore {

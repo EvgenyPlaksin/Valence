@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1.29 |
+| **Status** | Draft v1.30 |
 | **Scope** | System contracts, module boundaries, data design, concurrency model |
 | **Out of scope** | Application code, UI design, push-notification vendor integration |
 | **Audience** | Maintainers, security reviewers, contributors |
@@ -169,6 +169,8 @@ The server is restricted to the following operations on message traffic:
 
 **Anonymous sends.** Sending over the authenticated socket would identify the sender through its JWT, so sends never use it. A send is `POST /v1/messages/{to}` with the recipient's delivery key in `X-Delivery-Key`, over a connection carrying no account credential. The server compares the SHA-256 of the presented key with the stored hash in constant time. The recipient generates the delivery key, registers its hash, and gives the key to contacts in the invite link or QR code. On rotation, the client persists the candidate key and hash, then calls JWT-authenticated `PUT /v1/keys/delivery`. Only after the server returns `204` does it promote the new key locally and enqueue a dedicated encrypted control notice for each non-blocked contact. The notice carries the new 16-byte key and a monotonically increasing generation; the server sees only the opaque Sealed Sender envelope. The endpoint accepts protocol versions N and N-1, replaces the hash immediately with no grace window, and returns an empty `204`, including on a retry of the same update. It accepts only the canonical unpadded Base64URL encoding of a 32-byte SHA-256 hash. The raw delivery key is never sent to or stored by the server. A leaked delivery key lets third parties enqueue messages up to the quotas, but never read anything, and rotation invalidates it. Prekey fetches use the same mechanism.
 
+**Encrypted sender profiles and requests.** Non-control plaintext may carry a `senderProfile` with a sanitized display name and the sender's active 16-byte delivery key plus its positive generation. These values remain inside the Double Ratchet ciphertext and Sealed Sender envelope. A recipient who decrypts a first message from an unknown, non-blocked mailbox stages its verified identity, advanced wrapped session, consumed one-time prekeys, and decoded request in SQLCipher, but creates no conversation, visible message, unread count, or delivery receipt. Control messages from unknown senders are rejected and never staged. A profile without a valid return key, or a legacy message without a profile, remains on the invite-import path. Accepting a profiled request requires a consistent return key; accept transfers the staged session and message(s) into the contact timeline and queues receipts atomically. Decline removes request content but retains the pending session; Block removes both request and pending session and suppresses future delivery.
+
 **Contact blocking.** Blocking is a local receive/display policy and a send cutoff. The client silently settles messages from a blocked contact after decryption, preserving the advanced session and consumed one-time prekeys without storing plaintext, changing conversation state, or surfacing identity-change alerts. The relay cannot identify a blocked sender, but blocking deletes queued control notices and rotating the recipient's delivery key makes the blocked contact's old key return `401`. Unblocking does not restore withheld notices; the contact must receive a later invite out of band or a subsequent rotation notice.
 
 Rotation notices are accepted only after Sealed Sender certificate validation and Double Ratchet decryption succeed, and only for a known, non-blocked contact whose identity is not `CHANGED`. The client compares the control generation with `contact.accepted_delivery_key_generation`: newer generations update the key and resume delivery-key-paused outbox rows atomically; an equal generation with the same key is an idempotent no-op, an older generation is stale, and an equal generation with a different key is rejected. No control payload is stored as a chat message or creates a conversation.
@@ -180,6 +182,7 @@ Rotation notices are accepted only after Sealed Sender certificate validation an
 | Data | Server visibility |
 |---|---|
 | Message body, attachments, filenames, MIME types | None |
+| Sender profile, request preview, accept/decline/block action | None; all are encrypted or local-only |
 | Sender timestamp, read/typing state, per-message delivery receipt | None (inside ciphertext; receipts and delivery-key rotation controls are encrypted plaintext payloads) |
 | Sender identity | None, from the first message onward (Sealed Sender) |
 | Who requested a prekey bundle | Not tied to an identity (delivery-key authorised); IP address visible at request time |
@@ -614,6 +617,8 @@ The endpoints that manage a mailbox's own keys live under `/v1/keys/`. `GET /v1/
 
 `AttachmentRef` is provisional until the separate Attachments specification is completed (section 6).
 
+`senderProfile` is optional on non-control payloads and does not change `v = 2`. When present, `displayName` is at most 64 Unicode code points and excludes control characters. `deliveryKey` is canonical unpadded Base64URL for exactly 16 bytes; `deliveryKeyGeneration` is positive and is present if and only if `deliveryKey` is present. The profile is prohibited on controls. New clients include the sanitized local profile on outbound messages when available; older clients and senders without profiles continue to use invite import. Unknown fields remain ignorable. The encoded profile contributes to the same 256-byte UTF-8 length buckets as the rest of the payload.
+
 Control payloads use the same 256-byte UTF-8 length buckets and remain inside Sealed Sender and the Double Ratchet. For `kind = "control"`, `v` must be at least 2; `conversationId`, `body`, `replyTo`, and attachments must be absent or empty, and `control` is required. `delivery_key_rotation` contains a canonical unpadded Base64URL 16-byte delivery key and a positive `generation`. `delivery_receipt` contains 1–100 distinct, non-blank message IDs, each at most 128 characters. Non-control payloads require a non-blank `conversationId` and must not contain `control`. Invalid control payloads are rejected after the ratchet advances, settled durably, and never rendered as chat bubbles. For a newly committed inbound message, the recipient queues a receipt in the same Room transaction, coalesces eligible message IDs for 250 ms, and emits batches of at most 100 distinct IDs. Receipt controls, blocked messages, duplicates, and quarantined-but-uncommitted messages never generate receipts; a quarantined message becomes eligible only after successful replay and commit. A receipt is applied atomically to matching outbound messages in that sender contact's conversation, moving only `SENT` to `DELIVERED`; `READ`, `PENDING`, and `FAILED` are unchanged. Receipt processing settles its inbound disposition without a visible message, unread-count update, or reply receipt.
 
 ```json
@@ -777,7 +782,7 @@ CREATE TABLE contact (
     display_name       TEXT    NOT NULL,
     identity_key       BLOB,
     pending_identity_key BLOB,
-    delivery_key       BLOB    NOT NULL,
+    delivery_key       BLOB,
     delivery_key_revision INTEGER NOT NULL DEFAULT 0,
     accepted_delivery_key_generation INTEGER NOT NULL DEFAULT 0,
     trust_state        INTEGER NOT NULL DEFAULT 0,
@@ -877,6 +882,42 @@ CREATE UNIQUE INDEX index_quarantined_inbound_sender_mailbox_id_server_seq
     ON quarantined_inbound (sender_mailbox_id, server_seq);
 CREATE INDEX index_quarantined_inbound_expires_at ON quarantined_inbound (expires_at);
 
+CREATE TABLE message_request (
+    request_id              TEXT PRIMARY KEY,
+    sender_mailbox_id       TEXT    NOT NULL,
+    server_seq              INTEGER,
+    server_ts               INTEGER,
+    envelope                BLOB    NOT NULL,
+    plaintext_payload       BLOB    NOT NULL,
+    message_id              TEXT    NOT NULL,
+    kind                    INTEGER NOT NULL,
+    sent_at                 INTEGER NOT NULL,
+    reply_to_id             TEXT,
+    body                    TEXT,
+    display_name            TEXT,
+    delivery_key            BLOB,
+    delivery_key_generation INTEGER,
+    received_at             INTEGER NOT NULL,
+    expires_at              INTEGER NOT NULL
+);
+
+CREATE INDEX index_message_request_sender_mailbox_id_received_at
+    ON message_request (sender_mailbox_id, received_at);
+CREATE INDEX index_message_request_expires_at ON message_request (expires_at);
+
+CREATE TABLE pending_sender_session (
+    sender_mailbox_id       TEXT PRIMARY KEY,
+    verified_identity_key   BLOB    NOT NULL,
+    record_blob             BLOB    NOT NULL,
+    record_iv               BLOB    NOT NULL,
+    record_version          INTEGER NOT NULL,
+    session_revision        INTEGER NOT NULL DEFAULT 0,
+    updated_at              INTEGER NOT NULL,
+    expires_at              INTEGER NOT NULL
+);
+
+CREATE INDEX index_pending_sender_session_expires_at ON pending_sender_session (expires_at);
+
 CREATE TABLE registration_id (
     id              INTEGER PRIMARY KEY CHECK (id = 1),
     registration_id INTEGER NOT NULL
@@ -908,6 +949,7 @@ Schema version 6 adds `signal_session.session_revision`, separate from `record_v
 Schema version 7 adds `user_preferences`; migration `6 → 7` initializes the singleton with system theme, dynamic color, and App Lock disabled. Schema version 8 adds `contact.blocked` with default `0`; migration `7 → 8` preserves existing contacts as unblocked. Deleting a conversation cascades its messages and outbox while preserving its contact, trust state, and Signal session. Deleting the contact instead cascades the contact's session and conversation history. Blocking atomically marks queued outbound messages failed and removes their outbox rows, so unblocking never revives old sends.
 Schema version 9 adds `contact.favorite` with default `0`; migration `8 → 9` preserves existing contacts as non-favorites. Favorites are independent of conversation pinning, and a favorite remains available even when no conversation row exists.
 Schema version 10 adds delivery-key generation state and a dedicated `control_outbox`. The rotation generation is distinct from `delivery_key_revision`, which remains a local compare-and-set counter. `control_outbox` is keyed by `control_id`, references `contact` with `ON DELETE CASCADE`, and is independent of conversations and visible messages. Its `(contact_id, control_kind, generation)` unique index makes fan-out idempotent. `payload_blob` is cleared in the same transaction that stores `envelope_blob` and the advanced Signal session; retries then send the exact envelope bytes. `state` is `0 = READY`, `1 = PAUSED_DELIVERY_KEY`, or `2 = PAUSED_IDENTITY_CHANGED`; rows expire after 30 days. Control inbound dispositions are appended after existing stored values without renumbering them. Deleting a conversation does not affect control delivery; deleting a contact removes its control rows. Delivery-receipt rows use a per-contact generation and are batched before sealing without adding a Room migration.
+Schema version 11 makes `contact.delivery_key` nullable for legacy and request-imported contacts, and adds bounded `message_request` plus `pending_sender_session` storage. Migration `10 → 11` preserves existing contacts, sessions, conversations, messages, and outboxes while rebuilding the contact table, then creates request/session expiry indexes. The request row retains the complete decoded payload, original envelope, verified mailbox, sanitized preview metadata, and optional return-key profile. Pending sessions use the existing wrapped Signal record format and are mailbox-keyed until acceptance. Request content expires after 30 days; decline keeps the pending session for future decryption, while block deletes it.
 
 Opening a conversation and receiving an inbound message while it is visible clears `conversation.unread_count` and changes local inbound message statuses to `READ` in one Room transaction. This is local state and does not depend on network availability.
 
@@ -1038,7 +1080,9 @@ Pre-decrypt settled-sequence check
 SealedSessionCipher.decrypt(K = 1, certificate time = serverTs)
         │
         ├── rejected/duplicate ──► durable disposition
-        ├── unknown sender ──────► bounded quarantine
+        ├── unknown control ─────► rejected disposition
+        ├── profiled unknown message ─► staged message request
+        ├── legacy unknown message ─► bounded quarantine
         ├── verified identity change ─► pending key + pause + quarantine + event
         ▼
 Lazy on-demand key unwrap → message decode → Room transaction
@@ -1068,7 +1112,9 @@ Decoded controls follow the same authenticated and ordered commit path but never
 
 For each newly committed inbound message from a non-blocked contact, the same Room transaction inserts a pending `delivery_receipt` control. Pending receipt payloads are debounced for 250 ms and combined into controls of at most 100 distinct message IDs before Sealed Sender sealing. Duplicate, blocked, invalid, quarantined, and control frames do not create receipts. A successfully replayed quarantined message becomes eligible only at the transaction that inserts it into the visible timeline. The sealed receipt is retried using its persisted envelope, and receiving it updates the sender's conversation reactively through the message flow.
 
-Unknown senders and verified identity changes are stored in bounded quarantine, at most 64 KiB per envelope, 200 rows total, 100 per sender, with 30-day expiry. Invalid-certificate envelopes are never quarantined. `IdentityChanged` is emitted and the contact is marked `CHANGED` only after libsignal has verified the sender certificate signature; that transition also stores `pending_identity_key` and pauses the contact's outbox. Quarantined messages are replayed after identity confirmation or the matching invite is imported.
+After successful Sealed Sender validation and decryption, an unknown control payload is settled as rejected without creating a request or chat row. An unknown non-control message with a valid `senderProfile` atomically persists its advanced wrapped session, consumed EC/Kyber one-time prekeys, original envelope, complete decoded plaintext, sanitized preview, and `MESSAGE_REQUEST` disposition. The sync cursor and `delivery.confirm` may advance only after that transaction commits. No visible conversation/message, unread increment, or receipt is created while the message is pending. The pending session is capped and expires with the request; acceptance atomically transfers it into the contact's normal `signal_session`, commits all staged messages to the timeline, and queues delivery receipts. Decline deletes request rows but keeps the advanced pending session. Block removes requests and pending session, and creates or updates the local blocked contact.
+
+Unknown messages without a profile, and unprofiled messages from older clients, use bounded opaque-envelope quarantine, at most 64 KiB per envelope, 200 rows total, 100 per sender, with 30-day expiry. Invalid-certificate envelopes are never quarantined. A profile without a valid return key can be previewed but cannot be accepted until the sender provides an invite. `IdentityChanged` is emitted and the contact is marked `CHANGED` only after libsignal has verified the sender certificate signature; that transition also stores `pending_identity_key` and pauses the contact's outbox. Quarantined messages are replayed after identity confirmation or the matching invite is imported.
 
 The server's `delivery.confirm(upToServerSeq)` is cumulative, so a later successful frame may not confirm past an unresolved lower sequence. Durable dispositions beyond a gap are retained; only a contiguous watermark is sent. Invalid-certificate or malformed plaintext frames receive a durable rejected disposition so they do not replay forever, while retryable local failures and CAS conflicts do not advance the watermark. Confirmation is sent only after the Room commit.
 
@@ -1122,6 +1168,7 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 - `:core:crypto` integration tests run two in-memory parties through the full flow: registration bundle, session establishment, sealed round trip, out-of-order delivery, replay rejection, and identity change. Cryptographic correctness itself is libsignal's responsibility and is covered by its own test suite. Valence's tests verify that it is wired correctly.
 - `:core:data` tests use store fakes to verify operation-scoped state loading, explicit unknown-contact and identity-change failures, atomic session/envelope commits, one-call sealing, exact-envelope retries, delivery-key revision races, and expiry handling. `:core:network` MockWebServer tests verify anonymous send status mapping, TTL and size limits, raw-version validation, and absence of `Authorization`. Room migrations and transactions are covered by migration-helper and database tests, including `4 → 5`, lazy conversation uniqueness, and outbox state transitions.
 - Delivery-receipt tests verify atomic enqueue with inbound commit, 250 ms batching and the 100-ID limit, loop prevention for controls, blocked-contact exclusion, quarantine replay eligibility, atomic `SENT` to `DELIVERED` promotion, non-regression of other statuses, and a two-party message/receipt round trip.
+- Message-request tests verify sender-profile validation and legacy fallback, unknown-control rejection, atomic request/session/prekey/cursor staging, nullable delivery-key migration, acceptance with atomic timeline and receipt creation, decline retention of pending session state, and block cleanup. Compose tests and Roborazzi light/dark snapshots cover request list/detail privacy copy and actions.
 - Contacts directory tests cover blocked-contact exclusion, favorite state without conversations, alphabetic and `#` grouping, diacritic-normalized search, and fast-scroll index behavior. Room `8 → 9` migration tests preserve favorite defaults, while message deletion tests verify outbox cascade, conversation summary recalculation, unread decrement for inbound rows, and preservation of Signal sessions and sync cursor.
 - Server tests run fast in-memory unit tests with `testApplication` and store fakes via `:server:test`. A dedicated `:server:integrationTest` task runs PostgreSQL 17 and Redis 8.12 integration tests using Testcontainers, including two-instance delivery, stale-confirm fencing, Redis-unavailable polling, reconnect catch-up, and purge-lock contention.
 - Contract tests on both `android/` and `server/` read the golden JSON fixtures from `protocol/` and fail if either side cannot parse or reproduce them.
@@ -1425,3 +1472,10 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 - Receipt creation excludes controls, blocked contacts, duplicates, and uncommitted quarantine entries; successful quarantined-message replay queues a receipt atomically with visible-message persistence.
 - Receipt controls travel inside the existing Double Ratchet and Sealed Sender envelope. Their receiver atomically promotes matching outbound `SENT` messages to `DELIVERED`, without regressing other statuses, creating chat rows, changing unread counts, or replying with another receipt.
 - The conversation timeline observes Room message flows and renders `DELIVERED` using the primary double-check status indicator. The relay learns neither the acknowledged message IDs nor which peer generated the receipt.
+
+## Appendix CJ: Android Message Requests
+
+- Added Room schema version 11 with nullable contact delivery keys, bounded encrypted request staging, and mailbox-keyed wrapped pending sessions. The `10 → 11` migration preserves existing contact and conversation state.
+- Unknown profiled messages stage their verified identity, ratchet session, consumed one-time prekeys, envelope, and decoded preview atomically. Unknown controls are rejected; unprofiled messages retain the invite-import quarantine flow.
+- Added Message Requests list/detail UI with localized privacy guidance and Accept, Decline, and Block actions. Accept transfers the pending session and messages into the visible conversation and enqueues receipts in one transaction; Decline retains pending ratchet state; Block removes it.
+- Outbound non-control payloads include the local sanitized display name and current delivery-key generation when available. Sender profile contents remain protected by end-to-end encryption and are never visible to the relay.

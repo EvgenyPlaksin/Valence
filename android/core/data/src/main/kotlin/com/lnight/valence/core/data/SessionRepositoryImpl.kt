@@ -113,7 +113,9 @@ internal class SessionRepositoryImpl
             }
 
         private suspend fun fetchAndValidateBundle(contact: ContactSecurityStorage): BundleResult {
-            val deliveryKey = contact.deliveryKey.copyBytes()
+            val deliveryKey =
+                contact.deliveryKey?.copyBytes()
+                    ?: return BundleResult.Failed(SessionSetupResult.StaleDeliveryKey)
             val fetched =
                 try {
                     preKeyApi.fetchPreKeyBundle(contact.mailboxId, deliveryKey)

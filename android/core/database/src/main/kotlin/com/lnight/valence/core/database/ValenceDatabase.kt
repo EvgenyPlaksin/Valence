@@ -37,6 +37,7 @@ interface ValenceDatabase {
     val conversationStore: LocalConversationStore
     val messageStore: LocalMessageStore
     val inboundStore: LocalInboundStore
+    val messageRequestStore: LocalMessageRequestStore
     val outboxStore: LocalOutboxStore
 
     fun close()
@@ -88,6 +89,13 @@ internal class ValenceDatabaseImpl(
     override val messageStore: LocalMessageStore =
         MessageStoreImpl(roomDatabase, messageMapper)
     override val inboundStore: LocalInboundStore = InboundStoreImpl(roomDatabase)
+    override val messageRequestStore: LocalMessageRequestStore =
+        MessageRequestStoreImpl(
+            roomDatabase,
+            ContactEntityMapper(),
+            ConversationEntityMapper(),
+            MessageEntityMapper(),
+        )
     override val outboxStore: LocalOutboxStore =
         OutboxStoreImpl(
             roomDatabase,

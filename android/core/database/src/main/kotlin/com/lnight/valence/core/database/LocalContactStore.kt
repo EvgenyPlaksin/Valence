@@ -121,7 +121,7 @@ data class ContactSecurityStorage(
     val mailboxId: String,
     val identityKey: ImmutableBytes?,
     val pendingIdentityKey: ImmutableBytes?,
-    val deliveryKey: ImmutableBytes,
+    val deliveryKey: ImmutableBytes?,
     val deliveryKeyRevision: Long = 0,
     val trustState: ContactTrustState,
     val blocked: Boolean = false,

@@ -1,11 +1,13 @@
 package com.lnight.valence.features.chatlist.impl.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lnight.valence.features.chatlist.api.AddContactDestination
 import com.lnight.valence.features.chatlist.api.ChatListDestination
 import com.lnight.valence.features.chatlist.api.ChatListNavigator
+import com.lnight.valence.features.chatlist.impl.presentation.ChatListUiAction
 import com.lnight.valence.features.chatlist.impl.presentation.ChatListUiEvent
 import com.lnight.valence.features.chatlist.impl.presentation.ChatListViewModel
 import com.lnight.valence.features.conversation.api.ConversationDestination
@@ -39,7 +41,14 @@ fun ChatListRoute(
             }
         }
     }
-    ChatListScreen(state.value, viewModel::onAction, scrollToTopRequest = scrollToTopRequest)
+    BackHandler(enabled = state.value.isMessageRequestsVisible) {
+        viewModel.onAction(ChatListUiAction.CloseMessageRequests)
+    }
+    if (state.value.isMessageRequestsVisible) {
+        MessageRequestsScreen(state.value, viewModel::onAction)
+    } else {
+        ChatListScreen(state.value, viewModel::onAction, scrollToTopRequest = scrollToTopRequest)
+    }
 }
 
 private fun AddContactDestination.toChatListDestination(): ChatListDestination =

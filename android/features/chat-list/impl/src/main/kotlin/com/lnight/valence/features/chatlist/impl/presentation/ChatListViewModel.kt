@@ -4,11 +4,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lnight.valence.core.model.ConnectionState
 import com.lnight.valence.core.model.ConversationSummary
+import com.lnight.valence.core.model.MailboxId
+import com.lnight.valence.core.model.repository.MessageRequestResult
 import com.lnight.valence.features.chatlist.api.AddContactTab
+import com.lnight.valence.features.chatlist.impl.domain.AcceptMessageRequestUseCase
+import com.lnight.valence.features.chatlist.impl.domain.BlockMessageRequestUseCase
+import com.lnight.valence.features.chatlist.impl.domain.DeclineMessageRequestUseCase
 import com.lnight.valence.features.chatlist.impl.domain.DeleteChatUseCase
 import com.lnight.valence.features.chatlist.impl.domain.FilterChatListUseCase
 import com.lnight.valence.features.chatlist.impl.domain.ObserveChatListUseCase
 import com.lnight.valence.features.chatlist.impl.domain.ObserveConnectionStateUseCase
+import com.lnight.valence.features.chatlist.impl.domain.ObserveMessageRequestsUseCase
 import com.lnight.valence.features.chatlist.impl.domain.ObserveUnknownSenderRequestCountUseCase
 import com.lnight.valence.features.chatlist.impl.domain.SetChatBlockedUseCase
 import com.lnight.valence.features.chatlist.impl.domain.SetChatMutedUseCase
@@ -33,6 +39,10 @@ class ChatListViewModel
         private val observeConnectionState: ObserveConnectionStateUseCase,
         private val filterChatList: FilterChatListUseCase,
         private val observeUnknownSenderRequestCount: ObserveUnknownSenderRequestCountUseCase,
+        private val observeMessageRequests: ObserveMessageRequestsUseCase,
+        private val acceptMessageRequest: AcceptMessageRequestUseCase,
+        private val declineMessageRequest: DeclineMessageRequestUseCase,
+        private val blockMessageRequest: BlockMessageRequestUseCase,
         private val setChatPinned: SetChatPinnedUseCase,
         private val setChatMuted: SetChatMutedUseCase,
         private val setChatBlocked: SetChatBlockedUseCase,
@@ -89,6 +99,25 @@ class ChatListViewModel
                     }
             }
             viewModelScope.launch {
+                observeMessageRequests()
+                    .catch {
+                        mutableUiState.value =
+                            mutableUiState.value.copy(error = ChatListError.RequestCountLoadFailed)
+                    }.collect { requests ->
+                        mutableUiState.value =
+                            mutableUiState.value.copy(
+                                messageRequests = requests,
+                                unknownSenderRequestCount = requests.size,
+                                selectedMessageRequest =
+                                    mutableUiState.value.selectedMessageRequest?.let { selected ->
+                                        requests.firstOrNull {
+                                            it.senderMailboxId == selected.senderMailboxId
+                                        }
+                                    },
+                            )
+                    }
+            }
+            viewModelScope.launch {
                 combine(
                     conversations,
                     mutableUiState
@@ -104,14 +133,123 @@ class ChatListViewModel
         fun onAction(action: ChatListUiAction) {
             when (action) {
                 ChatListUiAction.ToggleSearch -> toggleSearch()
+
                 is ChatListUiAction.UpdateSearchQuery -> updateSearchQuery(action.value)
+
                 ChatListUiAction.CloseSearch -> closeSearch()
+
                 ChatListUiAction.ToggleFab -> toggleFab()
+
                 is ChatListUiAction.AddContact -> openAddContact(action)
+
                 ChatListUiAction.OpenSettings -> openSettings()
+
                 is ChatListUiAction.OpenConversation -> openConversation(action)
+
                 ChatListUiAction.DismissError -> updateState { it.copy(error = null) }
+
+                ChatListUiAction.OpenMessageRequests,
+                ChatListUiAction.CloseMessageRequests,
+                is ChatListUiAction.SelectMessageRequest,
+                ChatListUiAction.AcceptMessageRequest,
+                ChatListUiAction.DeclineMessageRequest,
+                ChatListUiAction.BlockMessageRequest,
+                ChatListUiAction.DismissMessageRequestResult,
+                -> handleMessageRequestAction(action)
+
                 else -> handleConversationAction(action)
+            }
+        }
+
+        private fun handleMessageRequestAction(action: ChatListUiAction) {
+            when (action) {
+                ChatListUiAction.OpenMessageRequests -> {
+                    updateState {
+                        it.copy(
+                            isMessageRequestsVisible = true,
+                            selectedMessageRequest = null,
+                            messageRequestResult = null,
+                        )
+                    }
+                }
+
+                ChatListUiAction.CloseMessageRequests -> {
+                    updateState {
+                        it.copy(
+                            isMessageRequestsVisible = false,
+                            selectedMessageRequest = null,
+                            messageRequestResult = null,
+                        )
+                    }
+                }
+
+                is ChatListUiAction.SelectMessageRequest -> {
+                    val selected =
+                        mutableUiState.value.messageRequests.firstOrNull {
+                            it.senderMailboxId == action.senderMailboxId
+                        }
+                    updateState {
+                        it.copy(selectedMessageRequest = selected, messageRequestResult = null)
+                    }
+                }
+
+                ChatListUiAction.AcceptMessageRequest -> {
+                    performMessageRequestAction(acceptMessageRequest::invoke)
+                }
+
+                ChatListUiAction.DeclineMessageRequest -> {
+                    performMessageRequestAction(declineMessageRequest::invoke)
+                }
+
+                ChatListUiAction.BlockMessageRequest -> {
+                    performMessageRequestAction(blockMessageRequest::invoke)
+                }
+
+                ChatListUiAction.DismissMessageRequestResult -> {
+                    updateState { it.copy(messageRequestResult = null) }
+                }
+
+                else -> {}
+            }
+        }
+
+        private fun performMessageRequestAction(operation: suspend (MailboxId) -> MessageRequestResult) {
+            val request = mutableUiState.value.selectedMessageRequest ?: return
+            viewModelScope.launch {
+                val result = operation(request.senderMailboxId)
+                when (result) {
+                    is MessageRequestResult.Accepted,
+                    MessageRequestResult.Declined,
+                    MessageRequestResult.Blocked,
+                    -> {
+                        updateState {
+                            it.copy(
+                                selectedMessageRequest = null,
+                                messageRequestResult = MessageRequestUiResult.ActionSucceeded,
+                            )
+                        }
+                    }
+
+                    MessageRequestResult.RequiresInvite -> {
+                        updateState { it.copy(messageRequestResult = MessageRequestUiResult.RequiresInvite) }
+                    }
+
+                    MessageRequestResult.IdentityChanged -> {
+                        updateState { it.copy(messageRequestResult = MessageRequestUiResult.IdentityChanged) }
+                    }
+
+                    MessageRequestResult.ConflictingDeliveryKey -> {
+                        updateState {
+                            it.copy(messageRequestResult = MessageRequestUiResult.ConflictingDeliveryKey)
+                        }
+                    }
+
+                    MessageRequestResult.NotFound,
+                    MessageRequestResult.PersistenceFailure,
+                    -> {
+                        updateState { it.copy(messageRequestResult = MessageRequestUiResult.ActionFailed) }
+                    }
+                }
             }
         }
 

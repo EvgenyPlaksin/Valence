@@ -303,7 +303,7 @@ private fun ChatListBody(
         if (state.unknownSenderRequestCount > 0 && !state.searchExpanded) {
             UnknownSenderRequestIndicator(
                 count = state.unknownSenderRequestCount,
-                onClick = { onAction(ChatListUiAction.AddContact(AddContactTab.Paste)) },
+                onClick = { onAction(ChatListUiAction.OpenMessageRequests) },
             )
         }
         val errorMessage =
@@ -350,7 +350,7 @@ private fun UnknownSenderRequestIndicator(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = pluralStringResource(R.plurals.chat_list_unknown_sender_requests, count, count),
+                text = stringResource(R.string.chat_list_message_request_count, count),
                 color = colors.onSecondaryContainer,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
