@@ -9,6 +9,7 @@ import com.lnight.valence.core.crypto.SealedUnsealResult
 import com.lnight.valence.core.database.ContactIdentityUpdateResult
 import com.lnight.valence.core.database.ContactSecurityStorage
 import com.lnight.valence.core.database.DatabaseOpenResult
+import com.lnight.valence.core.database.DeliveryReceiptOutboxCandidate
 import com.lnight.valence.core.database.ImmutableBytes
 import com.lnight.valence.core.database.InboundDisposition
 import com.lnight.valence.core.database.InboundDispositionResult
@@ -30,6 +31,7 @@ import com.lnight.valence.core.model.PlaintextControl
 import com.lnight.valence.core.model.repository.IdentityChangeObserver
 import com.lnight.valence.core.model.repository.OutboundDrainCoordinator
 import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -200,7 +202,7 @@ internal class InboundFrameProcessor
                         contact = contact,
                         result = result,
                         quarantinedServerSeq = quarantinedServerSeq,
-                        onRotationCommitted = { drainAfterCommit = true },
+                        onOutboundWorkQueued = { drainAfterCommit = true },
                     )
                 }
             if (drainAfterCommit) outboundDrainCoordinator.drainDue()
@@ -216,7 +218,7 @@ internal class InboundFrameProcessor
             contact: ContactSecurityStorage,
             result: SealedUnsealResult.Decrypted,
             quarantinedServerSeq: Long?,
-            onRotationCommitted: () -> Unit,
+            onOutboundWorkQueued: () -> Unit,
         ): DecryptedProcessingResult =
             when {
                 contact.blocked -> {
@@ -254,7 +256,7 @@ internal class InboundFrameProcessor
                         contact,
                         result,
                         quarantinedServerSeq,
-                        onRotationCommitted,
+                        onOutboundWorkQueued,
                     )
                 }
             }
@@ -282,6 +284,7 @@ internal class InboundFrameProcessor
                     identityKey = result.message.senderIdentityKey,
                     message = null,
                     control = null,
+                    deliveryReceiptCandidate = null,
                     disposition = InboundDisposition.Blocked,
                     quarantinedServerSeq = quarantinedServerSeq,
                 )
@@ -296,7 +299,7 @@ internal class InboundFrameProcessor
             contact: ContactSecurityStorage,
             result: SealedUnsealResult.Decrypted,
             quarantinedServerSeq: Long?,
-            onRotationCommitted: () -> Unit,
+            onOutboundWorkQueued: () -> Unit,
         ): DecryptedProcessingResult {
             val decoded = decodePlaintext(result)
             return if (operation.hasKeyMaterialFailure) {
@@ -304,14 +307,18 @@ internal class InboundFrameProcessor
             } else {
                 val plaintextMessage = (decoded as? DecodedPlaintext.Message)?.plaintext
                 val message = plaintextMessage?.toInboundMessage(serverSeq, serverTsMillis)
-                val control = (decoded as? DecodedPlaintext.Control)?.value
-                val disposition =
-                    when {
-                        message != null -> InboundDisposition.Stored
-                        control is PlaintextControl.DeliveryKeyRotation -> InboundDisposition.DeliveryKeyRotation
-                        control is PlaintextControl.DeliveryReceipt -> InboundDisposition.DeliveryReceipt
-                        else -> InboundDisposition.Rejected
+                val isDuplicate = message?.let { database.messageStore.getMessage(it.id) != null } == true
+                val deliveryReceiptCandidate =
+                    if (message != null && !isDuplicate) {
+                        createDeliveryReceiptCandidate(message)
+                    } else {
+                        null
                     }
+                if (message != null && !isDuplicate && deliveryReceiptCandidate == null) {
+                    return DecryptedProcessingResult.Failed
+                }
+                val control = (decoded as? DecodedPlaintext.Control)?.value
+                val disposition = dispositionFor(message, control)
                 val commit =
                     commitDecrypted(
                         database = database,
@@ -323,13 +330,60 @@ internal class InboundFrameProcessor
                         identityKey = result.message.senderIdentityKey,
                         message = message,
                         control = control,
+                        deliveryReceiptCandidate = deliveryReceiptCandidate,
                         disposition = disposition,
                         quarantinedServerSeq = quarantinedServerSeq,
                     )
-                if (commit == DecryptedProcessingResult.Committed && control is PlaintextControl.DeliveryKeyRotation) {
-                    onRotationCommitted()
+                if (
+                    commit == DecryptedProcessingResult.Committed &&
+                    (message != null || control is PlaintextControl.DeliveryKeyRotation)
+                ) {
+                    onOutboundWorkQueued()
                 }
                 commit
+            }
+        }
+
+        private fun dispositionFor(
+            message: Message?,
+            control: PlaintextControl?,
+        ): InboundDisposition =
+            when {
+                message != null -> InboundDisposition.Stored
+                control is PlaintextControl.DeliveryKeyRotation -> InboundDisposition.DeliveryKeyRotation
+                control is PlaintextControl.DeliveryReceipt -> InboundDisposition.DeliveryReceipt
+                else -> InboundDisposition.Rejected
+            }
+
+        private suspend fun createDeliveryReceiptCandidate(message: Message): DeliveryReceiptOutboxCandidate? {
+            val controlId = idGenerator.newMessageId()
+            val nowMillis = clock.nowMillis()
+            val encoded =
+                withContext(dispatchers.default) {
+                    plaintextCodec.encodeControl(
+                        control = PlaintextControl.DeliveryReceipt(listOf(message.id)),
+                        messageId = controlId,
+                        sentAtMillis = nowMillis,
+                    )
+                }
+            return when (encoded) {
+                is PlaintextCodecResult.Failure -> {
+                    null
+                }
+
+                is PlaintextCodecResult.Success -> {
+                    val bytes = encoded.value
+                    try {
+                        DeliveryReceiptOutboxCandidate(
+                            controlId = controlId.value,
+                            payloadBlob = ImmutableBytes(bytes),
+                            nextAttemptAtMillis = Math.addExact(nowMillis, RECEIPT_DEBOUNCE_MILLIS),
+                            expiresAtMillis = Math.addExact(nowMillis, CONTROL_EXPIRY_MILLIS),
+                        )
+                    } finally {
+                        bytes.fill(0)
+                    }
+                }
             }
         }
 
@@ -397,6 +451,7 @@ internal class InboundFrameProcessor
             identityKey: CryptoBytes,
             message: Message?,
             control: PlaintextControl?,
+            deliveryReceiptCandidate: DeliveryReceiptOutboxCandidate?,
             disposition: InboundDisposition,
             quarantinedServerSeq: Long?,
         ): DecryptedProcessingResult {
@@ -409,6 +464,7 @@ internal class InboundFrameProcessor
                         identityKey = identityKey,
                         message = message,
                         control = control,
+                        deliveryReceiptCandidate = deliveryReceiptCandidate,
                         disposition = disposition,
                         committedAtMillis = clock.nowMillis(),
                         quarantinedServerSeq = quarantinedServerSeq,
@@ -584,6 +640,8 @@ internal class InboundFrameProcessor
         private companion object {
             const val MAX_SESSION_CONFLICT_RETRIES = 3
             const val QUARANTINE_RETENTION_MILLIS = 30L * 24 * 60 * 60 * 1000
+            const val RECEIPT_DEBOUNCE_MILLIS = 250L
+            val CONTROL_EXPIRY_MILLIS = TimeUnit.DAYS.toMillis(30)
         }
 
         private enum class DecryptedProcessingResult {

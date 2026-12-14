@@ -41,6 +41,24 @@ internal interface MessageDao {
     @Query(
         """
         UPDATE message
+        SET status = :deliveredStatus
+        WHERE conversation_id = :conversationId
+            AND direction = :outboundDirection
+            AND status = :sentStatus
+            AND message_id IN (:messageIds)
+        """,
+    )
+    suspend fun markOutboundDelivered(
+        conversationId: String,
+        messageIds: List<String>,
+        outboundDirection: Int,
+        sentStatus: Int,
+        deliveredStatus: Int,
+    ): Int
+
+    @Query(
+        """
+        UPDATE message
         SET status = :readStatus
         WHERE conversation_id = :conversationId
             AND direction = :inboundDirection

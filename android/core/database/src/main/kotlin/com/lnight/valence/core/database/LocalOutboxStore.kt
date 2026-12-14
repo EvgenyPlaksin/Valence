@@ -55,6 +55,17 @@ interface LocalOutboxStore {
         envelope: ImmutableBytes,
     ): MessageMutationResult = MessageMutationResult.MissingOutbox
 
+    suspend fun sealControlBatchOutbound(
+        controlIds: List<String>,
+        session: SignalSessionStorage,
+        envelope: ImmutableBytes,
+    ): MessageMutationResult =
+        if (controlIds.size == 1) {
+            sealControlOutbound(controlIds.single(), session, envelope)
+        } else {
+            MessageMutationResult.MissingOutbox
+        }
+
     suspend fun completeControl(controlId: String): Boolean = false
 
     suspend fun pausedRotationControls(

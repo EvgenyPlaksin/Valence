@@ -45,6 +45,7 @@ data class InboundMessageCommit(
     val session: SignalSessionStorage,
     val message: Message?,
     val control: PlaintextControl? = null,
+    val deliveryReceiptCandidate: DeliveryReceiptOutboxCandidate? = null,
     val disposition: InboundDisposition,
     val consumedOneTimePreKeyId: Int?,
     val consumedOneTimeKyberPreKeyId: Int?,

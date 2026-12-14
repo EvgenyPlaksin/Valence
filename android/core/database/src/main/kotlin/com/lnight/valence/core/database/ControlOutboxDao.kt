@@ -36,6 +36,30 @@ internal interface ControlOutboxDao {
 
     @Query(
         """
+        SELECT COALESCE(MAX(generation), 0) FROM control_outbox
+        WHERE contact_id = :contactId AND control_kind = :controlKind
+        """,
+    )
+    suspend fun getMaxGeneration(
+        contactId: String,
+        controlKind: String,
+    ): Long
+
+    @Query(
+        """
+        UPDATE control_outbox
+        SET next_attempt_at = MAX(next_attempt_at, :nextAttemptAtMillis)
+        WHERE contact_id = :contactId AND control_kind = 'delivery_receipt'
+            AND state = 0 AND payload_blob IS NOT NULL AND envelope_blob IS NULL
+        """,
+    )
+    suspend fun debouncePendingDeliveryReceipts(
+        contactId: String,
+        nextAttemptAtMillis: Long,
+    ): Int
+
+    @Query(
+        """
         SELECT * FROM control_outbox
         WHERE contact_id = :contactId AND control_kind = 'delivery_key_rotation'
             AND state = 2 AND expires_at > :nowMillis
@@ -72,6 +96,9 @@ internal interface ControlOutboxDao {
 
     @Query("DELETE FROM control_outbox WHERE control_id = :controlId")
     suspend fun delete(controlId: String): Int
+
+    @Query("DELETE FROM control_outbox WHERE control_id IN (:controlIds)")
+    suspend fun deleteMany(controlIds: List<String>): Int
 
     @Query("SELECT MIN(next_attempt_at) FROM control_outbox WHERE state = 0")
     suspend fun getNextAttemptAt(): Long?

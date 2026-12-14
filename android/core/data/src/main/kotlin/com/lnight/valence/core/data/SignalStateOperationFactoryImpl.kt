@@ -367,6 +367,7 @@ private class Operation(
                                 ),
                             message = request.message,
                             control = request.control,
+                            deliveryReceiptCandidate = request.deliveryReceiptCandidate,
                             disposition = request.disposition,
                             consumedOneTimePreKeyId = consumedEc,
                             consumedOneTimeKyberPreKeyId = consumedKyber,
@@ -539,6 +540,46 @@ private class Operation(
                 when (
                     database.outboxStore.sealControlOutbound(
                         controlId,
+                        SignalSessionStorage(
+                            contactId = contact,
+                            recordBlob = ImmutableBytes(wrappedSession.ciphertext.copyBytes()),
+                            recordIv = ImmutableBytes(wrappedSession.iv.copyBytes()),
+                            recordVersion = 1,
+                            updatedAtMillis = updatedAtMillis,
+                            sessionRevision = sessionRevisions[contact] ?: 0,
+                        ),
+                        ImmutableBytes(envelope),
+                    )
+                ) {
+                    MessageMutationResult.Updated -> SignalStateCommitResult.Committed
+                    MessageMutationResult.SessionConflict -> SignalStateCommitResult.SessionConflict
+                    MessageMutationResult.MissingOutbox -> SignalStateCommitResult.MissingOutbox
+                    MessageMutationResult.MissingMessage -> SignalStateCommitResult.MissingMessage
+                }
+            }
+        } finally {
+            close()
+        }
+
+    override suspend fun sealControlBatchOutbound(
+        controlIds: List<String>,
+        envelope: ByteArray,
+        updatedAtMillis: Long,
+    ): SignalStateCommitResult =
+        try {
+            withContext(dispatchers.io) {
+                if (store.identityChanged) return@withContext SignalStateCommitResult.IdentityChanged
+                val contact = contactId ?: return@withContext SignalStateCommitResult.KeyMaterialUnavailable
+                val address = sessionAddress ?: return@withContext SignalStateCommitResult.KeyMaterialUnavailable
+                val serializedSession =
+                    store.getSession(address)
+                        ?: return@withContext SignalStateCommitResult.KeyMaterialUnavailable
+                val wrappedSession =
+                    recordMapper.wrap(serializedSession)
+                        ?: return@withContext SignalStateCommitResult.KeyMaterialUnavailable
+                when (
+                    database.outboxStore.sealControlBatchOutbound(
+                        controlIds,
                         SignalSessionStorage(
                             contactId = contact,
                             recordBlob = ImmutableBytes(wrappedSession.ciphertext.copyBytes()),

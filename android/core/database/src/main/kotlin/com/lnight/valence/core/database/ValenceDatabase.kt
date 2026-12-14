@@ -1374,6 +1374,9 @@ internal class MessageStoreImpl(
         require(commit.control == null || commit.message == null) {
             "Inbound controls cannot create visible messages"
         }
+        require(commit.deliveryReceiptCandidate == null || (commit.message != null && commit.control == null)) {
+            "Delivery receipts require a non-control inbound message"
+        }
 
         return roomDatabase.withTransaction {
             val inboundDao = roomDatabase.inboundDao()
@@ -1443,6 +1446,7 @@ internal class MessageStoreImpl(
                     }
 
                     commit.control is PlaintextControl.DeliveryReceipt -> {
+                        applyDeliveryReceipt(commit.contactId, commit.control)
                         InboundDisposition.DeliveryReceipt
                     }
 
@@ -1505,6 +1509,42 @@ internal class MessageStoreImpl(
                         unreadDelta = 1,
                     ) == 1,
                 ) { "Conversation summary update failed" }
+                commit.deliveryReceiptCandidate?.let { candidate ->
+                    val generation =
+                        maxOf(
+                            commit.serverSeq,
+                            Math.addExact(cursor, 1L),
+                            Math.addExact(
+                                roomDatabase.controlOutboxDao().getMaxGeneration(
+                                    commit.contactId.value,
+                                    DELIVERY_RECEIPT_CONTROL_KIND,
+                                ),
+                                1L,
+                            ),
+                        )
+                    val controlDao = roomDatabase.controlOutboxDao()
+                    controlDao.debouncePendingDeliveryReceipts(
+                        contactId = commit.contactId.value,
+                        nextAttemptAtMillis = candidate.nextAttemptAtMillis,
+                    )
+                    check(
+                        controlDao.insert(
+                            ControlOutboxEntity(
+                                controlId = candidate.controlId,
+                                contactId = commit.contactId.value,
+                                controlKind = DELIVERY_RECEIPT_CONTROL_KIND,
+                                generation = generation,
+                                payloadBlob = candidate.payloadBlob.copyBytes(),
+                                envelopeBlob = null,
+                                state = ControlOutboxState.READY.storageValue,
+                                attemptCount = 0,
+                                nextAttemptAtMillis = candidate.nextAttemptAtMillis,
+                                expiresAtMillis = candidate.expiresAtMillis,
+                                lastErrorCode = null,
+                            ),
+                        ) != -1L,
+                    ) { "Delivery receipt enqueue failed" }
+                }
             }
             check(
                 inboundDao.insertDisposition(
@@ -1518,6 +1558,21 @@ internal class MessageStoreImpl(
             commit.quarantinedServerSeq?.let { serverSeq -> inboundDao.deleteQuarantine(serverSeq) }
             InboundCommitResult.Committed(disposition, advanceInboundCursor(cursor))
         }
+    }
+
+    private suspend fun applyDeliveryReceipt(
+        contactId: ContactId,
+        control: PlaintextControl.DeliveryReceipt,
+    ) {
+        val conversation =
+            roomDatabase.conversationDao().getConversationByContactId(contactId.value) ?: return
+        roomDatabase.messageDao().markOutboundDelivered(
+            conversationId = conversation.conversationId,
+            messageIds = control.targetMessageIds.map { it.value },
+            outboundDirection = MessageDirection.Outbound.ordinal,
+            sentStatus = MessageStatus.Sent.ordinal,
+            deliveredStatus = MessageStatus.Delivered.ordinal,
+        )
     }
 
     private suspend fun applyDeliveryKeyRotation(
@@ -1749,6 +1804,71 @@ internal class OutboxStoreImpl(
             }
         } catch (_: ControlSealConflict) {
             MessageMutationResult.SessionConflict
+        }
+
+    override suspend fun sealControlBatchOutbound(
+        controlIds: List<String>,
+        session: SignalSessionStorage,
+        envelope: ImmutableBytes,
+    ): MessageMutationResult {
+        require(controlIds.isNotEmpty() && controlIds.size <= DELIVERY_RECEIPT_MAX_IDS)
+        require(controlIds.distinct().size == controlIds.size)
+        return try {
+            roomDatabase.withTransaction {
+                val controls =
+                    controlIds.map { controlId ->
+                        controlDao.get(controlId) ?: return@withTransaction MessageMutationResult.MissingOutbox
+                    }
+                val primary = controls.first()
+                if (controls.any { control -> !isEligibleReceiptControl(control, primary) }) {
+                    return@withTransaction MessageMutationResult.MissingOutbox
+                }
+                val storedSession =
+                    roomDatabase.sessionDao().getSession(session.contactId.value)
+                        ?: return@withTransaction MessageMutationResult.SessionConflict
+                if (storedSession.sessionRevision != session.sessionRevision) {
+                    return@withTransaction MessageMutationResult.SessionConflict
+                }
+                val updated =
+                    roomDatabase.sessionDao().updateSessionIfRevision(
+                        contactId = session.contactId.value,
+                        expectedRevision = session.sessionRevision,
+                        recordBlob = session.recordBlob.copyBytes(),
+                        recordIv = session.recordIv.copyBytes(),
+                        recordVersion = session.recordVersion,
+                        updatedAtMillis = session.updatedAtMillis,
+                    )
+                val siblingsDeleted =
+                    if (controlIds.size == 1) {
+                        0
+                    } else {
+                        controlDao.deleteMany(controlIds.drop(1))
+                    }
+                if (
+                    updated != 1 ||
+                    controlDao.storeEnvelope(primary.controlId, envelope.copyBytes()) != 1 ||
+                    siblingsDeleted != controlIds.size - 1
+                ) {
+                    throw ControlSealConflict()
+                }
+                MessageMutationResult.Updated
+            }
+        } catch (_: ControlSealConflict) {
+            MessageMutationResult.SessionConflict
+        }
+    }
+
+    private fun isEligibleReceiptControl(
+        control: ControlOutboxEntity,
+        primary: ControlOutboxEntity,
+    ): Boolean =
+        when {
+            control.contactId != primary.contactId -> false
+            control.controlKind != DELIVERY_RECEIPT_CONTROL_KIND -> false
+            control.state != ControlOutboxState.READY.storageValue -> false
+            control.payloadBlob == null -> false
+            control.envelopeBlob != null -> false
+            else -> true
         }
 
     override suspend fun completeControl(controlId: String): Boolean = controlDao.delete(controlId) == 1
