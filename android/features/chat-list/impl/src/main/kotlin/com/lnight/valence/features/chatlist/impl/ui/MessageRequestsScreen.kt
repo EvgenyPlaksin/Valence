@@ -1016,7 +1016,7 @@ private fun SenderAvatar(
     modifier: Modifier = Modifier,
 ) {
     val unknownInitial = stringResource(R.string.message_requests_unknown_initial)
-    val avatarText = remember(name, mailboxId, unknownInitial) { avatarInitials(name ?: mailboxId, unknownInitial) }
+    val avatarText = remember(name, unknownInitial) { avatarInitials(name.orEmpty(), unknownInitial) }
     val avatarShape = remember(mailboxId) { valenceAvatarStyleFromHash(mailboxId.hashCode()).shape }
     val outlineColor = MaterialTheme.colorScheme.outlineVariant
     Box(

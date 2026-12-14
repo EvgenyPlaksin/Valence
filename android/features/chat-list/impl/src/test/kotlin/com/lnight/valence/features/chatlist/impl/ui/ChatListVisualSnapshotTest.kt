@@ -133,6 +133,7 @@ class ChatListVisualSnapshotTest {
             messageRequestSummary().copy(displayName = null),
         )
         composeRule.onNodeWithText("No nickname shared").assertIsDisplayed()
+        composeRule.onNodeWithText("?").assertIsDisplayed()
     }
 
     @Test
