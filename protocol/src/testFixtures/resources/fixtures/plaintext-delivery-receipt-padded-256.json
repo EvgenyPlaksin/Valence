@@ -1,0 +1,1 @@
+{"v":2,"kind":"control","messageId":"control_receipt_01","sentAt":1760000000000,"attachments":[],"control":{"type":"delivery_receipt","messageIds":["msg_receipt_01","msg_receipt_02"]},"padding":"00000000000000000000000000000000000000000000000000000000000"}

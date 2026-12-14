@@ -1,7 +1,10 @@
 package com.lnight.valence.protocol
 
 import com.lnight.valence.protocol.plaintext.AttachmentRef
+import com.lnight.valence.protocol.plaintext.DeliveryKeyRotationControl
+import com.lnight.valence.protocol.plaintext.DeliveryReceiptControl
 import com.lnight.valence.protocol.plaintext.PlaintextCodec
+import com.lnight.valence.protocol.plaintext.PlaintextControl
 import com.lnight.valence.protocol.plaintext.PlaintextPayload
 import kotlinx.serialization.SerializationException
 import kotlin.test.Test
@@ -145,5 +148,139 @@ class PlaintextCodecTest {
         assertFailsWith<SerializationException> {
             PlaintextCodec.decode(json.encodeToByteArray())
         }
+    }
+
+    @Test
+    fun `delivery key rotation control encodes and decodes in a 256 byte bucket`() {
+        val payload = rotationPayload()
+
+        val encoded = PlaintextCodec.encode(payload)
+
+        assertEquals(256, encoded.size)
+        assertEquals(payload, PlaintextCodec.decode(encoded))
+    }
+
+    @Test
+    fun `delivery receipt control encodes and decodes in a 256 byte bucket`() {
+        val payload =
+            controlPayload(
+                DeliveryReceiptControl(listOf("msg_receipt_01", "msg_receipt_02")),
+            )
+
+        val encoded = PlaintextCodec.encode(payload)
+
+        assertEquals(256, encoded.size)
+        assertEquals(payload, PlaintextCodec.decode(encoded))
+    }
+
+    @Test
+    fun `control payloads require version two`() {
+        val payload = rotationPayload(v = 1)
+
+        assertEncodeAndDecodeReject(payload)
+    }
+
+    @Test
+    fun `delivery key rotation rejects malformed noncanonical and padded keys`() {
+        listOf(
+            "AAAAAAAAAAAAAAAAAAAAA",
+            "AAAAAAAAAAAAAAAAAAAAA=",
+            "AAAAAAAAAAAAAAAAAAAAA!",
+            "AAAAAAAAAAAAAAAAAAAAAB",
+        ).forEach { deliveryKey ->
+            assertEncodeAndDecodeReject(rotationPayload(deliveryKey = deliveryKey))
+        }
+    }
+
+    @Test
+    fun `delivery key rotation requires a positive generation`() {
+        listOf(0L, -1L).forEach { generation ->
+            assertEncodeAndDecodeReject(rotationPayload(generation = generation))
+        }
+    }
+
+    @Test
+    fun `delivery receipt requires one to one hundred distinct nonblank bounded ids`() {
+        val invalidReceipts =
+            listOf(
+                emptyList(),
+                List(101) { "msg_$it" },
+                listOf("msg_1", "msg_1"),
+                listOf(" "),
+                listOf("m".repeat(129)),
+            )
+
+        invalidReceipts.forEach { messageIds ->
+            assertEncodeAndDecodeReject(
+                controlPayload(DeliveryReceiptControl(messageIds)),
+            )
+        }
+    }
+
+    @Test
+    fun `control payload rejects message fields and non-control payload rejects control data`() {
+        val receipt = controlPayload(DeliveryReceiptControl(listOf("msg_1")))
+        val ordinary = textPayload()
+
+        listOf(
+            receipt.copy(conversationId = "conv_1"),
+            receipt.copy(body = "visible"),
+            receipt.copy(replyTo = "msg_reply"),
+            receipt.copy(attachments = listOf(AttachmentRef("blob_1", "key_1", "image/png", 1))),
+            receipt.copy(control = null),
+            ordinary.copy(conversationId = null),
+            ordinary.copy(control = DeliveryReceiptControl(listOf("msg_1"))),
+        ).forEach(::assertEncodeAndDecodeReject)
+    }
+
+    @Test
+    fun `version one and version two text payloads remain supported`() {
+        listOf(1, 2).forEach { version ->
+            val payload = textPayload(v = version)
+            val decoded = PlaintextCodec.decode(PlaintextCodec.encode(payload))
+            assertEquals(payload, decoded)
+        }
+    }
+
+    private fun rotationPayload(
+        deliveryKey: String = VALID_DELIVERY_KEY,
+        generation: Long = 1,
+        v: Int = 2,
+    ): PlaintextPayload = controlPayload(DeliveryKeyRotationControl(deliveryKey, generation), v)
+
+    private fun controlPayload(
+        control: PlaintextControl,
+        v: Int = 2,
+    ): PlaintextPayload =
+        PlaintextPayload(
+            v = v,
+            kind = "control",
+            messageId = "control_01",
+            sentAt = 1_760_000_000_000L,
+            control = control,
+        )
+
+    private fun textPayload(v: Int = 2): PlaintextPayload =
+        PlaintextPayload(
+            v = v,
+            kind = "text",
+            messageId = "msg_01",
+            sentAt = 1_760_000_000_000L,
+            conversationId = "conv_01",
+            body = "Hello",
+        )
+
+    private fun assertEncodeAndDecodeReject(payload: PlaintextPayload) {
+        assertFailsWith<SerializationException> {
+            PlaintextCodec.encode(payload)
+        }
+        val json = ProtocolJson.json.encodeToString(PlaintextPayload.serializer(), payload)
+        assertFailsWith<SerializationException> {
+            PlaintextCodec.decode(json.encodeToByteArray())
+        }
+    }
+
+    private companion object {
+        const val VALID_DELIVERY_KEY = "AAAAAAAAAAAAAAAAAAAAAA"
     }
 }

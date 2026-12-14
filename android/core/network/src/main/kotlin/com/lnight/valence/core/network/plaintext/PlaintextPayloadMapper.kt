@@ -22,14 +22,16 @@ class PlaintextPayloadMapper
 
         fun toPlaintext(payload: PlaintextPayload): Plaintext? =
             payload.kind.toDomainValue()?.let { kind ->
-                Plaintext(
-                    kind = kind,
-                    messageId = MessageId(payload.messageId),
-                    sentAt = payload.sentAt,
-                    conversationId = ConversationId(payload.conversationId),
-                    body = payload.body,
-                    replyToId = payload.replyTo?.let(::MessageId),
-                )
+                payload.conversationId?.let { conversationId ->
+                    Plaintext(
+                        kind = kind,
+                        messageId = MessageId(payload.messageId),
+                        sentAt = payload.sentAt,
+                        conversationId = ConversationId(conversationId),
+                        body = payload.body,
+                        replyToId = payload.replyTo?.let(::MessageId),
+                    )
+                }
             }
 
         private fun MessageKind.toWireValue(): String =

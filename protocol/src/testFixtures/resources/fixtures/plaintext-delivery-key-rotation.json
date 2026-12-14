@@ -1,0 +1,12 @@
+{
+  "v": 2,
+  "kind": "control",
+  "messageId": "control_rotation_01",
+  "sentAt": 1760000000000,
+  "attachments": [],
+  "control": {
+    "type": "delivery_key_rotation",
+    "deliveryKey": "AAAAAAAAAAAAAAAAAAAAAA",
+    "generation": 1
+  }
+}
