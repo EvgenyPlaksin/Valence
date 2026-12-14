@@ -20,17 +20,19 @@ class PlaintextPayloadMapper
                 replyTo = plaintext.replyToId?.value,
             )
 
-        fun toPlaintext(payload: PlaintextPayload): Plaintext? =
-            payload.kind.toDomainValue()?.let { kind ->
-                Plaintext(
-                    kind = kind,
-                    messageId = MessageId(payload.messageId),
-                    sentAt = payload.sentAt,
-                    conversationId = ConversationId(payload.conversationId),
-                    body = payload.body,
-                    replyToId = payload.replyTo?.let(::MessageId),
-                )
-            }
+        fun toPlaintext(payload: PlaintextPayload): Plaintext? {
+            val kind = payload.kind.toDomainValue() ?: return null
+            val conversationId = payload.conversationId ?: return null
+
+            return Plaintext(
+                kind = kind,
+                messageId = MessageId(payload.messageId),
+                sentAt = payload.sentAt,
+                conversationId = ConversationId(conversationId),
+                body = payload.body,
+                replyToId = payload.replyTo?.let(::MessageId),
+            )
+        }
 
         private fun MessageKind.toWireValue(): String =
             when (this) {

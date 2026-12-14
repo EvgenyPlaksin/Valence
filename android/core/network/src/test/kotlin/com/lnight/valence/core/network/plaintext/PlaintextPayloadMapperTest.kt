@@ -4,8 +4,10 @@ import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.Plaintext
+import com.lnight.valence.protocol.plaintext.DeliveryReceiptControl
 import com.lnight.valence.protocol.plaintext.PlaintextPayload
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PlaintextPayloadMapperTest {
@@ -60,5 +62,18 @@ class PlaintextPayloadMapperTest {
             ),
             mapper.toPlaintext(payload),
         )
+    }
+
+    @Test
+    fun `does not map control payloads to visible domain messages`() {
+        val payload =
+            PlaintextPayload(
+                kind = "control",
+                messageId = "control-1",
+                sentAt = 1_760_000_000_000L,
+                control = DeliveryReceiptControl(listOf("message-1")),
+            )
+
+        assertNull(mapper.toPlaintext(payload))
     }
 }
