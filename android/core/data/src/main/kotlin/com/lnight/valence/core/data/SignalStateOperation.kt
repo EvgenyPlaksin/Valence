@@ -8,6 +8,7 @@ import com.lnight.valence.core.database.ContactSecurityStorage
 import com.lnight.valence.core.database.ContactSessionCommitResult
 import com.lnight.valence.core.database.DeliveryReceiptOutboxCandidate
 import com.lnight.valence.core.database.InboundDisposition
+import com.lnight.valence.core.database.MessageRequestStorage
 import com.lnight.valence.core.database.PreKeyIdReservation
 import com.lnight.valence.core.database.PreKeyNamespace
 import com.lnight.valence.core.database.QuarantinedInboundStorage
@@ -52,7 +53,20 @@ sealed interface SignalStateCommitResult {
     data object KeyMaterialUnavailable : SignalStateCommitResult
 
     data object SessionConflict : SignalStateCommitResult
+
+    data object CapacityExceeded : SignalStateCommitResult
 }
+
+data class PendingSenderInboundRequest(
+    val serverSeq: Long,
+    val serverTsMillis: Long,
+    val senderMailboxId: MailboxId,
+    val identityKey: CryptoBytes,
+    val messageRequest: MessageRequestStorage?,
+    val disposition: InboundDisposition,
+    val committedAtMillis: Long,
+    val expiresAtMillis: Long,
+)
 
 data class InboundCommitRequest(
     val serverSeq: Long,
@@ -76,12 +90,15 @@ interface SignalStateOperationFactory {
     suspend fun openInboundSnapshot(): SignalStateOperationResult
 }
 
+@Suppress("TooManyFunctions")
 interface SignalStateOperation : AutoCloseable {
     val stateStore: SignalStateStore
     val localMailboxId: MailboxId?
     val hasKeyMaterialFailure: Boolean
 
     fun contactForMailbox(mailboxId: MailboxId): ContactSecurityStorage?
+
+    fun hasSessionForMailbox(mailboxId: MailboxId): Boolean = false
 
     suspend fun reservePreKeyIds(
         namespace: PreKeyNamespace,
@@ -95,6 +112,9 @@ interface SignalStateOperation : AutoCloseable {
     ): SignalStateCommitResult
 
     suspend fun commitInbound(request: InboundCommitRequest): SignalStateCommitResult
+
+    suspend fun commitPendingSenderInbound(request: PendingSenderInboundRequest): SignalStateCommitResult =
+        SignalStateCommitResult.KeyMaterialUnavailable
 
     suspend fun commitSessionSetup(
         identityKey: CryptoBytes,

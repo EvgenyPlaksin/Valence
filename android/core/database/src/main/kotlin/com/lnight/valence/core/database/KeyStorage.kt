@@ -48,7 +48,7 @@ data class OneTimePreKeyStorage(
 data class ContactKeyStorage(
     val contactId: String,
     val identityKey: ImmutableBytes?,
-    val deliveryKey: ImmutableBytes,
+    val deliveryKey: ImmutableBytes?,
     val safetyNumberHash: ImmutableBytes?,
     val pendingIdentityKey: ImmutableBytes? = null,
     val trustState: ContactTrustState = ContactTrustState.PENDING_TOFU,

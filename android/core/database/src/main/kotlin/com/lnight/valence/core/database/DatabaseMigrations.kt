@@ -287,3 +287,127 @@ internal val MIGRATION_9_10 =
             )
         }
     }
+
+private val MIGRATION_10_11_TABLES = listOf("signal_session", "conversation", "message", "outbox", "control_outbox")
+
+internal val MIGRATION_10_11 =
+    object : Migration(10, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            backupMigrationTables(db)
+            rebuildContactWithNullableDeliveryKey(db)
+            restoreMigrationTables(db)
+            createMessageRequestTables(db)
+            createPendingSenderSessionTable(db)
+        }
+
+        private fun backupMigrationTables(db: SupportSQLiteDatabase) {
+            MIGRATION_10_11_TABLES.forEach { table ->
+                db.execSQL("CREATE TEMP TABLE ${table}_migration_backup AS SELECT * FROM $table")
+            }
+        }
+
+        private fun rebuildContactWithNullableDeliveryKey(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE contact_new (
+                    contact_id TEXT NOT NULL,
+                    mailbox_id TEXT NOT NULL,
+                    display_name TEXT NOT NULL,
+                    identity_key BLOB,
+                    pending_identity_key BLOB,
+                    delivery_key BLOB,
+                    trust_state INTEGER NOT NULL,
+                    safety_number_hash BLOB,
+                    created_at INTEGER NOT NULL,
+                    delivery_key_revision INTEGER NOT NULL DEFAULT 0,
+                    accepted_delivery_key_generation INTEGER NOT NULL DEFAULT 0,
+                    blocked INTEGER NOT NULL DEFAULT 0,
+                    favorite INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(contact_id)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                INSERT INTO contact_new (
+                    contact_id, mailbox_id, display_name, identity_key, pending_identity_key,
+                    delivery_key, trust_state, safety_number_hash, created_at,
+                    delivery_key_revision, accepted_delivery_key_generation, blocked, favorite
+                )
+                SELECT contact_id, mailbox_id, display_name, identity_key, pending_identity_key,
+                    delivery_key, trust_state, safety_number_hash, created_at,
+                    delivery_key_revision, accepted_delivery_key_generation, blocked, favorite
+                FROM contact
+                """.trimIndent(),
+            )
+            db.execSQL("DROP TABLE contact")
+            db.execSQL("ALTER TABLE contact_new RENAME TO contact")
+            db.execSQL("CREATE UNIQUE INDEX index_contact_mailbox_id ON contact (mailbox_id)")
+        }
+
+        private fun restoreMigrationTables(db: SupportSQLiteDatabase) {
+            listOf("outbox", "message", "conversation", "signal_session", "control_outbox").forEach { table ->
+                db.execSQL("DELETE FROM $table")
+            }
+            MIGRATION_10_11_TABLES.forEach { table ->
+                db.execSQL("INSERT INTO $table SELECT * FROM ${table}_migration_backup")
+                db.execSQL("DROP TABLE ${table}_migration_backup")
+            }
+        }
+
+        private fun createMessageRequestTables(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE message_request (
+                    request_id TEXT NOT NULL,
+                    sender_mailbox_id TEXT NOT NULL,
+                    server_seq INTEGER,
+                    server_ts INTEGER,
+                    envelope BLOB NOT NULL,
+                    plaintext_payload BLOB NOT NULL,
+                    message_id TEXT NOT NULL,
+                    kind INTEGER NOT NULL,
+                    sent_at INTEGER NOT NULL,
+                    reply_to_id TEXT,
+                    body TEXT,
+                    display_name TEXT,
+                    delivery_key BLOB,
+                    delivery_key_generation INTEGER,
+                    received_at INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    PRIMARY KEY(request_id)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                CREATE INDEX index_message_request_sender_mailbox_id_received_at
+                ON message_request (sender_mailbox_id, received_at)
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX index_message_request_expires_at ON message_request (expires_at)",
+            )
+        }
+
+        private fun createPendingSenderSessionTable(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE pending_sender_session (
+                    sender_mailbox_id TEXT NOT NULL,
+                    verified_identity_key BLOB NOT NULL,
+                    record_blob BLOB NOT NULL,
+                    record_iv BLOB NOT NULL,
+                    record_version INTEGER NOT NULL,
+                    session_revision INTEGER NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    PRIMARY KEY(sender_mailbox_id)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX index_pending_sender_session_expires_at ON pending_sender_session (expires_at)",
+            )
+        }
+    }

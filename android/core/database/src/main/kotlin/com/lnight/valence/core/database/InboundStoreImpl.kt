@@ -154,11 +154,112 @@ internal class InboundStoreImpl(
             database.inboundDao().pruneExpiredQuarantine(nowMillis)
         }
 
+    @Suppress("CyclomaticComplexMethod", "LongMethod", "ComplexCondition")
+    override suspend fun commitPendingSenderInbound(commit: PendingSenderInboundCommit): PendingSenderInboundResult =
+        database.withTransaction {
+            val inboundDao = database.inboundDao()
+            val requestDao = database.messageRequestDao()
+            val sessionDao = database.pendingSenderSessionDao()
+            val cursor = database.syncCursorDao().getLastConfirmedSeq() ?: 0
+            if (
+                commit.serverSeq <= cursor ||
+                inboundDao.getDisposition(commit.serverSeq) != null ||
+                database.messageDao().getMessageByServerSeq(commit.serverSeq) != null
+            ) {
+                return@withTransaction PendingSenderInboundResult.AlreadySettled(cursor)
+            }
+            val storedSession = sessionDao.get(commit.senderMailboxId)
+            val expectedRevision = commit.session.expectedSessionRevision
+            if (
+                (expectedRevision == null && storedSession != null) ||
+                (expectedRevision != null && storedSession?.sessionRevision != expectedRevision) ||
+                (
+                    storedSession != null &&
+                        !storedSession.verifiedIdentityKey.contentEquals(
+                            commit.session.verifiedIdentityKey.copyBytes(),
+                        )
+                )
+            ) {
+                return@withTransaction PendingSenderInboundResult.SessionConflict
+            }
+            val contact = database.contactDao().getContactByMailboxId(commit.senderMailboxId)
+            if (contact?.blocked == 1) {
+                return@withTransaction PendingSenderInboundResult.Blocked
+            }
+            if (
+                contact != null &&
+                database.sessionDao().getSession(contact.contactId) != null
+            ) {
+                return@withTransaction PendingSenderInboundResult.SessionConflict
+            }
+            if (
+                commit.consumedOneTimePreKeyId?.let { database.keyDao().getOneTimePreKey(it) == null } == true ||
+                commit.consumedOneTimeKyberPreKeyId?.let {
+                    database.keyDao().getOneTimeKyberPreKey(it) == null
+                } == true
+            ) {
+                return@withTransaction PendingSenderInboundResult.MissingConsumedPreKey
+            }
+            val request = commit.request
+            if (request != null) {
+                database.messageRequestDao().pruneExpired(commit.committedAtMillis)
+                sessionDao.pruneExpired(commit.committedAtMillis)
+                if (
+                    request.serverSeq != commit.serverSeq ||
+                    request.senderMailboxId != commit.senderMailboxId ||
+                    request.expiresAtMillis <= commit.committedAtMillis ||
+                    request.expiresAtMillis >
+                    commit.committedAtMillis + MESSAGE_REQUEST_RETENTION_MILLIS ||
+                    request.envelope.copyBytes().size > MAX_ENVELOPE_BYTES ||
+                    request.plaintextPayload.copyBytes().size > MAX_ENVELOPE_BYTES ||
+                    requestDao.countAll() >= MAX_MESSAGE_REQUESTS ||
+                    requestDao.countForMailbox(commit.senderMailboxId) >= MAX_MESSAGE_REQUESTS_PER_SENDER
+                ) {
+                    return@withTransaction PendingSenderInboundResult.CapacityExceeded
+                }
+            }
+            sessionDao.put(
+                PendingSenderSessionEntity(
+                    senderMailboxId = commit.senderMailboxId,
+                    verifiedIdentityKey = commit.session.verifiedIdentityKey.copyBytes(),
+                    recordBlob = commit.session.recordBlob.copyBytes(),
+                    recordIv = commit.session.recordIv.copyBytes(),
+                    recordVersion = commit.session.recordVersion,
+                    sessionRevision = (storedSession?.sessionRevision ?: -1L) + 1,
+                    updatedAtMillis = commit.session.updatedAtMillis,
+                    expiresAtMillis = commit.session.expiresAtMillis,
+                ),
+            )
+            commit.consumedOneTimePreKeyId?.let { id ->
+                check(database.keyDao().deleteOneTimePreKey(id) == 1) { "Consumed EC prekey is missing" }
+            }
+            commit.consumedOneTimeKyberPreKeyId?.let { id ->
+                check(database.keyDao().deleteOneTimeKyberPreKey(id) == 1) {
+                    "Consumed one-time Kyber prekey is missing"
+                }
+            }
+            if (request != null) {
+                check(requestDao.insert(request.toEntity()) != -1L) { "Message request insertion failed" }
+            }
+            check(
+                inboundDao.insertDisposition(
+                    InboundDispositionEntity(
+                        serverSeq = commit.serverSeq,
+                        disposition = commit.disposition.storageValue,
+                        createdAtMillis = commit.committedAtMillis,
+                    ),
+                ) != -1L,
+            ) { "Inbound sequence disposition already exists" }
+            commit.quarantinedServerSeq?.let { inboundDao.deleteQuarantine(it) }
+            PendingSenderInboundResult.Committed(advanceCursor(cursor))
+        }
+
     private suspend fun advanceCursor(current: Long): Long {
         var cursor = current
         while (database.inboundDao().getDisposition(cursor + 1) != null) {
             cursor += 1
         }
+
         if (cursor > current) {
             database.syncCursorDao().setLastConfirmedSeq(SyncCursorEntity(lastConfirmedSeq = cursor))
             database.inboundDao().deleteDispositionsThrough(cursor)
@@ -166,10 +267,33 @@ internal class InboundStoreImpl(
         return cursor
     }
 
+    private fun MessageRequestStorage.toEntity(): MessageRequestEntity =
+        MessageRequestEntity(
+            requestId = requestId,
+            senderMailboxId = senderMailboxId,
+            serverSeq = serverSeq,
+            serverTsMillis = serverTsMillis,
+            envelope = envelope.copyBytes(),
+            plaintextPayload = plaintextPayload.copyBytes(),
+            messageId = messageId,
+            kind = kind,
+            sentAtMillis = sentAtMillis,
+            replyToId = replyToId,
+            body = body,
+            displayName = displayName,
+            deliveryKey = deliveryKey?.copyBytes(),
+            deliveryKeyGeneration = deliveryKeyGeneration,
+            receivedAtMillis = receivedAtMillis,
+            expiresAtMillis = expiresAtMillis,
+        )
+
     private companion object {
         const val MAX_ENVELOPE_BYTES = 65_536
         const val MAX_QUARANTINED_TOTAL = 200
         const val MAX_QUARANTINED_PER_SENDER = 100
         const val QUARANTINE_RETENTION_MILLIS = 30L * 24 * 60 * 60 * 1000
+        const val MAX_MESSAGE_REQUESTS = 200
+        const val MAX_MESSAGE_REQUESTS_PER_SENDER = 100
+        const val MESSAGE_REQUEST_RETENTION_MILLIS = 30L * 24 * 60 * 60 * 1000
     }
 }

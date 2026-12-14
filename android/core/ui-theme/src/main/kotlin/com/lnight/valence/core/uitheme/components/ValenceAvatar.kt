@@ -59,14 +59,22 @@ fun ValenceAvatar(
     modifier: Modifier = Modifier,
     shape: ValenceAvatarShape = ValenceAvatarShape.Cookie,
     pastel: ValencePastel = ValencePastel.Lavender,
+    staticColor: Color? = null,
     badge: ValenceAvatarBadge? = null,
     size: Dp = 48.dp,
 ) {
+    val backgroundColor = staticColor ?: pastel.background
+    val foregroundColor =
+        if (staticColor == null) {
+            pastel.foreground
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
     Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
-        AvatarShape(shape, pastel.background, Modifier.fillMaxSize())
+        AvatarShape(shape, backgroundColor, Modifier.fillMaxSize())
         Text(
             text = initials,
-            color = pastel.foreground,
+            color = foregroundColor,
             fontSize = (size.value * 0.35f).sp,
             fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
             maxLines = 1,

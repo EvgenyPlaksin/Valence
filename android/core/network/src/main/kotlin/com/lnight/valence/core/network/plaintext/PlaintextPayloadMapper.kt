@@ -11,6 +11,7 @@ import javax.inject.Inject
 import com.lnight.valence.protocol.plaintext.DeliveryKeyRotationControl as ProtocolDeliveryKeyRotation
 import com.lnight.valence.protocol.plaintext.DeliveryReceiptControl as ProtocolDeliveryReceipt
 import com.lnight.valence.protocol.plaintext.PlaintextControl as ProtocolPlaintextControl
+import com.lnight.valence.protocol.plaintext.SenderProfile as ProtocolSenderProfile
 
 class PlaintextPayloadMapper
     @Inject
@@ -23,6 +24,14 @@ class PlaintextPayloadMapper
                 conversationId = plaintext.conversationId.value,
                 body = plaintext.body,
                 replyTo = plaintext.replyToId?.value,
+                senderProfile =
+                    plaintext.senderProfile?.let { profile ->
+                        ProtocolSenderProfile(
+                            displayName = profile.displayName,
+                            deliveryKey = profile.deliveryKey,
+                            deliveryKeyGeneration = profile.deliveryKeyGeneration,
+                        )
+                    },
             )
 
         fun toControlPayload(
@@ -69,6 +78,14 @@ class PlaintextPayloadMapper
                                     conversationId = ConversationId(conversationId),
                                     body = payload.body,
                                     replyToId = payload.replyTo?.let(::MessageId),
+                                    senderProfile =
+                                        payload.senderProfile?.let { profile ->
+                                            com.lnight.valence.core.model.SenderProfile(
+                                                displayName = profile.displayName,
+                                                deliveryKey = profile.deliveryKey,
+                                                deliveryKeyGeneration = profile.deliveryKeyGeneration,
+                                            )
+                                        },
                                 ),
                             )
                         }
