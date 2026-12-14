@@ -10,6 +10,7 @@ object PlaintextCodec {
     private const val BUCKET_ROUND_UP_OFFSET = 255
     private const val DELIVERY_KEY_BYTES = 16
     private const val DELIVERY_KEY_BASE64_LENGTH = 22
+    private const val MAX_DISPLAY_NAME_CODE_POINTS = 64
     private const val MAX_RECEIPT_MESSAGE_IDS = 100
     private const val MAX_RECEIPT_MESSAGE_ID_LENGTH = 128
     private val validKinds = setOf("text", "attachment", "system", "control")
@@ -61,6 +62,7 @@ object PlaintextCodec {
             when {
                 control != null -> "Non-control payload cannot have control data"
                 conversationId.isNullOrBlank() -> "Blank conversationId"
+                senderProfile?.isValid() == false -> "Invalid sender profile"
                 else -> null
             }
         }
@@ -68,6 +70,7 @@ object PlaintextCodec {
     private fun PlaintextPayload.controlValidationReason(): String? =
         when {
             v < 2 -> "Control payload requires version 2 or later"
+            senderProfile != null -> "Control payload cannot have a sender profile"
             conversationId != null -> "Control payload cannot have a conversationId"
             body != null -> "Control payload cannot have a body"
             replyTo != null -> "Control payload cannot have a replyTo"
@@ -76,6 +79,33 @@ object PlaintextCodec {
             control.isValid().not() -> "Invalid control payload"
             else -> null
         }
+
+    private fun SenderProfile.isValid(): Boolean =
+        (displayName == null || displayName.isValid()) &&
+            when {
+                deliveryKey == null && deliveryKeyGeneration == null -> {
+                    true
+                }
+
+                deliveryKey != null && deliveryKeyGeneration != null -> {
+                    deliveryKey.isCanonicalDeliveryKey() && deliveryKeyGeneration >= 1
+                }
+
+                else -> {
+                    false
+                }
+            }
+
+    private fun String.isValid(): Boolean {
+        var valid = codePointCount(0, length) <= MAX_DISPLAY_NAME_CODE_POINTS
+        var index = 0
+        while (index < length && valid) {
+            val codePoint = codePointAt(index)
+            valid = !Character.isISOControl(codePoint)
+            index += Character.charCount(codePoint)
+        }
+        return valid
+    }
 
     private fun PlaintextControl.isValid(): Boolean =
         when (this) {

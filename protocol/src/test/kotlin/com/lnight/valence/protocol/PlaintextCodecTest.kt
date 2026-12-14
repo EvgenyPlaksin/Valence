@@ -6,6 +6,7 @@ import com.lnight.valence.protocol.plaintext.DeliveryReceiptControl
 import com.lnight.valence.protocol.plaintext.PlaintextCodec
 import com.lnight.valence.protocol.plaintext.PlaintextControl
 import com.lnight.valence.protocol.plaintext.PlaintextPayload
+import com.lnight.valence.protocol.plaintext.SenderProfile
 import kotlinx.serialization.SerializationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -68,6 +69,37 @@ class PlaintextCodecTest {
         assertEquals(0, encoded.size % 256)
         val decoded = PlaintextCodec.decode(encoded)
         assertEquals(multiByteText, decoded.body)
+    }
+
+    @Test
+    fun `sender profile encodes and decodes in a 256 byte bucket`() {
+        val payload =
+            textPayload().copy(
+                senderProfile =
+                    SenderProfile(
+                        displayName = "Alice",
+                        deliveryKey = VALID_DELIVERY_KEY,
+                        deliveryKeyGeneration = 1,
+                    ),
+            )
+
+        val encoded = PlaintextCodec.encode(payload)
+
+        assertEquals(256, encoded.size)
+        assertEquals(payload, PlaintextCodec.decode(encoded))
+    }
+
+    @Test
+    fun `sender profile utf-8 content is included in bucket calculation`() {
+        val payload =
+            textPayload().copy(
+                senderProfile = SenderProfile(displayName = "😀".repeat(64)),
+            )
+
+        val encoded = PlaintextCodec.encode(payload)
+
+        assertEquals(512, encoded.size)
+        assertEquals(payload, PlaintextCodec.decode(encoded))
     }
 
     @Test
@@ -228,9 +260,36 @@ class PlaintextCodecTest {
             receipt.copy(replyTo = "msg_reply"),
             receipt.copy(attachments = listOf(AttachmentRef("blob_1", "key_1", "image/png", 1))),
             receipt.copy(control = null),
+            receipt.copy(senderProfile = SenderProfile(displayName = "Alice")),
             ordinary.copy(conversationId = null),
             ordinary.copy(control = DeliveryReceiptControl(listOf("msg_1"))),
         ).forEach(::assertEncodeAndDecodeReject)
+    }
+
+    @Test
+    fun `sender profile requires a bounded display name without control characters`() {
+        listOf(
+            SenderProfile(displayName = "a".repeat(65)),
+            SenderProfile(displayName = "😀".repeat(65)),
+            SenderProfile(displayName = "Alice\u0000"),
+            SenderProfile(displayName = "Alice\u0085"),
+        ).forEach { profile ->
+            assertEncodeAndDecodeReject(textPayload().copy(senderProfile = profile))
+        }
+    }
+
+    @Test
+    fun `sender profile requires a canonical delivery key and matching positive generation`() {
+        listOf(
+            SenderProfile(deliveryKey = "AAAAAAAAAAAAAAAAAAAAA=", deliveryKeyGeneration = 1),
+            SenderProfile(deliveryKey = "AAAAAAAAAAAAAAAAAAAAA!", deliveryKeyGeneration = 1),
+            SenderProfile(deliveryKey = "AAAAAAAAAAAAAAAAAAAAAA"),
+            SenderProfile(deliveryKeyGeneration = 1),
+            SenderProfile(deliveryKey = VALID_DELIVERY_KEY, deliveryKeyGeneration = 0),
+            SenderProfile(deliveryKey = VALID_DELIVERY_KEY, deliveryKeyGeneration = -1),
+        ).forEach { profile ->
+            assertEncodeAndDecodeReject(textPayload().copy(senderProfile = profile))
+        }
     }
 
     @Test
@@ -239,6 +298,7 @@ class PlaintextCodecTest {
             val payload = textPayload(v = version)
             val decoded = PlaintextCodec.decode(PlaintextCodec.encode(payload))
             assertEquals(payload, decoded)
+            assertNull(decoded.senderProfile)
         }
     }
 
