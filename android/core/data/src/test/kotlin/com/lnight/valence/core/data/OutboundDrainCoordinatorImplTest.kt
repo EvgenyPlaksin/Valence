@@ -15,6 +15,8 @@ import com.lnight.valence.core.database.ContactInsertResult
 import com.lnight.valence.core.database.ContactKeyStorage
 import com.lnight.valence.core.database.ContactSecurityStorage
 import com.lnight.valence.core.database.ContactSessionCommitResult
+import com.lnight.valence.core.database.ControlOutboxState
+import com.lnight.valence.core.database.ControlOutboxStorage
 import com.lnight.valence.core.database.DatabaseOpenResult
 import com.lnight.valence.core.database.DeliveryKeyPauseResult
 import com.lnight.valence.core.database.IdentityKeyStorage
@@ -37,6 +39,7 @@ import com.lnight.valence.core.database.RegistrationState
 import com.lnight.valence.core.database.SenderCertificateStorage
 import com.lnight.valence.core.database.SignalSessionStorage
 import com.lnight.valence.core.database.SignedPreKeyStorage
+import com.lnight.valence.core.database.StoredControlOutboxItem
 import com.lnight.valence.core.database.StoredOutboxItem
 import com.lnight.valence.core.database.ValenceDatabase
 import com.lnight.valence.core.database.ValenceDatabaseProvider
@@ -75,6 +78,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
+import javax.inject.Provider
 import kotlin.coroutines.CoroutineContext
 
 class OutboundDrainCoordinatorImplTest {
@@ -183,6 +187,41 @@ class OutboundDrainCoordinatorImplTest {
             assertEquals(1, harness.messageStore.sentCount)
         }
 
+    @Test
+    fun `unsealed control uses control-only setup and commits its envelope before anonymous send`() =
+        runBlocking {
+            val payload = "encrypted-control-payload".encodeToByteArray()
+            val control =
+                StoredControlOutboxItem(
+                    ControlOutboxStorage(
+                        controlId = "control-1",
+                        contactId = contactId,
+                        controlKind = "delivery_key_rotation",
+                        generation = 2,
+                        payloadBlob = ImmutableBytes(payload),
+                        envelopeBlob = null,
+                        state = ControlOutboxState.READY,
+                        attemptCount = 0,
+                        nextAttemptAtMillis = 1_000,
+                        expiresAtMillis = 31L * 24 * 60 * 60 * 1_000,
+                        lastErrorCode = null,
+                    ),
+                )
+            val harness = harness(envelope = byteArrayOf(1), controlItem = control, sealResult = byteArrayOf(5, 6, 7))
+            harness.outboxStore.ready = false
+
+            harness.coordinator.drainDue()
+
+            assertEquals(1, harness.sessionRepository.ensureControlSessionCount)
+            assertEquals(0, harness.sessionRepository.ensureSessionCount)
+            assertEquals(1, harness.sealedSender.sealCount)
+            assertEquals(1, harness.operation.controlSealCommitCount)
+            assertArrayEquals(byteArrayOf(5, 6, 7), harness.operation.committedControlEnvelope)
+            assertArrayEquals(byteArrayOf(5, 6, 7), harness.api.envelopes.single())
+            assertEquals(1, harness.outboxStore.controlCompletionCount)
+            assertEquals(0, harness.messageStore.sentCount)
+        }
+
     @Suppress("LongMethod")
     private fun harness(
         envelope: ByteArray?,
@@ -191,6 +230,7 @@ class OutboundDrainCoordinatorImplTest {
         pauseResult: DeliveryKeyPauseResult = DeliveryKeyPauseResult.Paused,
         deliveryKeyRevision: Long = 0,
         sealResult: ByteArray = byteArrayOf(1),
+        controlItem: StoredControlOutboxItem? = null,
     ): Harness {
         val contact =
             ContactSecurityStorage(
@@ -232,7 +272,7 @@ class OutboundDrainCoordinatorImplTest {
                 envelope = envelope?.let(::ImmutableBytes),
             )
         val api = RecordingDeliveryApi(sendResults)
-        val outboxStore = RecordingOutboxStore(item, pauseResult)
+        val outboxStore = RecordingOutboxStore(item, pauseResult, controlItem)
         val messageStore = RecordingMessageStore()
         val operation = RecordingOperation(localMailboxId, sealResult)
         val operationFactory = RecordingOperationFactory(operation)
@@ -300,7 +340,7 @@ class OutboundDrainCoordinatorImplTest {
             OutboundDrainCoordinatorImpl(
                 databaseProvider = provider,
                 anonymousDeliveryApi = api,
-                sessionRepository = sessionRepository,
+                sessionRepository = Provider { sessionRepository },
                 authRepository = UnusedAuthRepository,
                 operationFactory = operationFactory,
                 sealedSender = sealedSender,
@@ -309,7 +349,15 @@ class OutboundDrainCoordinatorImplTest {
                         override fun encode(plaintext: Plaintext): PlaintextCodecResult<ByteArray> =
                             PlaintextCodecResult.Success(byteArrayOf(9))
 
-                        override fun decode(bytes: ByteArray): PlaintextCodecResult<Plaintext> = error("unused")
+                        override fun encodeControl(
+                            control: com.lnight.valence.core.model.PlaintextControl,
+                            messageId: MessageId,
+                            sentAtMillis: Long,
+                        ): PlaintextCodecResult<ByteArray> = error("unused")
+
+                        override fun decode(
+                            bytes: ByteArray,
+                        ): PlaintextCodecResult<com.lnight.valence.core.model.DecodedPlaintext> = error("unused")
                     },
                 mailboxUuidMapper = MailboxUuidMapper(),
                 contactOperations = ContactOperationCoordinator(),
@@ -361,11 +409,14 @@ class OutboundDrainCoordinatorImplTest {
     private class RecordingOutboxStore(
         private val item: StoredOutboxItem,
         private val pauseResult: DeliveryKeyPauseResult,
+        private val controlItem: StoredControlOutboxItem?,
     ) : LocalOutboxStore {
         var ready = true
+        var controlReady = controlItem != null
         var retryCount = 0
         var identityPauseCount = 0
         var deliveryPauseCount = 0
+        var controlCompletionCount = 0
         val pauseRevisions = mutableListOf<Long>()
 
         override suspend fun dueItems(nowMillis: Long): List<StoredOutboxItem> =
@@ -409,6 +460,15 @@ class OutboundDrainCoordinatorImplTest {
         override suspend fun failMessage(messageId: MessageId): Boolean = true
 
         override suspend fun nextAttemptAt(): Long? = null
+
+        override suspend fun dueControlItems(nowMillis: Long): List<StoredControlOutboxItem> =
+            controlItem?.takeIf { controlReady }?.let(::listOf) ?: emptyList()
+
+        override suspend fun completeControl(controlId: String): Boolean {
+            controlCompletionCount += 1
+            controlReady = false
+            return true
+        }
     }
 
     private class RecordingMessageStore : LocalMessageStore {
@@ -443,9 +503,15 @@ class OutboundDrainCoordinatorImplTest {
 
     private class RecordingSessionRepository : SessionRepository {
         var ensureSessionCount = 0
+        var ensureControlSessionCount = 0
 
         override suspend fun ensureSession(contactId: ContactId): SessionSetupResult {
             ensureSessionCount += 1
+            return SessionSetupResult.AlreadyEstablished
+        }
+
+        override suspend fun ensureControlSession(contactId: ContactId): SessionSetupResult {
+            ensureControlSessionCount += 1
             return SessionSetupResult.AlreadyEstablished
         }
 
@@ -487,6 +553,8 @@ class OutboundDrainCoordinatorImplTest {
             }
         var sealCommitCount = 0
         var committedEnvelope: ByteArray? = null
+        var controlSealCommitCount = 0
+        var committedControlEnvelope: ByteArray? = null
 
         override fun contactForMailbox(mailboxId: MailboxId): ContactSecurityStorage? = null
 
@@ -521,6 +589,16 @@ class OutboundDrainCoordinatorImplTest {
         ): SignalStateCommitResult {
             sealCommitCount += 1
             committedEnvelope = envelope.copyOf()
+            return SignalStateCommitResult.Committed
+        }
+
+        override suspend fun sealControlOutbound(
+            controlId: String,
+            envelope: ByteArray,
+            updatedAtMillis: Long,
+        ): SignalStateCommitResult {
+            controlSealCommitCount += 1
+            committedControlEnvelope = envelope.copyOf()
             return SignalStateCommitResult.Committed
         }
 

@@ -1,9 +1,11 @@
 package com.lnight.valence.core.network.plaintext
 
 import com.lnight.valence.core.model.ConversationId
+import com.lnight.valence.core.model.DecodedPlaintext
 import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.Plaintext
+import com.lnight.valence.core.model.PlaintextControl
 import com.lnight.valence.protocol.plaintext.DeliveryReceiptControl
 import com.lnight.valence.protocol.plaintext.PlaintextPayload
 import org.junit.Assert.assertEquals
@@ -52,20 +54,22 @@ class PlaintextPayloadMapperTest {
             )
 
         assertEquals(
-            Plaintext(
-                kind = MessageKind.System,
-                messageId = MessageId("message-1"),
-                sentAt = 1_760_000_000_000L,
-                conversationId = ConversationId("conversation-1"),
-                body = null,
-                replyToId = MessageId("message-0"),
+            DecodedPlaintext.Message(
+                Plaintext(
+                    kind = MessageKind.System,
+                    messageId = MessageId("message-1"),
+                    sentAt = 1_760_000_000_000L,
+                    conversationId = ConversationId("conversation-1"),
+                    body = null,
+                    replyToId = MessageId("message-0"),
+                ),
             ),
-            mapper.toPlaintext(payload),
+            mapper.toDecodedPlaintext(payload),
         )
     }
 
     @Test
-    fun `does not map control payloads to visible domain messages`() {
+    fun `maps delivery receipt controls without a conversation`() {
         val payload =
             PlaintextPayload(
                 kind = "control",
@@ -74,6 +78,30 @@ class PlaintextPayloadMapperTest {
                 control = DeliveryReceiptControl(listOf("message-1")),
             )
 
-        assertNull(mapper.toPlaintext(payload))
+        assertEquals(
+            DecodedPlaintext.Control(
+                messageId = MessageId("control-1"),
+                sentAtMillis = 1_760_000_000_000L,
+                value = PlaintextControl.DeliveryReceipt(listOf(MessageId("message-1"))),
+            ),
+            mapper.toDecodedPlaintext(payload),
+        )
+        assertNull(mapper.toDecodedPlaintext(payload.copy(control = null)))
+    }
+
+    @Test
+    fun `maps delivery key rotation controls without exposing protocol types`() {
+        val control = PlaintextControl.DeliveryKeyRotation("AAAAAAAAAAAAAAAAAAAAAA", 2)
+
+        assertEquals(
+            DecodedPlaintext.Control(
+                messageId = MessageId("control-2"),
+                sentAtMillis = 1_760_000_000_000L,
+                value = control,
+            ),
+            mapper.toDecodedPlaintext(
+                mapper.toControlPayload(control, MessageId("control-2"), 1_760_000_000_000L),
+            ),
+        )
     }
 }

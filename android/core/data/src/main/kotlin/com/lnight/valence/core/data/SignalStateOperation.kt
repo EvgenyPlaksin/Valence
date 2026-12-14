@@ -15,6 +15,7 @@ import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageId
+import com.lnight.valence.core.model.PlaintextControl
 
 sealed interface SignalStateOperationResult {
     data class Opened(
@@ -58,6 +59,7 @@ data class InboundCommitRequest(
     val contact: ContactSecurityStorage,
     val identityKey: CryptoBytes,
     val message: Message?,
+    val control: PlaintextControl? = null,
     val disposition: InboundDisposition,
     val committedAtMillis: Long,
     val quarantinedServerSeq: Long? = null,
@@ -98,6 +100,11 @@ interface SignalStateOperation : AutoCloseable {
         nowMillis: Long,
     ): ContactSessionCommitResult
 
+    suspend fun commitControlSessionSetup(
+        identityKey: CryptoBytes,
+        nowMillis: Long,
+    ): ContactSessionCommitResult = ContactSessionCommitResult.PersistenceFailure
+
     suspend fun recordPendingIdentity(
         contactId: ContactId,
         identityKey: CryptoBytes,
@@ -108,6 +115,12 @@ interface SignalStateOperation : AutoCloseable {
         envelope: ByteArray,
         updatedAtMillis: Long,
     ): SignalStateCommitResult
+
+    suspend fun sealControlOutbound(
+        controlId: String,
+        envelope: ByteArray,
+        updatedAtMillis: Long,
+    ): SignalStateCommitResult = SignalStateCommitResult.MissingOutbox
 
     override fun close()
 }

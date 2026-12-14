@@ -18,6 +18,7 @@ import com.lnight.valence.core.database.ValenceDatabase
 import com.lnight.valence.core.database.ValenceDatabaseProvider
 import com.lnight.valence.core.model.ContactIdentityChangedEvent
 import com.lnight.valence.core.model.ContactTrustState
+import com.lnight.valence.core.model.DecodedPlaintext
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageDirection
@@ -25,7 +26,9 @@ import com.lnight.valence.core.model.MessageStatus
 import com.lnight.valence.core.model.Plaintext
 import com.lnight.valence.core.model.PlaintextCodec
 import com.lnight.valence.core.model.PlaintextCodecResult
+import com.lnight.valence.core.model.PlaintextControl
 import com.lnight.valence.core.model.repository.IdentityChangeObserver
+import com.lnight.valence.core.model.repository.OutboundDrainCoordinator
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -45,6 +48,7 @@ internal class InboundFrameProcessor
         private val idGenerator: IdGenerator,
         private val identityChangeObserver: IdentityChangeObserver,
         private val contactOperations: ContactOperationCoordinator,
+        private val outboundDrainCoordinator: OutboundDrainCoordinator,
         private val dispatchers: DispatcherProvider,
         private val clock: Clock,
     ) : InboundQuarantineReplayer {
@@ -173,29 +177,34 @@ internal class InboundFrameProcessor
                     senderMailboxId,
                 )
             }
-            return contactOperations.withContactLock(contactSnapshot.contactId) {
-                val contact =
-                    database.contactStore.getSecurityByMailboxId(senderMailboxId.value)
-                        ?: run {
-                            return@withContactLock settleUnknownSender(
-                                database,
-                                serverSeq,
-                                serverTsMillis,
-                                envelope,
-                                senderMailboxId,
-                            )
-                        }
-                processDecryptedLocked(
-                    database = database,
-                    operation = operation,
-                    serverSeq = serverSeq,
-                    serverTsMillis = serverTsMillis,
-                    envelope = envelope,
-                    contact = contact,
-                    result = result,
-                    quarantinedServerSeq = quarantinedServerSeq,
-                )
-            }
+            var drainAfterCommit = false
+            val processing =
+                contactOperations.withContactLock(contactSnapshot.contactId) {
+                    val contact =
+                        database.contactStore.getSecurityByMailboxId(senderMailboxId.value)
+                            ?: run {
+                                return@withContactLock settleUnknownSender(
+                                    database,
+                                    serverSeq,
+                                    serverTsMillis,
+                                    envelope,
+                                    senderMailboxId,
+                                )
+                            }
+                    processDecryptedLocked(
+                        database = database,
+                        operation = operation,
+                        serverSeq = serverSeq,
+                        serverTsMillis = serverTsMillis,
+                        envelope = envelope,
+                        contact = contact,
+                        result = result,
+                        quarantinedServerSeq = quarantinedServerSeq,
+                        onRotationCommitted = { drainAfterCommit = true },
+                    )
+                }
+            if (drainAfterCommit) outboundDrainCoordinator.drainDue()
+            return processing
         }
 
         private suspend fun processDecryptedLocked(
@@ -207,6 +216,7 @@ internal class InboundFrameProcessor
             contact: ContactSecurityStorage,
             result: SealedUnsealResult.Decrypted,
             quarantinedServerSeq: Long?,
+            onRotationCommitted: () -> Unit,
         ): DecryptedProcessingResult =
             when {
                 contact.blocked -> {
@@ -244,6 +254,7 @@ internal class InboundFrameProcessor
                         contact,
                         result,
                         quarantinedServerSeq,
+                        onRotationCommitted,
                     )
                 }
             }
@@ -270,6 +281,7 @@ internal class InboundFrameProcessor
                     contact = contact,
                     identityKey = result.message.senderIdentityKey,
                     message = null,
+                    control = null,
                     disposition = InboundDisposition.Blocked,
                     quarantinedServerSeq = quarantinedServerSeq,
                 )
@@ -284,28 +296,44 @@ internal class InboundFrameProcessor
             contact: ContactSecurityStorage,
             result: SealedUnsealResult.Decrypted,
             quarantinedServerSeq: Long?,
+            onRotationCommitted: () -> Unit,
         ): DecryptedProcessingResult {
             val decoded = decodePlaintext(result)
             return if (operation.hasKeyMaterialFailure) {
                 DecryptedProcessingResult.Failed
             } else {
-                val message = decoded?.toInboundMessage(serverSeq, serverTsMillis)
-                commitDecrypted(
-                    database = database,
-                    operation = operation,
-                    serverSeq = serverSeq,
-                    serverTsMillis = serverTsMillis,
-                    envelope = envelope,
-                    contact = contact,
-                    identityKey = result.message.senderIdentityKey,
-                    message = message,
-                    disposition = if (message == null) InboundDisposition.Rejected else InboundDisposition.Stored,
-                    quarantinedServerSeq = quarantinedServerSeq,
-                )
+                val plaintextMessage = (decoded as? DecodedPlaintext.Message)?.plaintext
+                val message = plaintextMessage?.toInboundMessage(serverSeq, serverTsMillis)
+                val control = (decoded as? DecodedPlaintext.Control)?.value
+                val disposition =
+                    when {
+                        message != null -> InboundDisposition.Stored
+                        control is PlaintextControl.DeliveryKeyRotation -> InboundDisposition.DeliveryKeyRotation
+                        control is PlaintextControl.DeliveryReceipt -> InboundDisposition.DeliveryReceipt
+                        else -> InboundDisposition.Rejected
+                    }
+                val commit =
+                    commitDecrypted(
+                        database = database,
+                        operation = operation,
+                        serverSeq = serverSeq,
+                        serverTsMillis = serverTsMillis,
+                        envelope = envelope,
+                        contact = contact,
+                        identityKey = result.message.senderIdentityKey,
+                        message = message,
+                        control = control,
+                        disposition = disposition,
+                        quarantinedServerSeq = quarantinedServerSeq,
+                    )
+                if (commit == DecryptedProcessingResult.Committed && control is PlaintextControl.DeliveryKeyRotation) {
+                    onRotationCommitted()
+                }
+                commit
             }
         }
 
-        private suspend fun decodePlaintext(result: SealedUnsealResult.Decrypted): Plaintext? =
+        private suspend fun decodePlaintext(result: SealedUnsealResult.Decrypted): DecodedPlaintext? =
             result.message.plaintext.copyBytes().let { plaintextBytes ->
                 try {
                     withContext(dispatchers.default) {
@@ -368,6 +396,7 @@ internal class InboundFrameProcessor
             contact: ContactSecurityStorage,
             identityKey: CryptoBytes,
             message: Message?,
+            control: PlaintextControl?,
             disposition: InboundDisposition,
             quarantinedServerSeq: Long?,
         ): DecryptedProcessingResult {
@@ -379,6 +408,7 @@ internal class InboundFrameProcessor
                         contact = contact,
                         identityKey = identityKey,
                         message = message,
+                        control = control,
                         disposition = disposition,
                         committedAtMillis = clock.nowMillis(),
                         quarantinedServerSeq = quarantinedServerSeq,

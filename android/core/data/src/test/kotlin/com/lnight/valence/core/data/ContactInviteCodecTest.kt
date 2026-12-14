@@ -24,6 +24,15 @@ class ContactInviteCodecTest {
         assertEquals(mailboxId, parsed?.mailboxId?.value)
         assertArrayEquals(deliveryKey, parsed?.deliveryKey)
         assertEquals("Alice👋", parsed?.displayName)
+        assertNull(parsed?.generation)
+    }
+
+    @Test
+    fun `parses positive canonical delivery key generations`() {
+        assertEquals(
+            7L,
+            codec.parse("valence://invite/v1?m=$mailboxId&d=$encodedDeliveryKey&g=7")?.generation,
+        )
     }
 
     @Test
@@ -47,6 +56,12 @@ class ContactInviteCodecTest {
             "valence://invite/v1?m=$mailboxId&d=AA",
             "valence://invite/v1?m=$mailboxId&m=$mailboxId&d=$encodedDeliveryKey",
             "valence://invite/v1?m=$mailboxId&d=$encodedDeliveryKey&x=1",
+            "valence://invite/v1?m=$mailboxId&d=$encodedDeliveryKey&g=0",
+            "valence://invite/v1?m=$mailboxId&d=$encodedDeliveryKey&g=01",
+            "valence://invite/v1?m=$mailboxId&d=$encodedDeliveryKey&g=-1",
+            "valence://invite/v1?m=$mailboxId&d=$encodedDeliveryKey&g=1.5",
+            "valence://invite/v1?m=$mailboxId&d=$encodedDeliveryKey&g=9223372036854775808",
+            "valence://invite/v1?m=$mailboxId&d=$encodedDeliveryKey&g=1&g=2",
             "valence://invite/v1?m=mbx_aaaaaaaaaaaaaaaaaaaaaaaaab&d=$encodedDeliveryKey",
             "https://invite/v1?m=$mailboxId&d=$encodedDeliveryKey",
         ).forEach { assertNull(codec.parse(it)) }

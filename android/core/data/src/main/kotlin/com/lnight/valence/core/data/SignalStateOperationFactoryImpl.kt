@@ -366,6 +366,7 @@ private class Operation(
                                     sessionRevision = sessionRevisions[request.contact.contactId] ?: 0,
                                 ),
                             message = request.message,
+                            control = request.control,
                             disposition = request.disposition,
                             consumedOneTimePreKeyId = consumedEc,
                             consumedOneTimeKyberPreKeyId = consumedKyber,
@@ -436,6 +437,37 @@ private class Operation(
             close()
         }
 
+    override suspend fun commitControlSessionSetup(
+        identityKey: CryptoBytes,
+        nowMillis: Long,
+    ): ContactSessionCommitResult =
+        try {
+            withContext(dispatchers.io) {
+                val contact = contactId ?: return@withContext ContactSessionCommitResult.UnknownContact
+                val address = sessionAddress ?: return@withContext ContactSessionCommitResult.UnknownContact
+                val serializedSession =
+                    store.getSession(address) ?: return@withContext ContactSessionCommitResult.PersistenceFailure
+                val wrappedSession =
+                    recordMapper.wrap(serializedSession)
+                        ?: return@withContext ContactSessionCommitResult.PersistenceFailure
+                database.contactStore.commitControlSessionSetup(
+                    contactId = contact,
+                    session =
+                        SignalSessionStorage(
+                            contactId = contact,
+                            recordBlob = ImmutableBytes(wrappedSession.ciphertext.copyBytes()),
+                            recordIv = ImmutableBytes(wrappedSession.iv.copyBytes()),
+                            recordVersion = 1,
+                            updatedAtMillis = nowMillis,
+                            sessionRevision = sessionRevisions[contact] ?: 0,
+                        ),
+                    identityKey = ImmutableBytes(identityKey.copyBytes()),
+                )
+            }
+        } finally {
+            close()
+        }
+
     override suspend fun recordPendingIdentity(
         contactId: ContactId,
         identityKey: CryptoBytes,
@@ -482,6 +514,46 @@ private class Operation(
                     MessageMutationResult.MissingMessage -> SignalStateCommitResult.MissingMessage
                     MessageMutationResult.MissingOutbox -> SignalStateCommitResult.MissingOutbox
                     MessageMutationResult.SessionConflict -> SignalStateCommitResult.SessionConflict
+                }
+            }
+        } finally {
+            close()
+        }
+
+    override suspend fun sealControlOutbound(
+        controlId: String,
+        envelope: ByteArray,
+        updatedAtMillis: Long,
+    ): SignalStateCommitResult =
+        try {
+            withContext(dispatchers.io) {
+                if (store.identityChanged) return@withContext SignalStateCommitResult.IdentityChanged
+                val contact = contactId ?: return@withContext SignalStateCommitResult.KeyMaterialUnavailable
+                val address = sessionAddress ?: return@withContext SignalStateCommitResult.KeyMaterialUnavailable
+                val serializedSession =
+                    store.getSession(address)
+                        ?: return@withContext SignalStateCommitResult.KeyMaterialUnavailable
+                val wrappedSession =
+                    recordMapper.wrap(serializedSession)
+                        ?: return@withContext SignalStateCommitResult.KeyMaterialUnavailable
+                when (
+                    database.outboxStore.sealControlOutbound(
+                        controlId,
+                        SignalSessionStorage(
+                            contactId = contact,
+                            recordBlob = ImmutableBytes(wrappedSession.ciphertext.copyBytes()),
+                            recordIv = ImmutableBytes(wrappedSession.iv.copyBytes()),
+                            recordVersion = 1,
+                            updatedAtMillis = updatedAtMillis,
+                            sessionRevision = sessionRevisions[contact] ?: 0,
+                        ),
+                        ImmutableBytes(envelope),
+                    )
+                ) {
+                    MessageMutationResult.Updated -> SignalStateCommitResult.Committed
+                    MessageMutationResult.SessionConflict -> SignalStateCommitResult.SessionConflict
+                    MessageMutationResult.MissingOutbox -> SignalStateCommitResult.MissingOutbox
+                    MessageMutationResult.MissingMessage -> SignalStateCommitResult.MissingMessage
                 }
             }
         } finally {

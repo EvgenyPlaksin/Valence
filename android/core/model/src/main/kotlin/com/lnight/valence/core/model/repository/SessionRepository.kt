@@ -10,6 +10,8 @@ import com.lnight.valence.core.model.SessionSetupResult
 interface SessionRepository {
     suspend fun ensureSession(contactId: ContactId): SessionSetupResult
 
+    suspend fun ensureControlSession(contactId: ContactId): SessionSetupResult = ensureSession(contactId)
+
     suspend fun safetyNumber(contactId: ContactId): ContactSafetyNumberResult
 
     suspend fun confirmIdentityChange(

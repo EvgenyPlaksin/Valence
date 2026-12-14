@@ -13,6 +13,7 @@ internal data class ParsedContactInvite(
     val mailboxId: MailboxId,
     val deliveryKey: ByteArray,
     val displayName: String,
+    val generation: Long?,
 )
 
 @Suppress("SwallowedException")
@@ -45,20 +46,32 @@ internal class ContactInviteCodec
         private fun hasCanonicalAuthority(uri: URI): Boolean = uri.port == -1 && uri.rawUserInfo == null
 
         private fun toParsedInvite(parameters: Map<String, String>): ParsedContactInvite? =
-            parameters["m"]
-                ?.let(::parseMailboxId)
-                ?.let { mailboxId ->
-                    parameters["d"]
-                        ?.let(::decodeDeliveryKey)
-                        ?.let { deliveryKey ->
-                            val name =
-                                parameters["n"]
-                                    ?.let(::sanitizeDisplayName)
-                                    ?.takeIf(String::isNotBlank)
-                                    ?: mailboxId.value.takeLast(FALLBACK_LABEL_LENGTH)
-                            ParsedContactInvite(mailboxId, deliveryKey, name)
+            parameters
+                .takeIf { "g" !in it || it["g"]?.let(::parseGeneration) != null }
+                ?.let { validParameters ->
+                    validParameters["m"]
+                        ?.let(::parseMailboxId)
+                        ?.let { mailboxId ->
+                            validParameters["d"]
+                                ?.let(::decodeDeliveryKey)
+                                ?.let { deliveryKey ->
+                                    val name =
+                                        validParameters["n"]
+                                            ?.let(::sanitizeDisplayName)
+                                            ?.takeIf(String::isNotBlank)
+                                            ?: mailboxId.value.takeLast(FALLBACK_LABEL_LENGTH)
+                                    ParsedContactInvite(
+                                        mailboxId,
+                                        deliveryKey,
+                                        name,
+                                        validParameters["g"]?.let(::parseGeneration),
+                                    )
+                                }
                         }
                 }
+
+        private fun parseGeneration(value: String): Long? =
+            value.takeIf(GENERATION_PATTERN::matches)?.toLongOrNull()?.takeIf { it > 0 }
 
         private fun parseMailboxId(value: String): MailboxId? =
             MailboxId(value).takeIf { mailboxUuidMapper.toUuid(it) != null }
@@ -150,7 +163,8 @@ internal class ContactInviteCodec
             const val MAX_DISPLAY_NAME_LENGTH = 64
             const val FALLBACK_LABEL_LENGTH = 6
             val DELIVERY_KEY_PATTERN = Regex("[A-Za-z0-9_-]{22}")
+            val GENERATION_PATTERN = Regex("[1-9][0-9]*")
             val REQUIRED_PARAMETERS = setOf("m", "d")
-            val ALLOWED_PARAMETERS = setOf("m", "d", "n")
+            val ALLOWED_PARAMETERS = setOf("m", "d", "n", "g")
         }
     }

@@ -145,6 +145,10 @@ internal interface ContactDao {
         UPDATE contact
         SET delivery_key = :deliveryKey,
             delivery_key_revision = delivery_key_revision + 1,
+        accepted_delivery_key_generation = COALESCE(
+            :acceptedGeneration,
+            accepted_delivery_key_generation
+        ),
             display_name = COALESCE(:displayNameOverride, display_name)
         WHERE contact_id = :contactId
         """,
@@ -153,6 +157,27 @@ internal interface ContactDao {
         contactId: String,
         deliveryKey: ByteArray,
         displayNameOverride: String?,
+        acceptedGeneration: Long?,
+    ): Int
+
+    @Query(
+        """
+        UPDATE contact
+        SET delivery_key = :deliveryKey,
+            delivery_key_revision = delivery_key_revision + 1,
+            accepted_delivery_key_generation = :generation
+        WHERE contact_id = :contactId
+            AND accepted_delivery_key_generation = :expectedGeneration
+            AND blocked = 0
+            AND trust_state != :changedTrustState
+        """,
+    )
+    suspend fun applyDeliveryKeyRotation(
+        contactId: String,
+        deliveryKey: ByteArray,
+        expectedGeneration: Long,
+        generation: Long,
+        changedTrustState: Int,
     ): Int
 
     @Query("DELETE FROM contact WHERE contact_id = :contactId")

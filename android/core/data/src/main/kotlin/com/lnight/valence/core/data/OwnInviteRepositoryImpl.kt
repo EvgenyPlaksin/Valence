@@ -38,6 +38,8 @@ internal class OwnInviteRepositoryImpl
                             return@withContext OwnInviteResult.AccountUnavailable
                         }
                         val mailboxId = account.mailboxId ?: return@withContext OwnInviteResult.AccountUnavailable
+                        val generation = account.nextDeliveryKeyGeneration - 1
+                        if (generation < 1) return@withContext OwnInviteResult.AccountUnavailable
                         val storedKey =
                             database.keyStore.getDeliveryKey()
                                 ?: return@withContext OwnInviteResult.DeliveryKeyUnavailable
@@ -60,7 +62,7 @@ internal class OwnInviteRepositoryImpl
                                         ).replace("+", "%20")}"
                                     }.orEmpty()
                             OwnInviteResult.Available(
-                                "valence://invite/v1?m=$mailboxId&d=$encodedKey$nicknameQuery",
+                                "valence://invite/v1?m=$mailboxId&d=$encodedKey&g=$generation$nicknameQuery",
                             )
                         } finally {
                             keyBytes.fill(0)

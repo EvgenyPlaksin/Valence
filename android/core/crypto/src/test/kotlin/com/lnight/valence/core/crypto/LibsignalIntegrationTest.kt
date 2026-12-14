@@ -629,6 +629,23 @@ class LibsignalIntegrationTest {
         assertEquals(CryptoBytes(aliceIdentity.publicKey.serialize()), message.senderIdentityKey)
         assertArrayEquals(plaintext, message.plaintext.copyBytes())
 
+        val controlPayload = "control:delivery_receipt:receipt-1".encodeToByteArray()
+        val sealedControl =
+            sender.seal(
+                aliceStore,
+                aliceMailbox,
+                bobMailbox,
+                senderCertificate.serialized,
+                controlPayload,
+            )
+        assertTrue(sealedControl is CryptoResult.Success)
+        val unsealedControl = recipient.unseal(bobStore, bobMailbox, sealedControl.successValue(), serverTs)
+        assertTrue(unsealedControl is SealedUnsealResult.Decrypted)
+        assertArrayEquals(
+            controlPayload,
+            (unsealedControl as SealedUnsealResult.Decrypted).message.plaintext.copyBytes(),
+        )
+
         val second =
             sender.seal(
                 aliceStore,

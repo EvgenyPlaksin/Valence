@@ -1,11 +1,16 @@
 package com.lnight.valence.core.network.plaintext
 
 import com.lnight.valence.core.model.ConversationId
+import com.lnight.valence.core.model.DecodedPlaintext
 import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.Plaintext
+import com.lnight.valence.core.model.PlaintextControl
 import com.lnight.valence.protocol.plaintext.PlaintextPayload
 import javax.inject.Inject
+import com.lnight.valence.protocol.plaintext.DeliveryKeyRotationControl as ProtocolDeliveryKeyRotation
+import com.lnight.valence.protocol.plaintext.DeliveryReceiptControl as ProtocolDeliveryReceipt
+import com.lnight.valence.protocol.plaintext.PlaintextControl as ProtocolPlaintextControl
 
 class PlaintextPayloadMapper
     @Inject
@@ -20,17 +25,68 @@ class PlaintextPayloadMapper
                 replyTo = plaintext.replyToId?.value,
             )
 
-        fun toPlaintext(payload: PlaintextPayload): Plaintext? =
-            payload.kind.toDomainValue()?.let { kind ->
-                payload.conversationId?.let { conversationId ->
-                    Plaintext(
-                        kind = kind,
-                        messageId = MessageId(payload.messageId),
-                        sentAt = payload.sentAt,
-                        conversationId = ConversationId(conversationId),
-                        body = payload.body,
-                        replyToId = payload.replyTo?.let(::MessageId),
+        fun toControlPayload(
+            control: PlaintextControl,
+            messageId: MessageId,
+            sentAtMillis: Long,
+        ): PlaintextPayload =
+            PlaintextPayload(
+                kind = "control",
+                messageId = messageId.value,
+                sentAt = sentAtMillis,
+                control =
+                    when (control) {
+                        is PlaintextControl.DeliveryKeyRotation -> {
+                            ProtocolDeliveryKeyRotation(control.deliveryKey, control.generation)
+                        }
+
+                        is PlaintextControl.DeliveryReceipt -> {
+                            ProtocolDeliveryReceipt(control.targetMessageIds.map(MessageId::value))
+                        }
+                    },
+            )
+
+        fun toDecodedPlaintext(payload: PlaintextPayload): DecodedPlaintext? =
+            when {
+                payload.kind == "control" -> {
+                    payload.control?.toDomainControl()?.let { control ->
+                        DecodedPlaintext.Control(
+                            messageId = MessageId(payload.messageId),
+                            sentAtMillis = payload.sentAt,
+                            value = control,
+                        )
+                    }
+                }
+
+                else -> {
+                    payload.kind.toDomainValue()?.let { kind ->
+                        payload.conversationId?.let { conversationId ->
+                            DecodedPlaintext.Message(
+                                Plaintext(
+                                    kind = kind,
+                                    messageId = MessageId(payload.messageId),
+                                    sentAt = payload.sentAt,
+                                    conversationId = ConversationId(conversationId),
+                                    body = payload.body,
+                                    replyToId = payload.replyTo?.let(::MessageId),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+
+        private fun ProtocolPlaintextControl.toDomainControl(): PlaintextControl? =
+            when (this) {
+                is ProtocolDeliveryKeyRotation -> {
+                    PlaintextControl.DeliveryKeyRotation(
+                        deliveryKey = deliveryKey,
+                        generation = generation,
                     )
+                }
+
+                is ProtocolDeliveryReceipt -> {
+                    PlaintextControl.DeliveryReceipt(messageIds.map(::MessageId))
                 }
             }
 

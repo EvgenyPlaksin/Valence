@@ -2,6 +2,7 @@ package com.lnight.valence.core.database
 
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.Message
+import com.lnight.valence.core.model.PlaintextControl
 import kotlinx.coroutines.flow.Flow
 
 @Suppress("MagicNumber")
@@ -13,6 +14,10 @@ enum class InboundDisposition(
     Rejected(2),
     Quarantined(3),
     Blocked(4),
+    DeliveryKeyRotation(5),
+    StaleDeliveryKeyRotation(6),
+    DuplicateDeliveryKeyRotation(7),
+    DeliveryReceipt(8),
 }
 
 enum class QuarantineReason(
@@ -39,6 +44,7 @@ data class InboundMessageCommit(
     val expectedSessionRevision: Long?,
     val session: SignalSessionStorage,
     val message: Message?,
+    val control: PlaintextControl? = null,
     val disposition: InboundDisposition,
     val consumedOneTimePreKeyId: Int?,
     val consumedOneTimeKyberPreKeyId: Int?,

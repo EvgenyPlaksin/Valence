@@ -16,12 +16,16 @@ interface LocalKeyStore {
     ): PreKeyIdReservation
 
     suspend fun setPendingDeliveryKey(
-        key: ImmutableBytes?,
-        hash: ImmutableBytes?,
-        createdAtMillis: Long?,
-    )
+        key: ImmutableBytes,
+        hash: ImmutableBytes,
+        createdAtMillis: Long,
+        generation: Long,
+    ): Boolean
 
-    suspend fun promotePendingDeliveryKey()
+    suspend fun promotePendingDeliveryKeyAndEnqueueNotices(
+        generation: Long,
+        notices: List<ControlOutboxEnqueue>,
+    ): Boolean
 
     suspend fun getIdentityKey(): IdentityKeyStorage?
 

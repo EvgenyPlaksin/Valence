@@ -22,6 +22,7 @@ import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.MessageStatus
 import com.lnight.valence.core.model.Outbox
 import com.lnight.valence.core.model.OutboxState
+import com.lnight.valence.core.model.PlaintextControl
 import com.lnight.valence.core.model.repository.MessageEnqueueResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -36,6 +37,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.Base64
 
 @RunWith(AndroidJUnit4::class)
 @Suppress("LargeClass")
@@ -304,7 +306,7 @@ class ValenceDatabaseInstrumentedTest {
         }
 
     @Test
-    @Suppress("LongMethod")
+    @Suppress("CyclomaticComplexMethod", "LongMethod")
     fun contactMigrationAddsPendingIdentityAndPreservesDependentRows(): Unit =
         runBlocking {
             val name = "contact-v4-migration.db"
@@ -435,8 +437,69 @@ class ValenceDatabaseInstrumentedTest {
                     assertEquals(0, cursor.getInt(0))
                 }
             versionNine.close()
+            val versionTen = helper.runMigrationsAndValidate(name, 10, true, MIGRATION_9_10)
+            versionTen.query("PRAGMA table_info(account_state)").use { cursor ->
+                val columnNames = mutableSetOf<String>()
+                while (cursor.moveToNext()) columnNames += cursor.getString(1)
+                assertTrue("next_delivery_key_generation" in columnNames)
+                assertTrue("pending_delivery_key_generation" in columnNames)
+            }
+            versionTen
+                .query("SELECT accepted_delivery_key_generation FROM contact WHERE contact_id = 'c1'")
+                .use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(0L, cursor.getLong(0))
+                }
+            versionTen
+                .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'control_outbox'")
+                .use { cursor -> assertTrue(cursor.moveToFirst()) }
+            versionTen.close()
             context.deleteDatabase(name)
         }
+
+    @Test
+    fun controlOutboxSurvivesConversationDeletionAndCascadesWithContact() {
+        val name = "control-outbox-cascade.db"
+        val database = helper.createDatabase(name, 10)
+        database.execSQL("PRAGMA foreign_keys = ON")
+        database.execSQL(
+            """
+            INSERT INTO contact (
+                contact_id, mailbox_id, display_name, identity_key, pending_identity_key,
+                delivery_key, trust_state, safety_number_hash, created_at, delivery_key_revision,
+                accepted_delivery_key_generation, blocked, favorite
+            ) VALUES ('c1', 'mbx_1', 'Alice', NULL, NULL, X'01', 0, NULL, 1, 0, 0, 0, 0)
+            """.trimIndent(),
+        )
+        database.execSQL(
+            """
+            INSERT INTO conversation (
+                conversation_id, contact_id, last_message_id, last_message_at,
+                unread_count, pinned, muted_until
+            ) VALUES ('v1', 'c1', NULL, NULL, 0, 0, NULL)
+            """.trimIndent(),
+        )
+        database.execSQL(
+            """
+            INSERT INTO control_outbox (
+                control_id, contact_id, control_kind, generation, payload_blob, envelope_blob,
+                state, attempt_count, next_attempt_at, expires_at, last_error
+            ) VALUES ('ctrl1', 'c1', 'delivery_key_rotation', 2, X'01', NULL, 0, 0, 1, 2, NULL)
+            """.trimIndent(),
+        )
+        database.execSQL("DELETE FROM conversation WHERE conversation_id = 'v1'")
+        database.query("SELECT COUNT(*) FROM control_outbox WHERE control_id = 'ctrl1'").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(1, cursor.getInt(0))
+        }
+        database.execSQL("DELETE FROM contact WHERE contact_id = 'c1'")
+        database.query("SELECT COUNT(*) FROM control_outbox WHERE control_id = 'ctrl1'").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(0, cursor.getInt(0))
+        }
+        database.close()
+        context.deleteDatabase(name)
+    }
 
     @Test
     fun preKeyReservationsAdvanceWithoutReusingIds() =
@@ -552,6 +615,98 @@ class ValenceDatabaseInstrumentedTest {
                         ?.recordBlob
                         ?.copyBytes(),
                 )
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun inboundDeliveryKeyRotationUpdatesContactWithoutCreatingConversationOrMessage() =
+        runBlocking {
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            try {
+                db.contactStore.putContact(
+                    Contact(
+                        id = ContactId("c1"),
+                        mailboxId = MailboxId("mb1"),
+                        displayName = "Alice",
+                        createdAtMillis = 1000L,
+                    ),
+                    ContactKeyStorage(
+                        contactId = "c1",
+                        identityKey = null,
+                        deliveryKey = ImmutableBytes(ByteArray(16) { 1 }),
+                        safetyNumberHash = null,
+                    ),
+                )
+                val nextKey = ByteArray(16) { 2 }
+                val commit =
+                    InboundMessageCommit(
+                        serverSeq = 1L,
+                        serverTsMillis = 1000L,
+                        contactId = ContactId("c1"),
+                        identityKey = ImmutableBytes(byteArrayOf(3)),
+                        expectedSessionRevision = null,
+                        session =
+                            SignalSessionStorage(
+                                contactId = ContactId("c1"),
+                                recordBlob = ImmutableBytes(byteArrayOf(4)),
+                                recordIv = ImmutableBytes(byteArrayOf(5)),
+                                recordVersion = 1,
+                                updatedAtMillis = 1000L,
+                            ),
+                        message = null,
+                        control =
+                            PlaintextControl.DeliveryKeyRotation(
+                                Base64.getUrlEncoder().withoutPadding().encodeToString(nextKey),
+                                2L,
+                            ),
+                        disposition = InboundDisposition.DeliveryKeyRotation,
+                        consumedOneTimePreKeyId = null,
+                        consumedOneTimeKyberPreKeyId = null,
+                        committedAtMillis = 1000L,
+                    )
+
+                assertEquals(
+                    InboundCommitResult.Committed(InboundDisposition.DeliveryKeyRotation, 1L),
+                    db.messageStore.commitInbound(commit),
+                )
+                val contact = db.contactStore.getSecurityByContactId(ContactId("c1"))
+                assertArrayEquals(nextKey, contact?.deliveryKey?.copyBytes())
+                assertEquals(2L, contact?.acceptedDeliveryKeyGeneration)
+                assertEquals(1L, contact?.deliveryKeyRevision)
+                assertTrue(
+                    db.conversationStore
+                        .observeSummaries()
+                        .first()
+                        .isEmpty(),
+                )
+
+                val stale =
+                    commit.copy(
+                        serverSeq = 2L,
+                        expectedSessionRevision = 0L,
+                        session =
+                            commit.session.copy(
+                                recordBlob = ImmutableBytes(byteArrayOf(6)),
+                                updatedAtMillis = 2000L,
+                            ),
+                        control =
+                            PlaintextControl.DeliveryKeyRotation(
+                                Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16) { 7 }),
+                                1L,
+                            ),
+                        committedAtMillis = 2000L,
+                    )
+                assertEquals(
+                    InboundCommitResult.Committed(InboundDisposition.StaleDeliveryKeyRotation, 2L),
+                    db.messageStore.commitInbound(stale),
+                )
+                val afterStale = db.contactStore.getSecurityByContactId(ContactId("c1"))
+                assertArrayEquals(nextKey, afterStale?.deliveryKey?.copyBytes())
+                assertEquals(2L, afterStale?.acceptedDeliveryKeyGeneration)
+                assertEquals(1L, afterStale?.deliveryKeyRevision)
             } finally {
                 db.close()
             }
@@ -995,6 +1150,93 @@ class ValenceDatabaseInstrumentedTest {
                 val resumed = db.outboxStore.dueItems(3000L).single()
                 assertEquals(OutboxState.Ready, resumed.outbox.state)
                 assertNull(resumed.envelope)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun identityConfirmationReplacesOnlyPausedRotationControlsForActiveContacts() =
+        runBlocking {
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            try {
+                val room = (db as ValenceDatabaseImpl).roomDatabase
+                val controls =
+                    listOf(
+                        Triple(ContactId("active-control"), false, true),
+                        Triple(ContactId("active-no-control"), false, false),
+                        Triple(ContactId("blocked-control"), true, true),
+                    )
+                controls.forEachIndexed { index, (contactId, blocked, hasPausedControl) ->
+                    db.contactStore.putContact(
+                        Contact(
+                            id = contactId,
+                            mailboxId = MailboxId("mbx_${index.toString().padStart(26, 'a')}"),
+                            displayName = "Contact $index",
+                            createdAtMillis = 1000L,
+                            trustState = ContactTrustState.TOFU,
+                            blocked = blocked,
+                        ),
+                        ContactKeyStorage(
+                            contactId = contactId.value,
+                            identityKey = ImmutableBytes(byteArrayOf(1)),
+                            deliveryKey = ImmutableBytes(ByteArray(16)),
+                            safetyNumberHash = null,
+                            trustState = ContactTrustState.TOFU,
+                        ),
+                    )
+                    assertEquals(
+                        ContactIdentityUpdateResult.Recorded,
+                        db.contactStore.recordPendingIdentity(contactId, ImmutableBytes(byteArrayOf(2))),
+                    )
+                    if (hasPausedControl) {
+                        room.controlOutboxDao().insert(
+                            ControlOutboxEntity(
+                                controlId = "paused-$index",
+                                contactId = contactId.value,
+                                controlKind = "delivery_key_rotation",
+                                generation = 1,
+                                payloadBlob = ImmutableBytes(byteArrayOf(3)).copyBytes(),
+                                envelopeBlob = null,
+                                state = ControlOutboxState.PAUSED_IDENTITY_CHANGED.storageValue,
+                                nextAttemptAtMillis = 1000L,
+                                expiresAtMillis = 100_000L,
+                                lastErrorCode = null,
+                            ),
+                        )
+                    }
+                    val replacement =
+                        ControlOutboxEnqueue(
+                            controlId = "replacement-$index",
+                            contactId = contactId,
+                            controlKind = "delivery_key_rotation",
+                            generation = 2,
+                            payloadBlob = ImmutableBytes(byteArrayOf(4)),
+                            nextAttemptAtMillis = 2000L,
+                            expiresAtMillis = 102_000L,
+                        )
+                    assertEquals(
+                        ContactIdentityConfirmationStoreResult.Confirmed,
+                        db.contactStore.confirmPendingIdentityWithRotationControl(
+                            contactId = contactId,
+                            expectedIdentityKey = ImmutableBytes(byteArrayOf(2)),
+                            trustState = ContactTrustState.VERIFIED,
+                            safetyNumberHash = null,
+                            nowMillis = 2000L,
+                            replacementControl = replacement,
+                        ),
+                    )
+                    assertEquals(
+                        if (hasPausedControl && !blocked) "replacement-$index" else null,
+                        room.controlOutboxDao().get("replacement-$index")?.controlId,
+                    )
+                    if (hasPausedControl && !blocked) {
+                        assertNull(room.controlOutboxDao().get("paused-$index"))
+                    } else if (hasPausedControl) {
+                        assertNotNull(room.controlOutboxDao().get("paused-$index"))
+                    }
+                }
             } finally {
                 db.close()
             }

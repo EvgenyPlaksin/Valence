@@ -40,15 +40,43 @@ internal interface AccountStateDao {
         UPDATE account_state SET
             pending_delivery_key = :candidate,
             pending_delivery_key_hash = :hash,
-            pending_delivery_key_created_at = :createdAt
-        WHERE id = 1
+            pending_delivery_key_created_at = :createdAt,
+            pending_delivery_key_generation = :generation
+        WHERE id = 1 AND pending_delivery_key IS NULL
+            AND next_delivery_key_generation = :generation
         """,
     )
     suspend fun setPendingDeliveryKey(
         candidate: ByteArray?,
         hash: ByteArray?,
         createdAt: Long?,
+        generation: Long,
+    ): Int
+
+    @Query(
+        """
+        UPDATE account_state SET
+            next_delivery_key_generation = :nextGeneration,
+            pending_delivery_key = NULL,
+            pending_delivery_key_hash = NULL,
+            pending_delivery_key_created_at = NULL,
+            pending_delivery_key_generation = NULL
+        WHERE id = 1 AND pending_delivery_key_generation = :generation
+        """,
     )
+    suspend fun completeDeliveryKeyRotation(
+        generation: Long,
+        nextGeneration: Long,
+    ): Int
+
+    @Query(
+        """
+        UPDATE account_state
+        SET next_delivery_key_generation = 2
+        WHERE id = 1 AND next_delivery_key_generation = 1
+        """,
+    )
+    suspend fun initializeFirstDeliveryKeyGeneration(): Int
 
     @Transaction
     @Suppress("ReturnCount")
@@ -131,4 +159,6 @@ data class AccountStateStorage(
     val pendingDeliveryKey: ImmutableBytes?,
     val pendingDeliveryKeyHash: ImmutableBytes?,
     val pendingDeliveryKeyCreatedAtMillis: Long?,
+    val nextDeliveryKeyGeneration: Long = 1,
+    val pendingDeliveryKeyGeneration: Long? = null,
 )

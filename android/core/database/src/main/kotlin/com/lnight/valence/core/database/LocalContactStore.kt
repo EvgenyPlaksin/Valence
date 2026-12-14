@@ -49,6 +49,12 @@ interface LocalContactStore {
         conversation: Conversation,
     ): ContactSessionCommitResult
 
+    suspend fun commitControlSessionSetup(
+        contactId: ContactId,
+        session: SignalSessionStorage,
+        identityKey: ImmutableBytes,
+    ): ContactSessionCommitResult = ContactSessionCommitResult.PersistenceFailure
+
     suspend fun recordPendingIdentity(
         contactId: ContactId,
         identityKey: ImmutableBytes,
@@ -61,6 +67,16 @@ interface LocalContactStore {
         safetyNumberHash: ImmutableBytes?,
         nowMillis: Long,
     ): ContactIdentityConfirmationStoreResult
+
+    suspend fun confirmPendingIdentityWithRotationControl(
+        contactId: ContactId,
+        expectedIdentityKey: ImmutableBytes,
+        trustState: ContactTrustState,
+        safetyNumberHash: ImmutableBytes?,
+        nowMillis: Long,
+        replacementControl: ControlOutboxEnqueue?,
+    ): ContactIdentityConfirmationStoreResult =
+        confirmPendingIdentity(contactId, expectedIdentityKey, trustState, safetyNumberHash, nowMillis)
 
     suspend fun verifyTofuSafetyNumber(
         contactId: ContactId,
@@ -79,6 +95,7 @@ interface LocalContactStore {
         deliveryKey: ImmutableBytes,
         nowMillis: Long,
         displayNameOverride: String? = null,
+        acceptedGeneration: Long? = null,
     ): ContactDeliveryKeyUpdateResult
 
     suspend fun setBlocked(
@@ -108,6 +125,7 @@ data class ContactSecurityStorage(
     val deliveryKeyRevision: Long = 0,
     val trustState: ContactTrustState,
     val blocked: Boolean = false,
+    val acceptedDeliveryKeyGeneration: Long = 0,
 )
 
 enum class ContactInsertResult {
@@ -127,6 +145,7 @@ enum class ContactIdentityConfirmationStoreResult {
     Confirmed,
     NoPendingIdentity,
     UnknownContact,
+    PersistenceFailure,
 }
 
 enum class ContactSafetyNumberVerificationStoreResult {

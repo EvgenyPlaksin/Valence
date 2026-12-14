@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1.27 |
+| **Status** | Draft v1.28 |
 | **Scope** | System contracts, module boundaries, data design, concurrency model |
 | **Out of scope** | Application code, UI design, push-notification vendor integration |
 | **Audience** | Maintainers, security reviewers, contributors |
@@ -166,9 +166,11 @@ The server is restricted to the following operations on message traffic:
 **Certificate format and keys.** A sender certificate is libsignal's `SenderCertificate`. Its sender identifier is the UUID form of the mailbox ID, its device id is the fixed value 1 in v1, its identity key is the key stored for the mailbox, and its expiry is 24 hours after issue in Unix milliseconds. The chain has three levels: a trust root key pair, a server certificate, and the sender certificates. The trust root private key is kept offline and never reaches the server. It signs one server certificate, which carries a key id and the server's certificate signing public key. The server holds only the serialised server certificate and the signing private key, configured as `VALENCE_SERVER_CERTIFICATE` and `VALENCE_CERTIFICATE_KEY`, and it signs every sender certificate with that key. The server refuses to start if the signing key does not match the key inside the server certificate. The client pins the trust root public key. A new server signing key needs only a new server certificate signed offline by the trust root, with no app update. Replacing the trust root requires an app update. `GET /v1/sender-certificate` answers `200` with `{ v, certificate, expiresAt }`, and `401` when the token is missing, invalid, or expired or when its mailbox no longer exists.
 
 
-**Anonymous sends.** Sending over the authenticated socket would identify the sender through its JWT, so sends never use it. A send is `POST /v1/messages/{to}` with the recipient's delivery key in `X-Delivery-Key`, over a connection carrying no account credential. The server compares the SHA-256 of the presented key with the stored hash in constant time. The recipient generates the delivery key, registers its hash, and gives the key to contacts in the invite link or QR code. On rotation, the client registers the new key hash with JWT-authenticated `PUT /v1/keys/delivery`, then sends the new key to each contact in an ordinary encrypted message. The endpoint accepts protocol versions N and N-1, replaces the hash immediately, and returns an empty `204`, including on a retry of the same update. It accepts only the canonical unpadded Base64URL encoding of a 32-byte SHA-256 hash. The raw delivery key is never sent to or stored by the server. A leaked delivery key lets third parties enqueue messages up to the quotas, but never read anything, and rotation invalidates it. Prekey fetches use the same mechanism.
+**Anonymous sends.** Sending over the authenticated socket would identify the sender through its JWT, so sends never use it. A send is `POST /v1/messages/{to}` with the recipient's delivery key in `X-Delivery-Key`, over a connection carrying no account credential. The server compares the SHA-256 of the presented key with the stored hash in constant time. The recipient generates the delivery key, registers its hash, and gives the key to contacts in the invite link or QR code. On rotation, the client persists the candidate key and hash, then calls JWT-authenticated `PUT /v1/keys/delivery`. Only after the server returns `204` does it promote the new key locally and enqueue a dedicated encrypted control notice for each non-blocked contact. The notice carries the new 16-byte key and a monotonically increasing generation; the server sees only the opaque Sealed Sender envelope. The endpoint accepts protocol versions N and N-1, replaces the hash immediately with no grace window, and returns an empty `204`, including on a retry of the same update. It accepts only the canonical unpadded Base64URL encoding of a 32-byte SHA-256 hash. The raw delivery key is never sent to or stored by the server. A leaked delivery key lets third parties enqueue messages up to the quotas, but never read anything, and rotation invalidates it. Prekey fetches use the same mechanism.
 
-**Contact blocking.** Blocking is currently a local receive/display policy. The client silently settles messages from a blocked contact after decryption, preserving the advanced session and consumed one-time prekeys without storing plaintext, changing conversation state, or surfacing identity-change alerts. The relay cannot identify a blocked sender and continues accepting messages sent with the recipient's current delivery key. A server-side `401` cutoff therefore requires rotating that delivery key, which makes existing contacts' invites stale, until v1.1 encrypted delivery-key rotation notices can update contacts automatically.
+**Contact blocking.** Blocking is a local receive/display policy and a send cutoff. The client silently settles messages from a blocked contact after decryption, preserving the advanced session and consumed one-time prekeys without storing plaintext, changing conversation state, or surfacing identity-change alerts. The relay cannot identify a blocked sender, but blocking deletes queued control notices and rotating the recipient's delivery key makes the blocked contact's old key return `401`. Unblocking does not restore withheld notices; the contact must receive a later invite out of band or a subsequent rotation notice.
+
+Rotation notices are accepted only after Sealed Sender certificate validation and Double Ratchet decryption succeed, and only for a known, non-blocked contact whose identity is not `CHANGED`. The client compares the control generation with `contact.accepted_delivery_key_generation`: newer generations update the key and resume delivery-key-paused outbox rows atomically; an equal generation with the same key is an idempotent no-op, an older generation is stale, and an equal generation with a different key is rejected. No control payload is stored as a chat message or creates a conversation.
 
 ### 1.7 Threat Model: What the Server Can Observe
 
@@ -177,7 +179,7 @@ The server is restricted to the following operations on message traffic:
 | Data | Server visibility |
 |---|---|
 | Message body, attachments, filenames, MIME types | None |
-| Sender timestamp, read/typing state | None (inside ciphertext; receipts are ordinary encrypted messages) |
+| Sender timestamp, read/typing state | None (inside ciphertext; receipts and delivery-key rotation controls are encrypted plaintext payloads) |
 | Sender identity | None, from the first message onward (Sealed Sender) |
 | Who requested a prekey bundle | Not tied to an identity (delivery-key authorised); IP address visible at request time |
 | Recipient mailbox ID | Visible, required for routing; pseudonymous and random |
@@ -192,7 +194,7 @@ Out of scope for v1: traffic-analysis resistance against a global passive advers
 
 Users verify a contact by comparing a **safety number** produced by libsignal's numeric fingerprint generator, rendered as 60 digits or a QR code. The generator defines the canonical ordering of the two identities and the hash iteration, so both sides compute the same value. Valence uses 5,200 iterations, which libsignal documents as providing more than 112 bits of security; this value must remain constant across clients. A changed identity key raises a blocking trust-change event in the conversation layer rather than silently re-keying. The server never computes or sees safety numbers. Each device derives them from the two identity keys, and the comparison between the users is what detects a server that hands out a different identity key.
 
-An out-of-band invite is `valence://invite/v1?m=<mailboxId>&d=<unpadded16BBase64UrlDeliveryKey>[&n=<urlEncodedDisplayName>]`. The mailbox ID is canonical, the decoded delivery key is exactly 16 bytes, and the optional display name is stripped of control characters and limited to 64 code points. An imported invite creates a `PENDING_TOFU` contact without fetching a bundle or creating a conversation. On first session setup, libsignal validates the bundle signatures before the identity key is stored as `TOFU`; an invalid signature never changes trust state. A later verified identity-key mismatch stores the candidate separately as `pending_identity_key`, transitions to `CHANGED`, and emits a typed blocking event. Session setup is blocked until explicit confirmation. The user can compute a safety number against the pending identity before deciding; plain acceptance promotes it to `TOFU`, while explicit safety-number verification promotes it to `VERIFIED`. The safety-number hash is SHA-256 of libsignal's scannable fingerprint bytes and is retained only for `VERIFIED` contacts. Trust states are `0 = PENDING_TOFU`, `1 = TOFU`, `2 = VERIFIED`, and `3 = CHANGED`.
+An out-of-band invite is `valence://invite/v1?m=<mailboxId>&d=<unpadded16BBase64UrlDeliveryKey>[&g=<positiveGeneration>][&n=<urlEncodedDisplayName>]`. The mailbox ID is canonical, the decoded delivery key is exactly 16 bytes, and the optional generation is a canonical positive integer. Its absence is accepted for older invites and initializes the accepted generation to zero. The optional display name is stripped of control characters and limited to 64 code points. An imported invite creates a `PENDING_TOFU` contact without fetching a bundle or creating a conversation. On first session setup, libsignal validates the bundle signatures before the identity key is stored as `TOFU`; an invalid signature never changes trust state. A later verified identity-key mismatch stores the candidate separately as `pending_identity_key`, transitions to `CHANGED`, and emits a typed blocking event. Session setup is blocked until explicit confirmation. The user can compute a safety number against the pending identity before deciding; plain acceptance promotes it to `TOFU`, while explicit safety-number verification promotes it to `VERIFIED`. The safety-number hash is SHA-256 of libsignal's scannable fingerprint bytes and is retained only for `VERIFIED` contacts. Trust states are `0 = PENDING_TOFU`, `1 = TOFU`, `2 = VERIFIED`, and `3 = CHANGED`.
 
 The in-app scanner accepts only the text encoding `VALENCE-SN:v1:<unpaddedBase64(scannableFingerprintBytes)>`. It parses the prefix and Base64 locally, but never compares raw QR bytes itself. It calls libsignal `ScannableFingerprint.compareTo(byte[])`, which performs version validation and constant-time comparison in the asymmetric local/remote byte order. `Mismatch` and `InvalidFormat` perform no database writes. Only `Match` is committed under the shared per-contact lock, with an expected identity-key guard. `TOFU` and `VERIFIED` contacts update only the expected identity row; `CHANGED` contacts additionally promote the pending identity, delete the stale session, store `VERIFIED`, and resume identity-paused outbox rows in the same transaction.
 
@@ -609,6 +611,23 @@ The endpoints that manage a mailbox's own keys live under `/v1/keys/`. `GET /v1/
 
 `AttachmentRef` is provisional until the separate Attachments specification is completed (section 6).
 
+Control payloads use the same 256-byte UTF-8 length buckets and remain inside Sealed Sender and the Double Ratchet. For `kind = "control"`, `v` must be at least 2; `conversationId`, `body`, `replyTo`, and attachments must be absent or empty, and `control` is required. `delivery_key_rotation` contains a canonical unpadded Base64URL 16-byte delivery key and a positive `generation`. `delivery_receipt` contains 1–100 distinct, non-blank message IDs, each at most 128 characters. Non-control payloads require a non-blank `conversationId` and must not contain `control`. Invalid control payloads are rejected after the ratchet advances, settled durably, and never rendered as chat bubbles. Receipt generation and UI status updates are deferred to v1.1.2.
+
+```json
+{
+  "v": 2,
+  "kind": "control",
+  "messageId": "control-01",
+  "sentAt": 1760000000000,
+  "control": {
+    "type": "delivery_key_rotation",
+    "deliveryKey": "AAECAwQFBgcICQoLDA0ODw",
+    "generation": 2
+  },
+  "padding": "AAAA..."
+}
+```
+
 The sender's mailbox ID is not repeated inside the plaintext. The authoritative sender is the verified sender certificate of the sealed envelope, which must match the session's identity key.
 
 `messageId` is a UUIDv7/ULID, giving idempotency and rough time ordering. Receivers deduplicate on `messageId`.
@@ -757,6 +776,7 @@ CREATE TABLE contact (
     pending_identity_key BLOB,
     delivery_key       BLOB    NOT NULL,
     delivery_key_revision INTEGER NOT NULL DEFAULT 0,
+    accepted_delivery_key_generation INTEGER NOT NULL DEFAULT 0,
     trust_state        INTEGER NOT NULL DEFAULT 0,
     safety_number_hash BLOB,
     blocked            INTEGER NOT NULL DEFAULT 0,
@@ -811,6 +831,25 @@ CREATE TABLE outbox (
 
 CREATE INDEX idx_outbox_due ON outbox (state, next_attempt_at);
 
+CREATE TABLE control_outbox (
+    control_id         TEXT PRIMARY KEY,
+    contact_id         TEXT NOT NULL REFERENCES contact(contact_id) ON DELETE CASCADE,
+    control_kind       TEXT NOT NULL,
+    generation         INTEGER NOT NULL,
+    payload_blob       BLOB,
+    envelope_blob      BLOB,
+    state              INTEGER NOT NULL DEFAULT 0 CHECK (state IN (0, 1, 2)),
+    attempt_count      INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at    INTEGER NOT NULL,
+    expires_at         INTEGER NOT NULL,
+    last_error         INTEGER
+);
+
+CREATE INDEX idx_control_outbox_due ON control_outbox (state, next_attempt_at);
+CREATE INDEX index_control_outbox_contact_id ON control_outbox (contact_id);
+CREATE UNIQUE INDEX index_control_outbox_contact_id_control_kind_generation
+    ON control_outbox (contact_id, control_kind, generation);
+
 CREATE TABLE sync_cursor (
     id                 INTEGER PRIMARY KEY CHECK (id = 1),
     last_confirmed_seq INTEGER NOT NULL
@@ -847,9 +886,11 @@ CREATE TABLE account_state (
     next_signed_prekey_id           INTEGER NOT NULL,
     next_one_time_prekey_id         INTEGER NOT NULL,
     next_kyber_prekey_id             INTEGER NOT NULL,
+    next_delivery_key_generation     INTEGER NOT NULL DEFAULT 1,
     pending_delivery_key            BLOB,
     pending_delivery_key_hash       BLOB,
-    pending_delivery_key_created_at INTEGER
+    pending_delivery_key_created_at INTEGER,
+    pending_delivery_key_generation INTEGER
 );
 ```
 
@@ -863,6 +904,7 @@ Schema version 6 adds `signal_session.session_revision`, separate from `record_v
 
 Schema version 7 adds `user_preferences`; migration `6 → 7` initializes the singleton with system theme, dynamic color, and App Lock disabled. Schema version 8 adds `contact.blocked` with default `0`; migration `7 → 8` preserves existing contacts as unblocked. Deleting a conversation cascades its messages and outbox while preserving its contact, trust state, and Signal session. Deleting the contact instead cascades the contact's session and conversation history. Blocking atomically marks queued outbound messages failed and removes their outbox rows, so unblocking never revives old sends.
 Schema version 9 adds `contact.favorite` with default `0`; migration `8 → 9` preserves existing contacts as non-favorites. Favorites are independent of conversation pinning, and a favorite remains available even when no conversation row exists.
+Schema version 10 adds delivery-key generation state and a dedicated `control_outbox`. The rotation generation is distinct from `delivery_key_revision`, which remains a local compare-and-set counter. `control_outbox` is keyed by `control_id`, references `contact` with `ON DELETE CASCADE`, and is independent of conversations and visible messages. Its `(contact_id, control_kind, generation)` unique index makes fan-out idempotent. `payload_blob` is cleared in the same transaction that stores `envelope_blob` and the advanced Signal session; retries then send the exact envelope bytes. `state` is `0 = READY`, `1 = PAUSED_DELIVERY_KEY`, or `2 = PAUSED_IDENTITY_CHANGED`; rows expire after 30 days. Control inbound dispositions are appended after existing stored values without renumbering them. Deleting a conversation does not affect control delivery; deleting a contact removes its control rows.
 
 Opening a conversation and receiving an inbound message while it is visible clears `conversation.unread_count` and changes local inbound message statuses to `READ` in one Room transaction. This is local state and does not depend on network availability.
 
@@ -894,7 +936,10 @@ sealed interface InboundResult {
     data class IdentityChanged(val contactId: ContactId) : InboundResult
 }
 
-enum class InboundDisposition { Stored, Duplicate, Rejected, Quarantined }
+enum class InboundDisposition {
+    Stored, Duplicate, Rejected, Quarantined, Blocked,
+    DeliveryKeyRotation, StaleDeliveryKeyRotation, DuplicateDeliveryKeyRotation, DeliveryReceipt
+}
 ```
 
 ---
@@ -1016,11 +1061,13 @@ Before decrypting, the pipeline skips any sequence with a durable settled dispos
 
 For a blocked contact, the processor takes the shared per-contact lock and rechecks `contact.blocked` in the commit transaction. It skips plaintext decoding and message/conversation updates while committing the advanced session, consumed EC/Kyber one-time prekey deletions, and a settled `BLOCKED` disposition. A blocked sender's verified identity change is also settled without writing pending identity state, quarantine, or emitting an identity-change alert. This lets the sync cursor and `delivery.confirm` advance while retaining valid ratchet state for a later unblock.
 
+Decoded controls follow the same authenticated and ordered commit path but never create a `message` or `conversation` row. For a rotation notice, the commit rechecks blocking and `CHANGED` trust state under the per-contact lock, pins a first-use identity when appropriate, compares the monotonic generation, updates the delivery key and local revision, resumes both message and control rows paused for a stale delivery key, persists the advanced session and disposition, then triggers the outbound drain after releasing the lock. Stale generations and same-generation key conflicts cannot overwrite newer state. A `delivery_receipt` is durably settled without emitting a receipt or changing visible message status in v1.1.1.
+
 Unknown senders and verified identity changes are stored in bounded quarantine, at most 64 KiB per envelope, 200 rows total, 100 per sender, with 30-day expiry. Invalid-certificate envelopes are never quarantined. `IdentityChanged` is emitted and the contact is marked `CHANGED` only after libsignal has verified the sender certificate signature; that transition also stores `pending_identity_key` and pauses the contact's outbox. Quarantined messages are replayed after identity confirmation or the matching invite is imported.
 
 The server's `delivery.confirm(upToServerSeq)` is cumulative, so a later successful frame may not confirm past an unresolved lower sequence. Durable dispositions beyond a gap are retained; only a contiguous watermark is sent. Invalid-certificate or malformed plaintext frames receive a durable rejected disposition so they do not replay forever, while retryable local failures and CAS conflicts do not advance the watermark. Confirmation is sent only after the Room commit.
 
-Session establishment uses the same operation-scoped snapshot rule. It commits the wrapped session, the first signature-verified identity key and `TOFU` state, and the lazily created conversation in one transaction. If a session already exists, bundle fetching is skipped so a contact's one-time prekeys are not needlessly consumed. Changed identity confirmation atomically promotes the expected pending identity, deletes the stale session, clears the candidate, and stores either `TOFU` with no safety hash or `VERIFIED` with the SHA-256 hash of the scannable safety fingerprint.
+Session establishment uses the same operation-scoped snapshot rule. It commits the wrapped session, the first signature-verified identity key and `TOFU` state, and the lazily created conversation in one transaction. If a session already exists, bundle fetching is skipped so a contact's one-time prekeys are not needlessly consumed. Changed identity confirmation atomically promotes the expected pending identity, deletes the stale session, clears the candidate, and stores either `TOFU` with no safety hash or `VERIFIED` with the SHA-256 hash of the scannable safety fingerprint. In the same transaction, an unexpired `PAUSED_IDENTITY_CHANGED` rotation control is replaced with a fresh control carrying the current local delivery key only when such a control exists and the contact is not blocked; no notice is created for a contact with no paused rotation control.
 
 **Confirmation batching.** `ConfirmationBatcher` coalesces sequence numbers and emits one `delivery.confirm(upToServerSeq)` per window using `debounce`/`conflate`, reducing outbound chatter during bursts from N frames to roughly one per quarter second.
 
@@ -1028,12 +1075,13 @@ Session establishment uses the same operation-scoped snapshot rule. It commits t
 
 ### 4.4 Outbound Path
 
-1. `SendMessageUseCase` enqueues by `ContactId`; both enqueue and the drain coordinator reject a blocked contact. Blocking serializes with the per-contact lock, marks queued messages `FAILED`, and deletes their outbox rows atomically. For an allowed contact, one transaction creates the conversation if needed (the unique `conversation.contact_id` index prevents duplicates), inserts the `message` row (`PENDING`), and inserts the `outbox` row with null `envelope_blob`, `state = READY`, and `expires_at` set to 30 days after enqueue. The UI updates immediately from the database.
+1. `SendMessageUseCase` enqueues by `ContactId`; both enqueue and the drain coordinator reject a blocked contact. Blocking serializes with the per-contact lock, marks queued messages `FAILED`, and deletes their outbox rows and pending controls atomically. For an allowed contact, one transaction creates the conversation if needed (the unique `conversation.contact_id` index prevents duplicates), inserts the `message` row (`PENDING`), and inserts the `outbox` row with null `envelope_blob`, `state = READY`, and `expires_at` set to 30 days after enqueue. The UI updates immediately from the database.
 2. Foreground triggers and the WorkManager drain worker invoke the same singleton outbox coordinator. It serializes operations per contact with the same lock used by session establishment. On `DispatcherProvider.default` it checks trust state, ensures a session if absent, encodes the padded plaintext, and calls `SealedSender.seal` once with an operation-scoped snapshot and a valid sender certificate. It never separately calls `SessionCipher.encrypt`.
 3. A cached sender certificate is used immediately while still valid. If fewer than 6 hours remain, refresh runs in the background without delaying the send; a missing or expired certificate must be refreshed before sealing. On `DispatcherProvider.io`, one Room transaction conditionally writes the wrapped advanced session and `envelope_blob` only when the outbox envelope is still null and the row is `READY`. A missing or already-sealed row rolls back the transaction. Thus a crash cannot lose a ratchet step without its envelope.
 4. The coordinator sends the stored envelope with anonymous `POST /v1/messages/{to}`, carrying only `X-Delivery-Key` and `ttlSeconds = 2592000`; the encoded envelope is limited to 65,536 bytes. On `201`, the message moves to `SENT`, records `serverTs`, and the outbox row is deleted atomically.
 5. On `429`, a transient server or I/O failure, or a malformed `201`, retries use exponential backoff with full jitter: 1 second base, 15 minute cap, and a 1 second minimum. A valid `Retry-After` is honored as a lower bound. Attempts, next time, and a bounded numeric error are persisted; retries send the exact stored envelope bytes and never re-encrypt. `400`, `413`, or expiry marks the message `FAILED` and deletes its outbox row.
-6. A `401` remains opaque. The coordinator atomically pauses queued rows as `PAUSED_DELIVERY_KEY` only when `contact.delivery_key_revision` still matches the revision used for the request. If an invite re-import or inbound update already changed the revision, rows remain `READY` and retry using the current key. An identity-changed contact is blocked before any network fetch or send and its queued rows become `PAUSED_IDENTITY_CHANGED`; explicit identity confirmation clears those envelopes and resumes them for sealing under the new session. Encrypted delivery-key rotation notices and their wire/control encoding are specified separately; re-importing an invite increments the revision and resumes delivery-key-paused rows.
+6. A `401` remains opaque. The coordinator atomically pauses queued message and control rows as `PAUSED_DELIVERY_KEY` only when `contact.delivery_key_revision` still matches the revision used for the request. If an invite re-import or inbound update already changed the revision, rows remain `READY` and retry using the current key. An identity-changed contact is blocked before any network fetch or send and its queued rows become `PAUSED_IDENTITY_CHANGED`; explicit identity confirmation resumes them for sealing under the new session.
+7. After `PUT /v1/keys/delivery` returns `204`, the client promotes the persisted candidate key and enqueues one idempotent rotation control for each non-blocked contact. `CHANGED` contacts are queued paused; `PENDING_TOFU` contacts establish a control-only PQXDH session that pins the verified identity but does not create a conversation. The control payload is cleared only in the transaction that advances the session and stores the sealed envelope. WorkManager retries the exact envelope for up to 30 days; delivery-key-paused items retain that envelope when resumed. Blocking removes queued controls, and unblocking never revives or requeues them. Invite links include the current accepted generation as `&g=` when available.
 
 ### 4.5 Connection Lifecycle and Resilience
 
@@ -1105,7 +1153,7 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 | Unseal API split | Pinned libsignal exposes unsealing separately from session decryption, or it does not | **Verified for 0.108.7:** public `SealedSessionCipher.decrypt` combines certificate validation, outer unsealing, and session decryption. The inbound pipeline uses K = 1 until a public split API is available. |
 | Kyber prekeys | Last-resort only vs. one-time plus last-resort | **Decided: one-time plus last-resort before public release.** Bundles contain one signed Kyber key: the oldest available one-time key, falling back to last-resort. One-time Kyber keys are identity-signed; each prekey kind has its defined ID namespace (3.1). |
 | Certificate trust root | Where the pinned trust root comes from and how it rotates | **Decided.** The trust root key pair is generated offline. The public key is shipped in the app through the `valenceTrustRootPublicKey` Gradle property; release tasks fail if it is missing or malformed, and debug/test builds may supply an override. The private key never reaches the server. The server holds a server certificate signed by the trust root and the matching signing key (see 1.6). Rotating the server key needs no app update, and rotating the trust root needs an app update. |
-| Delivery key rotation | How a leaked key is replaced and redistributed | **Decided:** JWT-authenticated `PUT /v1/keys/delivery` immediately replaces the stored hash, with no grace window. Until encrypted contact notices ship in v1.1, the Settings action requires confirmation and every contact must re-import the new invite. Future encrypted notices will resume paused retries; unrecovered items fail after 30 days. |
+| Delivery key rotation | How a leaked key is replaced and redistributed | **Decided and implemented for v1.1.1:** JWT-authenticated `PUT /v1/keys/delivery` immediately replaces the stored hash, with no grace window. After `204`, encrypted generation-numbered notices are queued for non-blocked contacts, retried for 30 days, and processed without visible chat rows. Blocked contacts are cut off and do not receive notices. |
 | Multi-device | Per-device sessions (Signal model) vs. single device | Single device in v1 (a fixed device id); schema keyed by `contact_id` extends to `(contact_id, device_id)` |
 | Group messaging | Pairwise fan-out vs. sender keys | Out of scope for v1; libsignal provides sender keys for a later version |
 | Inbox store | PostgreSQL vs. Redis Streams | **Decided: PostgreSQL 17.** PostgreSQL with HikariCP and Flyway serves as the durable store for mailboxes, keys, inboxes, and socket generations; Redis 8 Pub/Sub is only a cross-node notification optimization. |
@@ -1355,3 +1403,11 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 - Added CameraX 1.7.0 and ZXing 3.5.4 scanning inside `SafetyNumberSheet`, with Show Code and Scan Code modes, permission fallback, torch control, mismatch and invalid-format outcomes, haptic confirmation, and motion feedback.
 - Added a libsignal-backed safety QR verifier that accepts only `VALENCE-SN:v1:<unpaddedBase64>` and uses `ScannableFingerprint.compareTo(byte[])` for bidirectional match validation.
 - Added shared per-contact lock verification for `TOFU`, `VERIFIED`, and `CHANGED` contacts. Match commits the verified trust state and SHA-256 hash atomically; mismatch and invalid payloads perform no database writes.
+
+## Appendix CH: Android Encrypted Delivery-Key Rotation Notices
+
+- Added generation-numbered `delivery_key_rotation` controls to the existing padded plaintext contract. The client fans out notices only after the server confirms the immediate delivery-key replacement; the server continues to handle only opaque envelopes.
+- Added Room schema version 10 with accepted and pending delivery-key generations and a dedicated `control_outbox` independent of visible messages and conversations. Sealing atomically stores the exact envelope and advances the session while clearing the local plaintext payload.
+- Added control-only PQXDH setup for pending-TOFU contacts, durable 30-day retries, blocked-contact cutoff and queue deletion, and atomic recipient application with generation ordering and paused-outbox resumption.
+- Identity confirmation replaces a paused rotation control with a fresh current-key notice atomically, only when an unexpired paused rotation control exists and the contact is not blocked.
+- Invite links carry an optional accepted generation. Receipts decode and settle without emitting delivery receipts or changing UI status; receipt sending and presentation remain v1.1.2 work.

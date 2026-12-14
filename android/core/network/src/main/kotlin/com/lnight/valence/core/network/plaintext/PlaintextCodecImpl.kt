@@ -1,9 +1,12 @@
 package com.lnight.valence.core.network.plaintext
 
+import com.lnight.valence.core.model.DecodedPlaintext
+import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.Plaintext
 import com.lnight.valence.core.model.PlaintextCodec
 import com.lnight.valence.core.model.PlaintextCodecFailure
 import com.lnight.valence.core.model.PlaintextCodecResult
+import com.lnight.valence.core.model.PlaintextControl
 import com.lnight.valence.protocol.plaintext.PlaintextPayload
 import kotlinx.serialization.SerializationException
 import java.nio.charset.CharacterCodingException
@@ -22,7 +25,19 @@ class PlaintextCodecImpl
                 PlaintextCodecResult.Failure(PlaintextCodecFailure.InvalidPayload)
             }
 
-        override fun decode(bytes: ByteArray): PlaintextCodecResult<Plaintext> {
+        override fun encodeControl(
+            control: PlaintextControl,
+            messageId: MessageId,
+            sentAtMillis: Long,
+        ): PlaintextCodecResult<ByteArray> =
+            try {
+                val payload = mapper.toControlPayload(control, messageId, sentAtMillis)
+                PlaintextCodecResult.Success(ProtocolPlaintextCodec.encode(payload))
+            } catch (_: SerializationException) {
+                PlaintextCodecResult.Failure(PlaintextCodecFailure.InvalidPayload)
+            }
+
+        override fun decode(bytes: ByteArray): PlaintextCodecResult<DecodedPlaintext> {
             val validUtf8 = isValidUtf8(bytes)
             val payload = if (validUtf8) decodePayload(bytes) else null
 
@@ -41,7 +56,7 @@ class PlaintextCodecImpl
 
                 else -> {
                     mapper
-                        .toPlaintext(payload)
+                        .toDecodedPlaintext(payload)
                         ?.let { PlaintextCodecResult.Success(it) }
                         ?: PlaintextCodecResult.Failure(PlaintextCodecFailure.InvalidPayload)
                 }

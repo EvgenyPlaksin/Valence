@@ -76,6 +76,10 @@ internal data class ContactEntity(
     @ColumnInfo(name = "safety_number_hash") val safetyNumberHash: ByteArray?,
     @ColumnInfo(name = "created_at") val createdAtMillis: Long,
     @ColumnInfo(name = "delivery_key_revision", defaultValue = "0") val deliveryKeyRevision: Long = 0,
+    @ColumnInfo(
+        name = "accepted_delivery_key_generation",
+        defaultValue = "0",
+    ) val acceptedDeliveryKeyGeneration: Long = 0,
     @ColumnInfo(name = "blocked", defaultValue = "0") val blocked: Int = 0,
     @ColumnInfo(name = "favorite", defaultValue = "0") val favorite: Int = 0,
 )
@@ -199,6 +203,40 @@ internal data class OutboxEntity(
     @ColumnInfo(name = "last_error") val lastErrorCode: Int?,
 )
 
+@Entity(
+    tableName = "control_outbox",
+    indices = [
+        Index(value = ["state", "next_attempt_at"], name = "idx_control_outbox_due"),
+        Index(value = ["contact_id"], name = "index_control_outbox_contact_id"),
+        Index(
+            value = ["contact_id", "control_kind", "generation"],
+            unique = true,
+            name = "index_control_outbox_contact_id_control_kind_generation",
+        ),
+    ],
+    foreignKeys = [
+        ForeignKey(
+            entity = ContactEntity::class,
+            parentColumns = ["contact_id"],
+            childColumns = ["contact_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+internal data class ControlOutboxEntity(
+    @PrimaryKey @ColumnInfo(name = "control_id") val controlId: String,
+    @ColumnInfo(name = "contact_id") val contactId: String,
+    @ColumnInfo(name = "control_kind") val controlKind: String,
+    val generation: Long,
+    @ColumnInfo(name = "payload_blob") val payloadBlob: ByteArray?,
+    @ColumnInfo(name = "envelope_blob") val envelopeBlob: ByteArray?,
+    val state: Int = 0,
+    @ColumnInfo(name = "attempt_count") val attemptCount: Int = 0,
+    @ColumnInfo(name = "next_attempt_at") val nextAttemptAtMillis: Long,
+    @ColumnInfo(name = "expires_at") val expiresAtMillis: Long,
+    @ColumnInfo(name = "last_error") val lastErrorCode: Int?,
+)
+
 @Entity(tableName = "sync_cursor")
 internal data class SyncCursorEntity(
     @PrimaryKey val id: Int = 1,
@@ -246,7 +284,9 @@ internal data class AccountStateEntity(
     @ColumnInfo(name = "next_signed_prekey_id") val nextSignedPreKeyId: Long,
     @ColumnInfo(name = "next_one_time_prekey_id") val nextOneTimePreKeyId: Long,
     @ColumnInfo(name = "next_kyber_prekey_id") val nextKyberPreKeyId: Long,
+    @ColumnInfo(name = "next_delivery_key_generation", defaultValue = "1") val nextDeliveryKeyGeneration: Long = 1,
     @ColumnInfo(name = "pending_delivery_key") val pendingDeliveryKey: ByteArray?,
     @ColumnInfo(name = "pending_delivery_key_hash") val pendingDeliveryKeyHash: ByteArray?,
     @ColumnInfo(name = "pending_delivery_key_created_at") val pendingDeliveryKeyCreatedAt: Long?,
+    @ColumnInfo(name = "pending_delivery_key_generation") val pendingDeliveryKeyGeneration: Long? = null,
 )
