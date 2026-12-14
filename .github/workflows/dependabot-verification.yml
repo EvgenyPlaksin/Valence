@@ -1,15 +1,12 @@
 name: Dependabot verification metadata
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize]
-    branches: [main]
   workflow_dispatch:
     inputs:
-      pull_request:
-        description: Dependabot pull request number
+      ref:
+        description: Dependabot branch name. Run this workflow from main.
         required: true
-        type: number
+        type: string
 
 permissions:
   contents: read
@@ -17,7 +14,7 @@ permissions:
 
 jobs:
   inspect:
-    if: github.event_name == 'workflow_dispatch' || github.actor == 'dependabot[bot]'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       number: ${{ steps.pr.outputs.number }}
@@ -26,19 +23,36 @@ jobs:
       has_protocol: ${{ steps.pr.outputs.has_protocol }}
       has_server: ${{ steps.pr.outputs.has_server }}
     steps:
-      - name: Validate Dependabot pull request
+      - name: Validate Dependabot branch
         id: pr
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pull_request }}
+          TARGET_REF: ${{ inputs.ref }}
+          WORKFLOW_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
+          [[ "$WORKFLOW_REF" == "refs/heads/main" ]]
+          [[ "$TARGET_REF" =~ ^dependabot/[A-Za-z0-9._/-]+$ ]]
+          pull_requests="$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f base=main -f "head=$GITHUB_REPOSITORY:$TARGET_REF")"
+          PR_NUMBER="$(jq -er --arg repository "$GITHUB_REPOSITORY" --arg ref "$TARGET_REF" '
+            [
+              .[] |
+              select(
+                .user.login == "dependabot[bot]" and
+                .base.ref == "main" and
+                .head.repo.full_name == $repository and
+                .head.ref == $ref
+              )
+            ] |
+            if length == 1 then .[0].number else error("Expected exactly one matching Dependabot pull request") end
+          ' <<< "$pull_requests")"
           [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]
           pull_request="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
-          jq -e --arg repository "$GITHUB_REPOSITORY" '
+          jq -e --arg repository "$GITHUB_REPOSITORY" --arg ref "$TARGET_REF" '
             .user.login == "dependabot[bot]" and
             .base.ref == "main" and
             .head.repo.full_name == $repository and
+            .head.ref == $ref and
             (.head.ref | test("^dependabot/[A-Za-z0-9._/-]+$"))
           ' <<< "$pull_request" >/dev/null
           head_ref="$(jq -r '.head.ref' <<< "$pull_request")"
