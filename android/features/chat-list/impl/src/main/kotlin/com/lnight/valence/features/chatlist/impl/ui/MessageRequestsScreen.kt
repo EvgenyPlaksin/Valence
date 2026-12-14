@@ -29,11 +29,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -246,7 +245,7 @@ private fun MessageRequestsList(
                             .padding(top = 8.dp, bottom = 24.dp),
                 ) {
                     Icon(
-                        painter = painterResource(ThemeR.drawable.ic_symbol_delete),
+                        painter = painterResource(ThemeR.drawable.ic_symbol_delete_sweep),
                         contentDescription = null,
                         modifier = Modifier.size(20.dp),
                     )
@@ -492,17 +491,12 @@ private fun MessageRequestDetail(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.message_requests_name_contact_body))
-                    TextField(
+                    OutlinedTextField(
                         value = requestedName,
                         onValueChange = { requestedName = it.take(64) },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text(stringResource(R.string.message_requests_name_field_label)) },
                         singleLine = true,
-                        colors =
-                            TextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            ),
                     )
                 }
             },
@@ -1023,7 +1017,7 @@ private fun SenderAvatar(
 ) {
     val unknownInitial = stringResource(R.string.message_requests_unknown_initial)
     val avatarText = remember(name, mailboxId, unknownInitial) { avatarInitials(name ?: mailboxId, unknownInitial) }
-    val avatarStyle = remember(mailboxId) { valenceAvatarStyleFromHash(mailboxId.hashCode()) }
+    val avatarShape = remember(mailboxId) { valenceAvatarStyleFromHash(mailboxId.hashCode()).shape }
     val outlineColor = MaterialTheme.colorScheme.outlineVariant
     Box(
         modifier =
@@ -1051,8 +1045,8 @@ private fun SenderAvatar(
     ) {
         ValenceAvatar(
             initials = avatarText,
-            shape = avatarStyle.shape,
-            pastel = avatarStyle.pastel,
+            shape = avatarShape,
+            staticColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             size = size * 0.78f,
         )
     }
