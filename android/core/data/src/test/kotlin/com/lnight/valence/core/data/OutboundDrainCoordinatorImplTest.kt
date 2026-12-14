@@ -17,6 +17,8 @@ import com.lnight.valence.core.database.ContactSecurityStorage
 import com.lnight.valence.core.database.ContactSessionCommitResult
 import com.lnight.valence.core.database.ControlOutboxState
 import com.lnight.valence.core.database.ControlOutboxStorage
+import com.lnight.valence.core.database.DELIVERY_RECEIPT_CONTROL_KIND
+import com.lnight.valence.core.database.DELIVERY_RECEIPT_MAX_IDS
 import com.lnight.valence.core.database.DatabaseOpenResult
 import com.lnight.valence.core.database.DeliveryKeyPauseResult
 import com.lnight.valence.core.database.IdentityKeyStorage
@@ -49,6 +51,7 @@ import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.Conversation
 import com.lnight.valence.core.model.ConversationId
+import com.lnight.valence.core.model.DecodedPlaintext
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageDirection
@@ -60,6 +63,7 @@ import com.lnight.valence.core.model.OutboxState
 import com.lnight.valence.core.model.Plaintext
 import com.lnight.valence.core.model.PlaintextCodec
 import com.lnight.valence.core.model.PlaintextCodecResult
+import com.lnight.valence.core.model.PlaintextControl
 import com.lnight.valence.core.model.SessionSetupResult
 import com.lnight.valence.core.model.auth.AuthAccountState
 import com.lnight.valence.core.model.auth.AuthOperationResult
@@ -222,6 +226,49 @@ class OutboundDrainCoordinatorImplTest {
             assertEquals(0, harness.messageStore.sentCount)
         }
 
+    @Test
+    fun `receipt controls batch at most one hundred message ids per sealed envelope`() =
+        runBlocking {
+            val controls =
+                (1..DELIVERY_RECEIPT_MAX_IDS + 1).map { index ->
+                    receiptControlItem(
+                        controlId = "receipt-control-$index",
+                        messageId = "message-$index",
+                    )
+                }
+            val harness =
+                harness(
+                    envelope = null,
+                    controlItems = controls,
+                    sealResult = byteArrayOf(7, 8),
+                    sendResults =
+                        ArrayDeque(
+                            listOf(
+                                AnonymousSendResult.Accepted(2_000),
+                                AnonymousSendResult.Accepted(2_000),
+                            ),
+                        ),
+                )
+            harness.outboxStore.ready = false
+
+            harness.coordinator.drainDue()
+
+            assertEquals(2, harness.sealedSender.sealCount)
+            assertEquals(2, harness.api.envelopes.size)
+            assertEquals(2, harness.operation.controlBatchSealCommitCount)
+            assertEquals(2, harness.outboxStore.controlCompletionCount)
+            val batchSizes =
+                harness.sealedSender.plaintexts
+                    .map {
+                        it
+                            .decodeToString()
+                            .substringAfterLast('|')
+                            .split(',')
+                            .size
+                    }.sortedDescending()
+            assertEquals(listOf(DELIVERY_RECEIPT_MAX_IDS, 1), batchSizes)
+        }
+
     @Suppress("LongMethod")
     private fun harness(
         envelope: ByteArray?,
@@ -231,6 +278,7 @@ class OutboundDrainCoordinatorImplTest {
         deliveryKeyRevision: Long = 0,
         sealResult: ByteArray = byteArrayOf(1),
         controlItem: StoredControlOutboxItem? = null,
+        controlItems: List<StoredControlOutboxItem> = emptyList(),
     ): Harness {
         val contact =
             ContactSecurityStorage(
@@ -272,9 +320,17 @@ class OutboundDrainCoordinatorImplTest {
                 envelope = envelope?.let(::ImmutableBytes),
             )
         val api = RecordingDeliveryApi(sendResults)
-        val outboxStore = RecordingOutboxStore(item, pauseResult, controlItem)
+        val outboxStore =
+            RecordingOutboxStore(
+                item,
+                pauseResult,
+                controlItems.ifEmpty { controlItem?.let(::listOf).orEmpty() },
+            )
         val messageStore = RecordingMessageStore()
-        val operation = RecordingOperation(localMailboxId, sealResult)
+        val operation =
+            RecordingOperation(localMailboxId, sealResult) { controlIds, bytes ->
+                outboxStore.persistSealedBatch(controlIds, bytes)
+            }
         val operationFactory = RecordingOperationFactory(operation)
         val sessionRepository = RecordingSessionRepository()
         val sealedSender = RecordingSealedSender(sealResult)
@@ -350,14 +406,39 @@ class OutboundDrainCoordinatorImplTest {
                             PlaintextCodecResult.Success(byteArrayOf(9))
 
                         override fun encodeControl(
-                            control: com.lnight.valence.core.model.PlaintextControl,
+                            control: PlaintextControl,
                             messageId: MessageId,
                             sentAtMillis: Long,
-                        ): PlaintextCodecResult<ByteArray> = error("unused")
+                        ): PlaintextCodecResult<ByteArray> =
+                            when (control) {
+                                is PlaintextControl.DeliveryReceipt -> {
+                                    PlaintextCodecResult.Success(
+                                        "receipt|${messageId.value}|${control.targetMessageIds.joinToString(
+                                            ",",
+                                        ) { it.value }}"
+                                            .encodeToByteArray(),
+                                    )
+                                }
 
-                        override fun decode(
-                            bytes: ByteArray,
-                        ): PlaintextCodecResult<com.lnight.valence.core.model.DecodedPlaintext> = error("unused")
+                                is PlaintextControl.DeliveryKeyRotation -> {
+                                    error("unused")
+                                }
+                            }
+
+                        override fun decode(bytes: ByteArray): PlaintextCodecResult<DecodedPlaintext> {
+                            val (kind, controlId, ids) = bytes.decodeToString().split('|')
+                            check(kind == "receipt")
+                            return PlaintextCodecResult.Success(
+                                DecodedPlaintext.Control(
+                                    messageId = MessageId(controlId),
+                                    sentAtMillis = 1_000L,
+                                    value =
+                                        PlaintextControl.DeliveryReceipt(
+                                            ids.split(',').map(::MessageId),
+                                        ),
+                                ),
+                            )
+                        }
                     },
                 mailboxUuidMapper = MailboxUuidMapper(),
                 contactOperations = ContactOperationCoordinator(),
@@ -391,6 +472,25 @@ class OutboundDrainCoordinatorImplTest {
         val operation: RecordingOperation,
     )
 
+    private fun receiptControlItem(
+        controlId: String,
+        messageId: String,
+    ) = StoredControlOutboxItem(
+        ControlOutboxStorage(
+            controlId = controlId,
+            contactId = contactId,
+            controlKind = DELIVERY_RECEIPT_CONTROL_KIND,
+            generation = controlId.substringAfterLast('-').toLong(),
+            payloadBlob = ImmutableBytes("receipt|$controlId|$messageId".encodeToByteArray()),
+            envelopeBlob = null,
+            state = ControlOutboxState.READY,
+            attemptCount = 0,
+            nextAttemptAtMillis = 1_000L,
+            expiresAtMillis = 31L * 24 * 60 * 60 * 1_000,
+            lastErrorCode = null,
+        ),
+    )
+
     private class RecordingDeliveryApi(
         private val results: ArrayDeque<AnonymousSendResult>,
     ) : AnonymousDeliveryApi {
@@ -409,14 +509,16 @@ class OutboundDrainCoordinatorImplTest {
     private class RecordingOutboxStore(
         private val item: StoredOutboxItem,
         private val pauseResult: DeliveryKeyPauseResult,
-        private val controlItem: StoredControlOutboxItem?,
+        controlItems: List<StoredControlOutboxItem>,
     ) : LocalOutboxStore {
         var ready = true
-        var controlReady = controlItem != null
+        private val controlItems = controlItems.associateBy { it.control.controlId }.toMutableMap()
+        var controlReady = this.controlItems.isNotEmpty()
         var retryCount = 0
         var identityPauseCount = 0
         var deliveryPauseCount = 0
         var controlCompletionCount = 0
+        var controlBatchSealCount = 0
         val pauseRevisions = mutableListOf<Long>()
 
         override suspend fun dueItems(nowMillis: Long): List<StoredOutboxItem> =
@@ -462,11 +564,83 @@ class OutboundDrainCoordinatorImplTest {
         override suspend fun nextAttemptAt(): Long? = null
 
         override suspend fun dueControlItems(nowMillis: Long): List<StoredControlOutboxItem> =
-            controlItem?.takeIf { controlReady }?.let(::listOf) ?: emptyList()
+            if (controlReady) {
+                controlItems.values.filter {
+                    it.control.state == ControlOutboxState.READY &&
+                        it.control.nextAttemptAtMillis <= nowMillis
+                }
+            } else {
+                emptyList()
+            }
+
+        override suspend fun dueControlItem(
+            controlId: String,
+            nowMillis: Long,
+        ): StoredControlOutboxItem? =
+            controlItems[controlId]?.takeIf {
+                controlReady &&
+                    it.control.state == ControlOutboxState.READY &&
+                    it.control.nextAttemptAtMillis <= nowMillis
+            }
+
+        override suspend fun nextControlAttemptAt(): Long? =
+            if (controlReady) {
+                controlItems.values.minOfOrNull { it.control.nextAttemptAtMillis }
+            } else {
+                null
+            }
+
+        override suspend fun sealControlBatchOutbound(
+            controlIds: List<String>,
+            session: SignalSessionStorage,
+            envelope: ImmutableBytes,
+        ): MessageMutationResult = persistSealedBatch(controlIds, envelope.copyBytes())
+
+        fun persistSealedBatch(
+            controlIds: List<String>,
+            envelope: ByteArray,
+        ): MessageMutationResult {
+            val selected = controlIds.mapNotNull(controlItems::get)
+            if (selected.size != controlIds.size || selected.any { it.control.payloadBlob == null }) {
+                return MessageMutationResult.MissingOutbox
+            }
+            val representative = selected.first()
+            controlBatchSealCount += 1
+            controlItems[representative.control.controlId] =
+                representative.copy(
+                    control =
+                        representative.control.copy(
+                            payloadBlob = null,
+                            envelopeBlob = ImmutableBytes(envelope),
+                        ),
+                )
+            controlIds.drop(1).forEach(controlItems::remove)
+            return MessageMutationResult.Updated
+        }
 
         override suspend fun completeControl(controlId: String): Boolean {
             controlCompletionCount += 1
-            controlReady = false
+            val removed = controlItems.remove(controlId) != null
+            controlReady = controlItems.isNotEmpty()
+            return removed
+        }
+
+        override suspend fun scheduleControlRetry(
+            controlId: String,
+            attemptCount: Int,
+            nextAttemptAtMillis: Long,
+            lastErrorCode: Int?,
+        ): Boolean {
+            val item = controlItems[controlId] ?: return false
+            controlItems[controlId] =
+                item.copy(
+                    control =
+                        item.control.copy(
+                            attemptCount = attemptCount,
+                            nextAttemptAtMillis = nextAttemptAtMillis,
+                            lastErrorCode = lastErrorCode,
+                        ),
+                )
             return true
         }
     }
@@ -541,6 +715,7 @@ class OutboundDrainCoordinatorImplTest {
     private inner class RecordingOperation(
         override val localMailboxId: MailboxId,
         private val envelope: ByteArray,
+        private val persistControlBatch: (List<String>, ByteArray) -> Unit,
     ) : SignalStateOperation {
         override val hasKeyMaterialFailure = false
 
@@ -555,6 +730,7 @@ class OutboundDrainCoordinatorImplTest {
         var committedEnvelope: ByteArray? = null
         var controlSealCommitCount = 0
         var committedControlEnvelope: ByteArray? = null
+        var controlBatchSealCommitCount = 0
 
         override fun contactForMailbox(mailboxId: MailboxId): ContactSecurityStorage? = null
 
@@ -602,6 +778,17 @@ class OutboundDrainCoordinatorImplTest {
             return SignalStateCommitResult.Committed
         }
 
+        override suspend fun sealControlBatchOutbound(
+            controlIds: List<String>,
+            envelope: ByteArray,
+            updatedAtMillis: Long,
+        ): SignalStateCommitResult {
+            controlBatchSealCommitCount += 1
+            committedControlEnvelope = envelope.copyOf()
+            persistControlBatch(controlIds, envelope)
+            return SignalStateCommitResult.Committed
+        }
+
         override fun close() = Unit
     }
 
@@ -609,6 +796,7 @@ class OutboundDrainCoordinatorImplTest {
         private val envelope: ByteArray,
     ) : SealedSender {
         var sealCount = 0
+        val plaintexts = mutableListOf<ByteArray>()
 
         override fun seal(
             stateStore: SignalStateStore,
@@ -618,6 +806,7 @@ class OutboundDrainCoordinatorImplTest {
             plaintext: ByteArray,
         ): CryptoResult<ByteArray> {
             sealCount += 1
+            plaintexts += plaintext.copyOf()
             return CryptoResult.Success(envelope.copyOf())
         }
 

@@ -622,6 +622,180 @@ class ValenceDatabaseInstrumentedTest {
 
     @Test
     @Suppress("LongMethod")
+    fun inboundMessagesAtomicallyQueueDebouncedReceiptCandidatesAndIgnoreDuplicates() =
+        runBlocking {
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            try {
+                setupContactAndConversation(db)
+                val firstCandidate = receiptCandidate("receipt-1", 2_250L)
+                val first = inboundCommit(1L, inboundMessage("inbound-1", 1L), firstCandidate)
+                assertTrue(db.messageStore.commitInbound(first) is InboundCommitResult.Committed)
+
+                val secondCandidate = receiptCandidate("receipt-2", 2_350L)
+                val second = inboundCommit(2L, inboundMessage("inbound-2", 2L), secondCandidate, 0L)
+                assertTrue(db.messageStore.commitInbound(second) is InboundCommitResult.Committed)
+
+                assertTrue(db.outboxStore.dueControlItems(2_250L).isEmpty())
+                val due = db.outboxStore.dueControlItems(2_350L)
+                assertEquals(listOf(1L, 2L), due.map { it.control.generation }.sorted())
+                assertEquals(setOf("receipt-1", "receipt-2"), due.map { it.control.controlId }.toSet())
+                assertTrue(due.all { it.control.nextAttemptAtMillis == 2_350L })
+                assertEquals(
+                    2,
+                    db.messageStore
+                        .observeMessages(ConversationId("conv1"))
+                        .first()
+                        .size,
+                )
+
+                val duplicate =
+                    db.messageStore.commitInbound(
+                        inboundCommit(
+                            serverSeq = 3L,
+                            message = inboundMessage("inbound-1", 3L),
+                            candidate = receiptCandidate("duplicate-receipt", 2_600L),
+                            expectedSessionRevision = 1L,
+                        ),
+                    )
+                assertEquals(InboundDisposition.Duplicate, (duplicate as InboundCommitResult.Committed).disposition)
+                assertEquals(2, db.outboxStore.dueControlItems(2_600L).size)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun blockedInboundMessageDoesNotQueueDeliveryReceipt() =
+        runBlocking {
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            try {
+                setupContactAndConversation(db)
+                db.contactStore.setBlocked(ContactId("c1"), true)
+
+                val result =
+                    db.messageStore.commitInbound(
+                        inboundCommit(
+                            serverSeq = 1L,
+                            message = inboundMessage("blocked-inbound", 1L),
+                            candidate = receiptCandidate("blocked-receipt", 1_250L),
+                        ),
+                    )
+
+                assertEquals(InboundDisposition.Blocked, (result as InboundCommitResult.Committed).disposition)
+                assertTrue(
+                    db.messageStore
+                        .observeMessages(ConversationId("conv1"))
+                        .first()
+                        .isEmpty(),
+                )
+                assertTrue(db.outboxStore.dueControlItems(1_250L).isEmpty())
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun quarantinedMessageQueuesReceiptOnlyWhenReplayCommitsToTimeline() =
+        runBlocking {
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            try {
+                setupContactAndConversation(db)
+                val quarantined =
+                    QuarantinedInboundStorage(
+                        serverSeq = 5L,
+                        senderMailboxId = "mb1",
+                        serverTsMillis = 5_000L,
+                        envelope = ImmutableBytes(byteArrayOf(5)),
+                        reason = QuarantineReason.UnknownSender,
+                        expiresAtMillis = 100_000L,
+                    )
+                db.inboundStore.quarantine(quarantined, 5_000L)
+                assertTrue(db.outboxStore.dueControlItems(5_250L).isEmpty())
+
+                val replayCommit =
+                    inboundCommit(
+                        serverSeq = 5L,
+                        message = inboundMessage("quarantined-inbound", 5L),
+                        candidate = receiptCandidate("quarantine-replay-receipt", 5_250L),
+                        quarantinedServerSeq = 5L,
+                        allowSettledReplay = true,
+                    )
+                assertTrue(db.messageStore.commitInbound(replayCommit) is InboundCommitResult.Committed)
+
+                assertEquals(
+                    1,
+                    db.messageStore
+                        .observeMessages(ConversationId("conv1"))
+                        .first()
+                        .size,
+                )
+                assertEquals(1, db.outboxStore.dueControlItems(5_250L).size)
+                assertTrue(db.inboundStore.quarantinedForMailbox("mb1").isEmpty())
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun deliveryReceiptPromotesOnlySentMessagesInTheContactConversation() =
+        runBlocking {
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            try {
+                setupContactAndConversation(db)
+                val sent = outboundMessage("sent", MessageStatus.Sent)
+                val read = outboundMessage("read", MessageStatus.Read)
+                val pending = outboundMessage("pending", MessageStatus.Pending)
+                val failed = outboundMessage("failed", MessageStatus.Failed)
+                listOf(sent, read, pending, failed).forEach { message ->
+                    assertTrue(db.messageStore.enqueue(ContactId("c1"), message) is MessageEnqueueResult.Enqueued)
+                }
+
+                val result =
+                    db.messageStore.commitInbound(
+                        inboundCommit(
+                            serverSeq = 1L,
+                            message = null,
+                            control =
+                                PlaintextControl.DeliveryReceipt(
+                                    listOf(
+                                        sent.id,
+                                        read.id,
+                                        pending.id,
+                                        failed.id,
+                                        MessageId("unknown-message"),
+                                    ),
+                                ),
+                            disposition = InboundDisposition.DeliveryReceipt,
+                        ),
+                    )
+
+                assertEquals(InboundDisposition.DeliveryReceipt, (result as InboundCommitResult.Committed).disposition)
+                assertEquals(MessageStatus.Delivered, db.messageStore.getMessage(sent.id)?.status)
+                assertEquals(MessageStatus.Read, db.messageStore.getMessage(read.id)?.status)
+                assertEquals(MessageStatus.Pending, db.messageStore.getMessage(pending.id)?.status)
+                assertEquals(MessageStatus.Failed, db.messageStore.getMessage(failed.id)?.status)
+                assertEquals(
+                    4,
+                    db.messageStore
+                        .observeMessages(ConversationId("conv1"))
+                        .first()
+                        .size,
+                )
+                assertEquals(
+                    0,
+                    db.conversationStore
+                        .observeConversation(ConversationId("conv1"))
+                        .first()
+                        ?.unreadCount,
+                )
+                assertTrue(db.outboxStore.dueControlItems(1_000L).isEmpty())
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
     fun inboundDeliveryKeyRotationUpdatesContactWithoutCreatingConversationOrMessage() =
         runBlocking {
             val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
@@ -741,6 +915,87 @@ class ValenceDatabaseInstrumentedTest {
             )
         db.conversationStore.putConversation(conversation)
     }
+
+    private fun receiptCandidate(
+        controlId: String,
+        nextAttemptAtMillis: Long,
+    ) = DeliveryReceiptOutboxCandidate(
+        controlId = controlId,
+        payloadBlob = ImmutableBytes(byteArrayOf(1, 2, 3)),
+        nextAttemptAtMillis = nextAttemptAtMillis,
+        expiresAtMillis = 30L * 24 * 60 * 60 * 1000,
+    )
+
+    private fun inboundMessage(
+        id: String,
+        serverSeq: Long,
+    ) = Message(
+        id = MessageId(id),
+        conversationId = ConversationId("conv1"),
+        direction = MessageDirection.Inbound,
+        status = MessageStatus.Delivered,
+        kind = MessageKind.Text,
+        body = "message-$id",
+        replyToId = null,
+        sentAtMillis = serverSeq * 1_000,
+        serverSeq = serverSeq,
+        serverTsMillis = serverSeq * 1_000,
+        receivedAtMillis = serverSeq * 1_000,
+        createdAtMillis = serverSeq * 1_000,
+    )
+
+    private fun outboundMessage(
+        id: String,
+        status: MessageStatus,
+    ) = Message(
+        id = MessageId(id),
+        conversationId = ConversationId("conv1"),
+        direction = MessageDirection.Outbound,
+        status = status,
+        kind = MessageKind.Text,
+        body = "message-$id",
+        replyToId = null,
+        sentAtMillis = 1_000L,
+        serverSeq = null,
+        serverTsMillis = null,
+        receivedAtMillis = null,
+        createdAtMillis = 1_000L,
+    )
+
+    private fun inboundCommit(
+        serverSeq: Long,
+        message: Message?,
+        candidate: DeliveryReceiptOutboxCandidate? = null,
+        expectedSessionRevision: Long? = null,
+        control: PlaintextControl? = null,
+        disposition: InboundDisposition = InboundDisposition.Stored,
+        quarantinedServerSeq: Long? = null,
+        allowSettledReplay: Boolean = false,
+    ) = InboundMessageCommit(
+        serverSeq = serverSeq,
+        serverTsMillis = serverSeq * 1_000,
+        contactId = ContactId("c1"),
+        identityKey = ImmutableBytes(byteArrayOf(1)),
+        expectedSessionRevision = expectedSessionRevision,
+        session =
+            SignalSessionStorage(
+                contactId = ContactId("c1"),
+                recordBlob = ImmutableBytes(byteArrayOf(serverSeq.toByte())),
+                recordIv = ImmutableBytes(byteArrayOf(2)),
+                recordVersion = 1,
+                updatedAtMillis = serverSeq * 1_000,
+                sessionRevision = expectedSessionRevision ?: 0L,
+            ),
+        message = message,
+        control = control,
+        deliveryReceiptCandidate = candidate,
+        disposition = disposition,
+        consumedOneTimePreKeyId = null,
+        consumedOneTimeKyberPreKeyId = null,
+        quarantinedServerSeq = quarantinedServerSeq,
+        committedAtMillis = serverSeq * 1_000,
+        allowSettledReplay = allowSettledReplay,
+    )
 
     private suspend fun openInMemory(provider: DatabasePassphraseProvider): ValenceDatabase =
         when (val result = ValenceDatabaseFactory.openInMemory(context, provider, dispatchers)) {

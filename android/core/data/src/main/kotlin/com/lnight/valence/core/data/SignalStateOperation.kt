@@ -6,6 +6,7 @@ import com.lnight.valence.core.crypto.SignalStateStore
 import com.lnight.valence.core.database.ContactIdentityUpdateResult
 import com.lnight.valence.core.database.ContactSecurityStorage
 import com.lnight.valence.core.database.ContactSessionCommitResult
+import com.lnight.valence.core.database.DeliveryReceiptOutboxCandidate
 import com.lnight.valence.core.database.InboundDisposition
 import com.lnight.valence.core.database.PreKeyIdReservation
 import com.lnight.valence.core.database.PreKeyNamespace
@@ -60,6 +61,7 @@ data class InboundCommitRequest(
     val identityKey: CryptoBytes,
     val message: Message?,
     val control: PlaintextControl? = null,
+    val deliveryReceiptCandidate: DeliveryReceiptOutboxCandidate? = null,
     val disposition: InboundDisposition,
     val committedAtMillis: Long,
     val quarantinedServerSeq: Long? = null,
@@ -121,6 +123,17 @@ interface SignalStateOperation : AutoCloseable {
         envelope: ByteArray,
         updatedAtMillis: Long,
     ): SignalStateCommitResult = SignalStateCommitResult.MissingOutbox
+
+    suspend fun sealControlBatchOutbound(
+        controlIds: List<String>,
+        envelope: ByteArray,
+        updatedAtMillis: Long,
+    ): SignalStateCommitResult =
+        if (controlIds.size == 1) {
+            sealControlOutbound(controlIds.single(), envelope, updatedAtMillis)
+        } else {
+            SignalStateCommitResult.MissingOutbox
+        }
 
     override fun close()
 }

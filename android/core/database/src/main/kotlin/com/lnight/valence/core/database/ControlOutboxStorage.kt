@@ -2,6 +2,9 @@ package com.lnight.valence.core.database
 
 import com.lnight.valence.core.model.ContactId
 
+const val DELIVERY_RECEIPT_CONTROL_KIND = "delivery_receipt"
+const val DELIVERY_RECEIPT_MAX_IDS = 100
+
 enum class ControlOutboxState(
     val storageValue: Int,
 ) {
@@ -15,6 +18,13 @@ data class ControlOutboxEnqueue(
     val contactId: ContactId,
     val controlKind: String,
     val generation: Long,
+    val payloadBlob: ImmutableBytes,
+    val nextAttemptAtMillis: Long,
+    val expiresAtMillis: Long,
+)
+
+data class DeliveryReceiptOutboxCandidate(
+    val controlId: String,
     val payloadBlob: ImmutableBytes,
     val nextAttemptAtMillis: Long,
     val expiresAtMillis: Long,
