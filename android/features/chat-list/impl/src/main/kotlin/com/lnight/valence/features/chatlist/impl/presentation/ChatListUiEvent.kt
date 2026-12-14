@@ -15,4 +15,15 @@ sealed interface ChatListUiEvent {
     ) : ChatListUiEvent
 
     data object OpenSettings : ChatListUiEvent
+
+    data class MessageRequestActionCompleted(
+        val action: MessageRequestAction,
+    ) : ChatListUiEvent
+}
+
+enum class MessageRequestAction {
+    Accepted,
+    Declined,
+    DeclinedAll,
+    Blocked,
 }

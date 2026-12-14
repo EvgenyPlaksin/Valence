@@ -36,6 +36,8 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
+private const val MAX_DISPLAY_NAME_LENGTH = 64
+
 @Singleton
 internal class MessageRequestRepositoryImpl
     @Inject
@@ -56,7 +58,10 @@ internal class MessageRequestRepositoryImpl
             }
 
         @Suppress("CyclomaticComplexMethod", "LongMethod")
-        override suspend fun accept(senderMailboxId: MailboxId): MessageRequestResult =
+        override suspend fun accept(
+            senderMailboxId: MailboxId,
+            displayName: String?,
+        ): MessageRequestResult =
             withContext(dispatchers.io) {
                 val database = openDatabase()
                 val mailboxId = senderMailboxId.value
@@ -88,9 +93,10 @@ internal class MessageRequestRepositoryImpl
                 val contactId = existing?.contactId ?: contactIdentifiers.newContactId()
                 val conversationId = contactIdentifiers.newConversationId()
                 val existingContact = existing?.let { database.contactStore.getContact(it.contactId) }
-                val displayName =
-                    existingContact?.displayName
-                        ?: requests.asReversed().firstNotNullOfOrNull { it.displayName }
+                val acceptedDisplayName =
+                    sanitizeDisplayName(displayName)
+                        ?: sanitizeDisplayName(existingContact?.displayName)
+                        ?: requests.asReversed().firstNotNullOfOrNull { sanitizeDisplayName(it.displayName) }
                         ?: mailboxId
                 val nowMillis = clock.nowMillis()
                 val messages =
@@ -123,7 +129,7 @@ internal class MessageRequestRepositoryImpl
                     Contact(
                         id = contactId,
                         mailboxId = senderMailboxId,
-                        displayName = displayName,
+                        displayName = acceptedDisplayName,
                         createdAtMillis = existingContact?.createdAtMillis ?: nowMillis,
                         trustState = ContactTrustState.TOFU,
                     )
@@ -197,6 +203,16 @@ internal class MessageRequestRepositoryImpl
                 }
             }
 
+        override suspend fun declineAll(): MessageRequestResult =
+            withContext(dispatchers.io) {
+                val database = openDatabase()
+                when (database.messageRequestStore.declineAll()) {
+                    MessageRequestStoreResult.Deleted -> MessageRequestResult.Declined
+                    MessageRequestStoreResult.NotFound -> MessageRequestResult.NotFound
+                    else -> MessageRequestResult.PersistenceFailure
+                }
+            }
+
         override suspend fun block(senderMailboxId: MailboxId): MessageRequestResult =
             withContext(dispatchers.io) {
                 val database = openDatabase()
@@ -263,6 +279,13 @@ internal class MessageRequestRepositoryImpl
                 candidates.forEach { it.first.fill(0) }
             }
         }
+
+        private fun sanitizeDisplayName(value: String?): String? =
+            value
+                ?.filterNot(Char::isISOControl)
+                ?.trim()
+                ?.take(MAX_DISPLAY_NAME_LENGTH)
+                ?.takeIf(String::isNotBlank)
 
         private sealed interface DeliveryKeySelection {
             data object Missing : DeliveryKeySelection

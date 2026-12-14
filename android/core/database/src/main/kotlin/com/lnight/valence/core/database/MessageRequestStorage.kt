@@ -111,6 +111,8 @@ interface LocalMessageRequestStore {
 
     suspend fun decline(mailboxId: String): MessageRequestStoreResult
 
+    suspend fun declineAll(): MessageRequestStoreResult
+
     suspend fun block(
         contact: Contact,
         keys: ContactKeyStorage,

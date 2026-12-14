@@ -48,6 +48,9 @@ internal interface InboundDao {
     @Query("DELETE FROM quarantined_inbound WHERE sender_mailbox_id = :mailboxId")
     suspend fun deleteQuarantineForMailbox(mailboxId: String): Int
 
+    @Query("DELETE FROM quarantined_inbound WHERE reason = :reason")
+    suspend fun deleteQuarantineForReason(reason: Int): Int
+
     @Query("DELETE FROM quarantined_inbound WHERE expires_at <= :nowMillis")
     suspend fun pruneExpiredQuarantine(nowMillis: Long): Int
 }

@@ -12,10 +12,12 @@ import com.lnight.valence.core.model.MessageDirection
 import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.MessageStatus
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MessageRequestStoreInstrumentedTest {
@@ -88,6 +90,81 @@ class MessageRequestStoreInstrumentedTest {
                 assertEquals(MessageRequestStoreResult.Deleted, result)
                 assertNull(database.messageRequestDao().getForMailbox(SENDER_MAILBOX_ID).firstOrNull())
                 assertNotNull(database.pendingSenderSessionDao().get(SENDER_MAILBOX_ID))
+            } finally {
+                database.close()
+            }
+        }
+
+    @Test
+    fun decliningAllRemovesUnknownSenderRequestsAndQuarantineButRetainsSessions() =
+        runBlocking {
+            val database = newDatabase()
+            try {
+                seedRequest(database)
+                database.inboundDao().insertQuarantine(
+                    QuarantinedInboundEntity(
+                        serverSeq = 2,
+                        senderMailboxId = SENDER_MAILBOX_ID,
+                        serverTsMillis = NOW_MILLIS + 1,
+                        envelope = byteArrayOf(7),
+                        reason = QuarantineReason.UnknownSender.storageValue,
+                        expiresAtMillis = NOW_MILLIS + 30_000,
+                    ),
+                )
+                database.inboundDao().insertQuarantine(
+                    QuarantinedInboundEntity(
+                        serverSeq = 3,
+                        senderMailboxId = "mbx_bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                        serverTsMillis = NOW_MILLIS + 2,
+                        envelope = byteArrayOf(8),
+                        reason = QuarantineReason.IdentityChanged.storageValue,
+                        expiresAtMillis = NOW_MILLIS + 30_000,
+                    ),
+                )
+
+                val result = store(database).declineAll()
+
+                assertEquals(MessageRequestStoreResult.Deleted, result)
+                assertTrue(database.messageRequestDao().getForMailbox(SENDER_MAILBOX_ID).isEmpty())
+                assertTrue(database.inboundDao().getQuarantineForMailbox(SENDER_MAILBOX_ID).isEmpty())
+                assertNotNull(database.pendingSenderSessionDao().get(SENDER_MAILBOX_ID))
+                assertEquals(1, database.inboundDao().getQuarantineForMailbox("mbx_bbbbbbbbbbbbbbbbbbbbbbbbbb").size)
+            } finally {
+                database.close()
+            }
+        }
+
+    @Test
+    fun requestSummaryContainsStagedMessagesInReceiveOrder() =
+        runBlocking {
+            val database = newDatabase()
+            try {
+                seedRequest(database)
+                database.messageRequestDao().insert(
+                    MessageRequestEntity(
+                        requestId = "request-2",
+                        senderMailboxId = SENDER_MAILBOX_ID,
+                        serverSeq = 2,
+                        serverTsMillis = NOW_MILLIS + 1,
+                        envelope = byteArrayOf(9),
+                        plaintextPayload = byteArrayOf(10),
+                        messageId = "message-2",
+                        kind = MessageKind.Text.ordinal,
+                        sentAtMillis = NOW_MILLIS + 1,
+                        replyToId = null,
+                        body = "second message",
+                        displayName = "Riley",
+                        deliveryKey = ByteArray(16),
+                        deliveryKeyGeneration = 1,
+                        receivedAtMillis = NOW_MILLIS + 1,
+                        expiresAtMillis = NOW_MILLIS + 30_000,
+                    ),
+                )
+
+                val summary = store(database).observeRequests().first().single()
+
+                assertEquals(listOf("hello", "second message"), summary.messages.map { it.body })
+                assertEquals("second message", summary.preview)
             } finally {
                 database.close()
             }

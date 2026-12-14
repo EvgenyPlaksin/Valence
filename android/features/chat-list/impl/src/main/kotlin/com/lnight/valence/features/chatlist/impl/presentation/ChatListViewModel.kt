@@ -9,6 +9,7 @@ import com.lnight.valence.core.model.repository.MessageRequestResult
 import com.lnight.valence.features.chatlist.api.AddContactTab
 import com.lnight.valence.features.chatlist.impl.domain.AcceptMessageRequestUseCase
 import com.lnight.valence.features.chatlist.impl.domain.BlockMessageRequestUseCase
+import com.lnight.valence.features.chatlist.impl.domain.DeclineAllMessageRequestsUseCase
 import com.lnight.valence.features.chatlist.impl.domain.DeclineMessageRequestUseCase
 import com.lnight.valence.features.chatlist.impl.domain.DeleteChatUseCase
 import com.lnight.valence.features.chatlist.impl.domain.FilterChatListUseCase
@@ -42,6 +43,7 @@ class ChatListViewModel
         private val observeMessageRequests: ObserveMessageRequestsUseCase,
         private val acceptMessageRequest: AcceptMessageRequestUseCase,
         private val declineMessageRequest: DeclineMessageRequestUseCase,
+        private val declineAllMessageRequests: DeclineAllMessageRequestsUseCase,
         private val blockMessageRequest: BlockMessageRequestUseCase,
         private val setChatPinned: SetChatPinnedUseCase,
         private val setChatMuted: SetChatMutedUseCase,
@@ -150,9 +152,11 @@ class ChatListViewModel
 
                 ChatListUiAction.OpenMessageRequests,
                 ChatListUiAction.CloseMessageRequests,
+                ChatListUiAction.BackToMessageRequests,
                 is ChatListUiAction.SelectMessageRequest,
-                ChatListUiAction.AcceptMessageRequest,
+                is ChatListUiAction.AcceptMessageRequest,
                 ChatListUiAction.DeclineMessageRequest,
+                ChatListUiAction.DeclineAllMessageRequests,
                 ChatListUiAction.BlockMessageRequest,
                 ChatListUiAction.DismissMessageRequestResult,
                 -> handleMessageRequestAction(action)
@@ -161,6 +165,7 @@ class ChatListViewModel
             }
         }
 
+        @Suppress("LongMethod")
         private fun handleMessageRequestAction(action: ChatListUiAction) {
             when (action) {
                 ChatListUiAction.OpenMessageRequests -> {
@@ -183,6 +188,15 @@ class ChatListViewModel
                     }
                 }
 
+                ChatListUiAction.BackToMessageRequests -> {
+                    updateState {
+                        it.copy(
+                            selectedMessageRequest = null,
+                            messageRequestResult = null,
+                        )
+                    }
+                }
+
                 is ChatListUiAction.SelectMessageRequest -> {
                     val selected =
                         mutableUiState.value.messageRequests.firstOrNull {
@@ -193,16 +207,30 @@ class ChatListViewModel
                     }
                 }
 
-                ChatListUiAction.AcceptMessageRequest -> {
-                    performMessageRequestAction(acceptMessageRequest::invoke)
+                is ChatListUiAction.AcceptMessageRequest -> {
+                    performMessageRequestAction(MessageRequestAction.Accepted) {
+                        acceptMessageRequest(it, action.displayName)
+                    }
                 }
 
                 ChatListUiAction.DeclineMessageRequest -> {
-                    performMessageRequestAction(declineMessageRequest::invoke)
+                    performMessageRequestAction(MessageRequestAction.Declined, declineMessageRequest::invoke)
+                }
+
+                ChatListUiAction.DeclineAllMessageRequests -> {
+                    viewModelScope.launch {
+                        if (declineAllMessageRequests() == MessageRequestResult.Declined) {
+                            completeMessageRequestAction(MessageRequestAction.DeclinedAll)
+                        } else {
+                            updateState {
+                                it.copy(messageRequestResult = MessageRequestUiResult.ActionFailed)
+                            }
+                        }
+                    }
                 }
 
                 ChatListUiAction.BlockMessageRequest -> {
-                    performMessageRequestAction(blockMessageRequest::invoke)
+                    performMessageRequestAction(MessageRequestAction.Blocked, blockMessageRequest::invoke)
                 }
 
                 ChatListUiAction.DismissMessageRequestResult -> {
@@ -213,21 +241,22 @@ class ChatListViewModel
             }
         }
 
-        private fun performMessageRequestAction(operation: suspend (MailboxId) -> MessageRequestResult) {
+        private fun performMessageRequestAction(
+            completedAction: MessageRequestAction,
+            operation: suspend (MailboxId) -> MessageRequestResult,
+        ) {
             val request = mutableUiState.value.selectedMessageRequest ?: return
             viewModelScope.launch {
                 val result = operation(request.senderMailboxId)
                 when (result) {
-                    is MessageRequestResult.Accepted,
+                    is MessageRequestResult.Accepted -> {
+                        completeMessageRequestAction(completedAction)
+                    }
+
                     MessageRequestResult.Declined,
                     MessageRequestResult.Blocked,
                     -> {
-                        updateState {
-                            it.copy(
-                                selectedMessageRequest = null,
-                                messageRequestResult = MessageRequestUiResult.ActionSucceeded,
-                            )
-                        }
+                        completeMessageRequestAction(completedAction)
                     }
 
                     MessageRequestResult.RequiresInvite -> {
@@ -251,6 +280,17 @@ class ChatListViewModel
                     }
                 }
             }
+        }
+
+        private suspend fun completeMessageRequestAction(action: MessageRequestAction) {
+            updateState {
+                it.copy(
+                    isMessageRequestsVisible = false,
+                    selectedMessageRequest = null,
+                    messageRequestResult = null,
+                )
+            }
+            eventChannel.send(ChatListUiEvent.MessageRequestActionCompleted(action))
         }
 
         private fun toggleFab() {

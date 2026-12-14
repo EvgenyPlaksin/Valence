@@ -18,6 +18,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -102,6 +104,7 @@ import com.lnight.valence.core.model.ConnectionState
 import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.ConversationSummary
 import com.lnight.valence.core.model.MessageKind
+import com.lnight.valence.core.model.MessageRequestSummary
 import com.lnight.valence.core.uitheme.LocalValenceThemeColors
 import com.lnight.valence.core.uitheme.ValenceCookieShape
 import com.lnight.valence.core.uitheme.components.ValenceAvatarBadge
@@ -300,9 +303,11 @@ private fun ChatListBody(
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize()) {
         ChatListHeader(state, onAction)
-        if (state.unknownSenderRequestCount > 0 && !state.searchExpanded) {
+        val requestCount = maxOf(state.unknownSenderRequestCount, state.messageRequests.size)
+        if (requestCount > 0 && !state.searchExpanded) {
             UnknownSenderRequestIndicator(
-                count = state.unknownSenderRequestCount,
+                count = requestCount,
+                requests = state.messageRequests,
                 onClick = { onAction(ChatListUiAction.OpenMessageRequests) },
             )
         }
@@ -325,8 +330,10 @@ private fun ChatListBody(
 }
 
 @Composable
+@Suppress("LongMethod")
 private fun UnknownSenderRequestIndicator(
     count: Int,
+    requests: List<MessageRequestSummary>,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -345,24 +352,99 @@ private fun UnknownSenderRequestIndicator(
         shape = shape,
         color = colors.secondaryContainer,
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = stringResource(R.string.chat_list_message_request_count, count),
-                color = colors.onSecondaryContainer,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = stringResource(R.string.chat_list_request_indicator_detail),
-                color = colors.onSecondaryContainer,
-                style = MaterialTheme.typography.bodySmall,
+            Box(Modifier.width(78.dp).height(42.dp)) {
+                val unknownInitial = stringResource(R.string.message_requests_unknown_initial)
+                requests.take(3).forEachIndexed { index, request ->
+                    Surface(
+                        modifier =
+                            Modifier
+                                .offset(x = (index * 20).dp)
+                                .size(38.dp)
+                                .border(2.dp, colors.secondaryContainer, CircleShape),
+                        shape = CircleShape,
+                        color = colors.surfaceContainerHigh,
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text =
+                                    request.displayName
+                                        ?.trim()
+                                        ?.firstOrNull()
+                                        ?.uppercaseChar()
+                                        ?.toString()
+                                        ?: unknownInitial,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.onSurfaceVariant,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.chat_list_message_request_count, count),
+                    color = colors.onSecondaryContainer,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = requestNamesSummary(requests),
+                    color = colors.onSecondaryContainer,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                painter = painterResource(ThemeR.drawable.ic_symbol_chevron_right),
+                contentDescription = null,
+                tint = colors.onSecondaryContainer,
+                modifier = Modifier.size(20.dp),
             )
         }
     }
 }
+
+@Composable
+private fun requestNamesSummary(requests: List<MessageRequestSummary>): String =
+    when (requests.size) {
+        0 -> {
+            stringResource(R.string.chat_list_request_indicator_detail)
+        }
+
+        1 -> {
+            stringResource(
+                R.string.chat_list_request_indicator_one,
+                requests.first().displayName ?: stringResource(R.string.message_requests_unknown_sender),
+            )
+        }
+
+        2 -> {
+            stringResource(
+                R.string.chat_list_request_indicator_two,
+                requests[0].displayName ?: stringResource(R.string.message_requests_unknown_sender),
+                requests[1].displayName ?: stringResource(R.string.message_requests_unknown_sender),
+            )
+        }
+
+        else -> {
+            stringResource(
+                R.string.chat_list_request_indicator_many,
+                requests[0].displayName ?: stringResource(R.string.message_requests_unknown_sender),
+                requests[1].displayName ?: stringResource(R.string.message_requests_unknown_sender),
+                requests.size - 2,
+            )
+        }
+    }
 
 @Composable
 private fun ChatListHeader(

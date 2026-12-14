@@ -8,9 +8,14 @@ import kotlinx.coroutines.flow.Flow
 interface MessageRequestRepository {
     fun observeRequests(): Flow<List<MessageRequestSummary>>
 
-    suspend fun accept(senderMailboxId: MailboxId): MessageRequestResult
+    suspend fun accept(
+        senderMailboxId: MailboxId,
+        displayName: String? = null,
+    ): MessageRequestResult
 
     suspend fun decline(senderMailboxId: MailboxId): MessageRequestResult
+
+    suspend fun declineAll(): MessageRequestResult
 
     suspend fun block(senderMailboxId: MailboxId): MessageRequestResult
 }

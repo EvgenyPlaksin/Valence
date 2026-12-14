@@ -24,6 +24,8 @@ internal object NoOpMessageRequestStore : LocalMessageRequestStore {
 
     override suspend fun decline(mailboxId: String) = MessageRequestStoreResult.NotFound
 
+    override suspend fun declineAll() = MessageRequestStoreResult.NotFound
+
     override suspend fun block(
         contact: Contact,
         keys: ContactKeyStorage,

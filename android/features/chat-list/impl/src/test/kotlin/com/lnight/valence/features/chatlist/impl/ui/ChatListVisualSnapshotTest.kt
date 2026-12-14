@@ -11,8 +11,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasNoClickAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -33,6 +36,7 @@ import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.ConversationSummary
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.MessageKind
+import com.lnight.valence.core.model.MessageRequestPreview
 import com.lnight.valence.core.model.MessageRequestSummary
 import com.lnight.valence.core.uitheme.ValenceTheme
 import com.lnight.valence.features.chatlist.api.AddContactTab
@@ -55,6 +59,7 @@ import java.util.TimeZone
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-mdpi")
+@Suppress("LargeClass")
 class ChatListVisualSnapshotTest {
     private lateinit var initialTimeZone: TimeZone
 
@@ -106,7 +111,123 @@ class ChatListVisualSnapshotTest {
     @Test
     fun messageRequestDetailRendersInDarkTheme() {
         captureMessageRequestDetail(true, "message-requests/detail_dark.png")
-        composeRule.onNodeWithText("Accept").assertIsDisplayed()
+    }
+
+    @Test
+    fun chatListRequestBannerRendersInLightTheme() {
+        captureChatList(
+            ChatListUiState(
+                isLoading = false,
+                unknownSenderRequestCount = 3,
+                messageRequests = requestSummaries(),
+            ),
+            false,
+            "chat-list/message-requests_light.png",
+        )
+    }
+
+    @Test
+    fun chatListRequestBannerRendersInDarkTheme() {
+        captureChatList(
+            ChatListUiState(
+                isLoading = false,
+                unknownSenderRequestCount = 3,
+                messageRequests = requestSummaries(),
+            ),
+            true,
+            "chat-list/message-requests_dark.png",
+        )
+    }
+
+    @Test
+    fun acceptingWithoutNicknameDoesNotAcceptBeforeNameEntry() {
+        var action: ChatListUiAction? = null
+        val request = messageRequestSummary().copy(displayName = null)
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                MessageRequestsScreen(
+                    ChatListUiState(
+                        messageRequests = listOf(request),
+                        selectedMessageRequest = request,
+                    ),
+                    onAction = { action = it },
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("Accept")[0].performClick()
+
+        assertEquals(null, action)
+    }
+
+    @Test
+    fun previewLinksAreVisibleButNotClickable() {
+        val request =
+            messageRequestSummary().copy(
+                messages =
+                    listOf(
+                        MessageRequestPreview(
+                            messageId = "link-message",
+                            body = "Here is a link https://example.com",
+                            kind = MessageKind.Text,
+                            sentAtMillis = 1_760_000_000_000L,
+                            receivedAtMillis = 1_760_000_000_000L,
+                        ),
+                    ),
+            )
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                MessageRequestsScreen(
+                    ChatListUiState(
+                        messageRequests = listOf(request),
+                        selectedMessageRequest = request,
+                    ),
+                    onAction = {},
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithText("https://example.com")
+            .assertIsDisplayed()
+            .assert(hasNoClickAction())
+    }
+
+    @Test
+    fun blockAndDeclineRequireConfirmation() {
+        val request = messageRequestSummary()
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                MessageRequestsScreen(
+                    ChatListUiState(
+                        messageRequests = listOf(request),
+                        selectedMessageRequest = request,
+                    ),
+                    onAction = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Block").performClick()
+        composeRule.onNodeWithText("Block this sender?").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.onNodeWithText("Decline").performClick()
+        composeRule.onNodeWithText("Decline this request?").assertIsDisplayed()
+    }
+
+    @Test
+    fun decliningAllRequiresConfirmation() {
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                MessageRequestsScreen(
+                    ChatListUiState(messageRequests = listOf(messageRequestSummary())),
+                    onAction = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Decline all").performClick()
+        composeRule.onNodeWithText("Decline all requests?").assertIsDisplayed()
     }
 
     @Test
@@ -470,9 +591,41 @@ class ChatListVisualSnapshotTest {
             displayName = "Riley",
             preview = "Hello, would you like to chat?",
             receivedAtMillis = 1_760_000_000_000L,
-            messageCount = 1,
+            messageCount = 2,
             requiresInvite = false,
+            messages =
+                listOf(
+                    MessageRequestPreview(
+                        messageId = "message-1",
+                        body = "Hi, I saw your profile and wanted to say hello.",
+                        kind = MessageKind.Text,
+                        sentAtMillis = 1_760_000_000_000L,
+                        receivedAtMillis = 1_760_000_000_000L,
+                    ),
+                    MessageRequestPreview(
+                        messageId = "message-2",
+                        body = "Here is a link https://example.com",
+                        kind = MessageKind.Text,
+                        sentAtMillis = 1_760_000_060_000L,
+                        receivedAtMillis = 1_760_000_060_000L,
+                    ),
+                ),
         )
+
+    private fun requestSummaries(): List<MessageRequestSummary> {
+        val first = messageRequestSummary()
+        return listOf(
+            first,
+            first.copy(
+                senderMailboxId = MailboxId("mbx_bbbbbbbbbbbbbbbbbbbbbbbbbb"),
+                displayName = "Taylor",
+            ),
+            first.copy(
+                senderMailboxId = MailboxId("mbx_cccccccccccccccccccccccc"),
+                displayName = null,
+            ),
+        )
+    }
 
     private fun captureFabKeyframes(
         darkTheme: Boolean,

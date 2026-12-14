@@ -26,6 +26,9 @@ internal interface MessageRequestDao {
     @Query("DELETE FROM message_request WHERE sender_mailbox_id = :mailboxId")
     suspend fun deleteForMailbox(mailboxId: String): Int
 
+    @Query("DELETE FROM message_request")
+    suspend fun deleteAll(): Int
+
     @Query("DELETE FROM message_request WHERE expires_at <= :nowMillis")
     suspend fun pruneExpired(nowMillis: Long): Int
 

@@ -22,6 +22,7 @@ import com.lnight.valence.core.model.repository.UnknownSenderMessageRequestRepos
 import com.lnight.valence.features.chatlist.api.AddContactTab
 import com.lnight.valence.features.chatlist.impl.domain.AcceptMessageRequestUseCase
 import com.lnight.valence.features.chatlist.impl.domain.BlockMessageRequestUseCase
+import com.lnight.valence.features.chatlist.impl.domain.DeclineAllMessageRequestsUseCase
 import com.lnight.valence.features.chatlist.impl.domain.DeclineMessageRequestUseCase
 import com.lnight.valence.features.chatlist.impl.domain.DeleteChatUseCase
 import com.lnight.valence.features.chatlist.impl.domain.FilterChatListUseCase
@@ -166,6 +167,65 @@ class ChatListViewModelTest {
         }
 
     @Test
+    fun `accepting request uses chosen name and returns to chats`() =
+        runTest(dispatcher) {
+            val repository = FakeMessageRequestRepository()
+            repository.requests.value = listOf(messageRequestSummary())
+            repository.acceptResult = MessageRequestResult.Accepted(ContactId("accepted-contact"))
+            val viewModel =
+                viewModel(
+                    FakeConversationRepository(emptyList()),
+                    FakeConnectionController(),
+                    messageRequestRepository = repository,
+                )
+            viewModelStore.put("chat-list", viewModel)
+            advanceUntilIdle()
+            viewModel.onAction(ChatListUiAction.OpenMessageRequests)
+            viewModel.onAction(
+                ChatListUiAction.SelectMessageRequest(MailboxId("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa")),
+            )
+            val completion = async { viewModel.events.first() }
+
+            viewModel.onAction(ChatListUiAction.AcceptMessageRequest("Contact name"))
+            advanceUntilIdle()
+
+            assertEquals("Contact name", repository.acceptedDisplayName)
+            assertFalse(viewModel.uiState.value.isMessageRequestsVisible)
+            assertEquals(
+                ChatListUiEvent.MessageRequestActionCompleted(MessageRequestAction.Accepted),
+                completion.await(),
+            )
+        }
+
+    @Test
+    fun `declining all returns to chats after repository success`() =
+        runTest(dispatcher) {
+            val repository =
+                FakeMessageRequestRepository().apply {
+                    declineAllResult = MessageRequestResult.Declined
+                }
+            val viewModel =
+                viewModel(
+                    FakeConversationRepository(emptyList()),
+                    FakeConnectionController(),
+                    messageRequestRepository = repository,
+                )
+            viewModelStore.put("chat-list", viewModel)
+            advanceUntilIdle()
+            viewModel.onAction(ChatListUiAction.OpenMessageRequests)
+            val completion = async { viewModel.events.first() }
+
+            viewModel.onAction(ChatListUiAction.DeclineAllMessageRequests)
+            advanceUntilIdle()
+
+            assertFalse(viewModel.uiState.value.isMessageRequestsVisible)
+            assertEquals(
+                ChatListUiEvent.MessageRequestActionCompleted(MessageRequestAction.DeclinedAll),
+                completion.await(),
+            )
+        }
+
+    @Test
     fun `conversation action toggles pin state through repository`() =
         runTest(dispatcher) {
             val conversation = summary("Maya", false)
@@ -186,15 +246,17 @@ class ChatListViewModelTest {
         repository: FakeConversationRepository,
         connectionController: FakeConnectionController,
         requestRepository: FakeUnknownSenderMessageRequestRepository = FakeUnknownSenderMessageRequestRepository(),
+        messageRequestRepository: FakeMessageRequestRepository = FakeMessageRequestRepository(),
     ) = ChatListViewModel(
         ObserveChatListUseCase(repository),
         ObserveConnectionStateUseCase(connectionController),
         FilterChatListUseCase(),
         ObserveUnknownSenderRequestCountUseCase(requestRepository),
-        ObserveMessageRequestsUseCase(FakeMessageRequestRepository()),
-        AcceptMessageRequestUseCase(FakeMessageRequestRepository()),
-        DeclineMessageRequestUseCase(FakeMessageRequestRepository()),
-        BlockMessageRequestUseCase(FakeMessageRequestRepository()),
+        ObserveMessageRequestsUseCase(messageRequestRepository),
+        AcceptMessageRequestUseCase(messageRequestRepository),
+        DeclineMessageRequestUseCase(messageRequestRepository),
+        DeclineAllMessageRequestsUseCase(messageRequestRepository),
+        BlockMessageRequestUseCase(messageRequestRepository),
         SetChatPinnedUseCase(repository),
         SetChatMutedUseCase(repository),
         SetChatBlockedUseCase(FakeContactRepository()),
@@ -218,6 +280,16 @@ class ChatListViewModelTest {
         hasStaleDeliveryKey = false,
         avatarStyleKey = name.hashCode(),
     )
+
+    private fun messageRequestSummary() =
+        MessageRequestSummary(
+            senderMailboxId = MailboxId("mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa"),
+            displayName = null,
+            preview = "Hello",
+            receivedAtMillis = 1_760_000_000_000L,
+            messageCount = 1,
+            requiresInvite = false,
+        )
 
     private class FakeConversationRepository(
         private val summaries: List<ConversationSummary>,
@@ -255,11 +327,24 @@ class ChatListViewModelTest {
     }
 
     private class FakeMessageRequestRepository : MessageRequestRepository {
-        override fun observeRequests(): Flow<List<MessageRequestSummary>> = flowOf(emptyList())
+        val requests = MutableStateFlow<List<MessageRequestSummary>>(emptyList())
+        var acceptedDisplayName: String? = null
+        var acceptResult: MessageRequestResult = MessageRequestResult.NotFound
+        var declineAllResult: MessageRequestResult = MessageRequestResult.NotFound
 
-        override suspend fun accept(senderMailboxId: MailboxId) = MessageRequestResult.NotFound
+        override fun observeRequests(): Flow<List<MessageRequestSummary>> = requests
+
+        override suspend fun accept(
+            senderMailboxId: MailboxId,
+            displayName: String?,
+        ): MessageRequestResult {
+            acceptedDisplayName = displayName
+            return acceptResult
+        }
 
         override suspend fun decline(senderMailboxId: MailboxId) = MessageRequestResult.NotFound
+
+        override suspend fun declineAll() = declineAllResult
 
         override suspend fun block(senderMailboxId: MailboxId) = MessageRequestResult.NotFound
     }

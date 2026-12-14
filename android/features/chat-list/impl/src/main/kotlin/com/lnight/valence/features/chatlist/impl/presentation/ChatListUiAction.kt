@@ -62,13 +62,19 @@ sealed interface ChatListUiAction {
 
     data object CloseMessageRequests : ChatListUiAction
 
+    data object BackToMessageRequests : ChatListUiAction
+
     data class SelectMessageRequest(
         val senderMailboxId: MailboxId,
     ) : ChatListUiAction
 
-    data object AcceptMessageRequest : ChatListUiAction
+    data class AcceptMessageRequest(
+        val displayName: String? = null,
+    ) : ChatListUiAction
 
     data object DeclineMessageRequest : ChatListUiAction
+
+    data object DeclineAllMessageRequests : ChatListUiAction
 
     data object BlockMessageRequest : ChatListUiAction
 

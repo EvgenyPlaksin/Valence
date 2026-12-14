@@ -6,6 +6,8 @@ import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.Conversation
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageDirection
+import com.lnight.valence.core.model.MessageKind
+import com.lnight.valence.core.model.MessageRequestPreview
 import com.lnight.valence.core.model.MessageRequestSummary
 import com.lnight.valence.core.model.MessageStatus
 import kotlinx.coroutines.flow.Flow
@@ -30,13 +32,25 @@ internal class MessageRequestStoreImpl(
                 .map { senderMailboxId ->
                     val stagedForSender = stagedBySender[senderMailboxId].orEmpty()
                     val quarantinedForSender = quarantinedBySender[senderMailboxId].orEmpty()
+                    val messages =
+                        stagedForSender
+                            .sortedBy(MessageRequestEntity::receivedAtMillis)
+                            .map { request ->
+                                MessageRequestPreview(
+                                    messageId = request.messageId,
+                                    body = request.body,
+                                    kind = MessageKind.entries.getOrNull(request.kind) ?: MessageKind.Text,
+                                    sentAtMillis = request.sentAtMillis,
+                                    receivedAtMillis = request.receivedAtMillis,
+                                )
+                            }
                     val latest = stagedForSender.maxByOrNull(MessageRequestEntity::receivedAtMillis)
                     MessageRequestSummary(
                         senderMailboxId =
                             com.lnight.valence.core.model
                                 .MailboxId(senderMailboxId),
                         displayName = latest?.displayName,
-                        preview = latest?.body,
+                        preview = messages.lastOrNull()?.body,
                         receivedAtMillis =
                             maxOf(
                                 latest?.receivedAtMillis ?: 0L,
@@ -45,6 +59,7 @@ internal class MessageRequestStoreImpl(
                         messageCount = stagedForSender.size + quarantinedForSender.size,
                         requiresInvite =
                             stagedForSender.none { it.deliveryKey != null && it.deliveryKeyGeneration != null },
+                        messages = messages,
                     )
                 }.sortedByDescending(MessageRequestSummary::receivedAtMillis)
         }
@@ -283,6 +298,14 @@ internal class MessageRequestStoreImpl(
         database.withTransaction {
             val deleted = database.messageRequestDao().deleteForMailbox(mailboxId)
             val quarantined = database.inboundDao().deleteQuarantineForMailbox(mailboxId)
+            if (deleted + quarantined > 0) MessageRequestStoreResult.Deleted else MessageRequestStoreResult.NotFound
+        }
+
+    override suspend fun declineAll(): MessageRequestStoreResult =
+        database.withTransaction {
+            val deleted = database.messageRequestDao().deleteAll()
+            val quarantined =
+                database.inboundDao().deleteQuarantineForReason(QuarantineReason.UnknownSender.storageValue)
             if (deleted + quarantined > 0) MessageRequestStoreResult.Deleted else MessageRequestStoreResult.NotFound
         }
 

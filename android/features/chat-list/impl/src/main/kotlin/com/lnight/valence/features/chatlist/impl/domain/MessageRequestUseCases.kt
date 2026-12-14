@@ -20,8 +20,10 @@ class AcceptMessageRequestUseCase
     constructor(
         private val repository: MessageRequestRepository,
     ) {
-        suspend operator fun invoke(senderMailboxId: MailboxId): MessageRequestResult =
-            repository.accept(senderMailboxId)
+        suspend operator fun invoke(
+            senderMailboxId: MailboxId,
+            displayName: String? = null,
+        ): MessageRequestResult = repository.accept(senderMailboxId, displayName)
     }
 
 class DeclineMessageRequestUseCase
@@ -31,6 +33,14 @@ class DeclineMessageRequestUseCase
     ) {
         suspend operator fun invoke(senderMailboxId: MailboxId): MessageRequestResult =
             repository.decline(senderMailboxId)
+    }
+
+class DeclineAllMessageRequestsUseCase
+    @Inject
+    constructor(
+        private val repository: MessageRequestRepository,
+    ) {
+        suspend operator fun invoke(): MessageRequestResult = repository.declineAll()
     }
 
 class BlockMessageRequestUseCase
