@@ -15,7 +15,15 @@ data class PlaintextPayload(
     val replyTo: String? = null,
     val attachments: List<AttachmentRef> = emptyList(),
     val control: PlaintextControl? = null,
+    val senderProfile: SenderProfile? = null,
     val padding: String? = null,
+)
+
+@Serializable
+data class SenderProfile(
+    val displayName: String? = null,
+    val deliveryKey: String? = null,
+    val deliveryKeyGeneration: Long? = null,
 )
 
 @Serializable

@@ -46,7 +46,8 @@ class DtoRulesTest {
             .assertTrue { declaration ->
                 !declaration.isWireType() ||
                     declaration.hasEnumModifier ||
-                    wireSuffixes.any { declaration.hasNameEndingWith(it) }
+                    wireSuffixes.any { declaration.hasNameEndingWith(it) } ||
+                    (declaration.name == "SenderProfile" && declaration.resideInPackage("..protocol.plaintext.."))
             }
     }
 

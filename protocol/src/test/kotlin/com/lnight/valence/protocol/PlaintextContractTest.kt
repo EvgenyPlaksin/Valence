@@ -4,6 +4,7 @@ import com.lnight.valence.protocol.plaintext.DeliveryKeyRotationControl
 import com.lnight.valence.protocol.plaintext.DeliveryReceiptControl
 import com.lnight.valence.protocol.plaintext.PlaintextCodec
 import com.lnight.valence.protocol.plaintext.PlaintextPayload
+import com.lnight.valence.protocol.plaintext.SenderProfile
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -65,6 +66,31 @@ class PlaintextContractTest {
         val decoded = PlaintextCodec.decode(json.encodeToByteArray())
         assertEquals(1, decoded.v)
         assertEquals("v1 message", decoded.body)
+        assertNull(decoded.senderProfile)
+    }
+
+    @Test
+    fun `plaintext sender profile matches its fixture`() {
+        val payload = ContractAssertions.roundTrip("plaintext-profile", PlaintextPayload.serializer())
+
+        assertEquals(
+            SenderProfile("Alice", "AAAAAAAAAAAAAAAAAAAAAA", 1),
+            payload.senderProfile,
+        )
+        assertEquals("m1", payload.messageId)
+    }
+
+    @Test
+    fun `padded sender profile fixture decodes within the 256 byte bucket`() {
+        val text = GoldenFixtures.read("plaintext-padded-profile-256")
+        assertEquals(256, text.encodeToByteArray().size)
+
+        val payload = ContractAssertions.roundTrip("plaintext-padded-profile-256", PlaintextPayload.serializer())
+        assertEquals(SenderProfile("Alice", "AAAAAAAAAAAAAAAAAAAAAA", 1), payload.senderProfile)
+
+        val decoded = PlaintextCodec.decode(text.encodeToByteArray())
+        assertEquals(payload.senderProfile, decoded.senderProfile)
+        assertNull(decoded.padding)
     }
 
     @Test
