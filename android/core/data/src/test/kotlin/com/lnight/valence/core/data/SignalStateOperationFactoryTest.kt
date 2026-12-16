@@ -287,6 +287,7 @@ class SignalStateOperationFactoryTest {
         override val contactStore = FakeContactStore(contacts)
         override val messageStore = FakeMessageStore(sessionStore)
         override val inboundStore = NoOpInboundStore
+        override val notificationStore = NoOpNotificationStore
         override val messageRequestStore = NoOpMessageRequestStore
         override val conversationStore: LocalConversationStore =
             object : LocalConversationStore {
