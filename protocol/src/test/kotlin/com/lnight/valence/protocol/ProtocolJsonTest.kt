@@ -4,6 +4,7 @@ import com.lnight.valence.protocol.frame.ErrorCode
 import com.lnight.valence.protocol.frame.ErrorFrame
 import com.lnight.valence.protocol.frame.MessageDeliverFrame
 import com.lnight.valence.protocol.frame.ServerFrame
+import com.lnight.valence.protocol.frame.SyncCaughtUpFrame
 import com.lnight.valence.protocol.frame.SyncResumeFrame
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -43,6 +44,20 @@ class ProtocolJsonTest {
         val unknown = assertIs<ServerFrame.Unknown>(frame)
         assertEquals("chat.typing", unknown.rawType)
         assertEquals(2, unknown.v)
+    }
+
+    @Test
+    fun `sync caught up supports protocol versions one and two`() {
+        listOf(1, 2).forEach { version ->
+            val frame = ProtocolJson.decodeServerFrame("""{"type":"sync.caught_up","v":$version}""")
+
+            assertEquals(SyncCaughtUpFrame(v = version), frame)
+            val encoded = ProtocolJson.encodeServerFrame(assertIs<SyncCaughtUpFrame>(frame))
+            val json = ProtocolJson.json.parseToJsonElement(encoded).jsonObject
+
+            assertEquals("sync.caught_up", json.getValue("type").jsonPrimitive.content)
+            assertEquals(version.toString(), json.getValue("v").jsonPrimitive.content)
+        }
     }
 
     @Test

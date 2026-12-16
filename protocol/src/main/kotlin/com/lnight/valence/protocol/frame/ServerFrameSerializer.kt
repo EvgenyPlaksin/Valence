@@ -23,6 +23,7 @@ object ServerFrameSerializer : JsonContentPolymorphicSerializer<ServerFrame>(Ser
     override fun selectDeserializer(element: JsonElement): DeserializationStrategy<ServerFrame> =
         when (val type = extractType(element)) {
             "message.deliver" -> MessageDeliverFrame.serializer()
+            "sync.caught_up" -> SyncCaughtUpFrame.serializer()
             "error" -> ErrorFrame.serializer()
             else -> UnknownServerFrameSerializer
         }
