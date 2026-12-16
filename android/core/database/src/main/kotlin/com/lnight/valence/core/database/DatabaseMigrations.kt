@@ -411,3 +411,29 @@ internal val MIGRATION_10_11 =
             )
         }
     }
+
+internal val MIGRATION_11_12 =
+    object : Migration(11, 12) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                ALTER TABLE user_preferences
+                ADD COLUMN notification_content_mode TEXT NOT NULL DEFAULT 'hidden'
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                CREATE TABLE notification_outbox (
+                    message_id TEXT NOT NULL,
+                    queued_at INTEGER NOT NULL,
+                    PRIMARY KEY(message_id),
+                    FOREIGN KEY(message_id) REFERENCES message(message_id)
+                        ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX idx_notification_outbox_queued_at ON notification_outbox (queued_at)",
+            )
+        }
+    }

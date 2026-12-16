@@ -1,17 +1,24 @@
 package com.lnight.valence.features.settings.impl.ui
 
+import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.features.settings.impl.R
@@ -31,6 +38,10 @@ fun SettingsRoute(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    var notificationsEnabled by remember(context) { mutableStateOf(context.areNotificationsEnabled()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        notificationsEnabled = context.areNotificationsEnabled()
+    }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -67,6 +78,21 @@ fun SettingsRoute(
             )
         },
         snackbarHostState = snackbarHostState,
+        notificationsEnabled = notificationsEnabled,
+        onOpenNotificationSettings = {
+            val settingsIntent =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(
+                        Settings.EXTRA_APP_PACKAGE,
+                        context.packageName,
+                    )
+                } else {
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(
+                        android.net.Uri.parse("package:${context.packageName}"),
+                    )
+                }
+            context.startActivity(settingsIntent)
+        },
     )
 }
 
@@ -111,3 +137,10 @@ private fun Context.copyToClipboard(
     val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     clipboard.setPrimaryClip(ClipData.newPlainText(label, value))
 }
+
+private fun Context.areNotificationsEnabled(): Boolean =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
+    } else {
+        true
+    }

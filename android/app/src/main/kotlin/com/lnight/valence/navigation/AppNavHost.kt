@@ -2,9 +2,14 @@
 
 package com.lnight.valence.navigation
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -66,6 +71,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
@@ -105,6 +112,7 @@ import com.lnight.valence.features.conversation.impl.presentation.ConversationVi
 import com.lnight.valence.features.conversation.impl.ui.ConversationRoute
 import com.lnight.valence.features.settings.impl.presentation.SettingsViewModel
 import com.lnight.valence.features.settings.impl.ui.SettingsRoute
+import com.lnight.valence.notifications.LocalNotificationCoordinator
 
 internal fun chatsTabUnreadCount(summaries: List<ConversationSummary>): Int =
     summaries.filterNot { it.isMuted }.sumOf { it.unreadCount }.coerceAtLeast(0)
@@ -117,6 +125,9 @@ fun AppNavHost(
     versionName: String,
     versionCode: Int,
     conversationRepository: ConversationRepository,
+    notificationCoordinator: LocalNotificationCoordinator? = null,
+    pendingNotificationContactId: String? = null,
+    onNotificationDestinationConsumed: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val navController = rememberNavController()
@@ -132,6 +143,16 @@ fun AppNavHost(
     val contactsNavigator = remember(navController) { contactsNavigator(navController) }
     val currentRoute by navController.currentBackStackEntryAsState()
     val route = currentRoute?.destination?.route
+    val activeContactId =
+        if (route == AppRoutes.CONVERSATION_PATTERN) {
+            currentRoute
+                ?.arguments
+                ?.getString(AppRoutes.CONTACT_ID_ARG)
+                ?.let(Uri::decode)
+                ?.let(::ContactId)
+        } else {
+            null
+        }
     val showHomeShell =
         route == AppRoutes.CHAT_LIST ||
             route == AppRoutes.CONTACTS
@@ -141,6 +162,16 @@ fun AppNavHost(
     val chatListScrollToTopRequest = remember { mutableIntStateOf(0) }
     val contactsScrollToTopRequest = remember { mutableIntStateOf(0) }
     ObserveAuthNavigation(authState, navController)
+    LaunchedEffect(activeContactId) {
+        notificationCoordinator?.setActiveContact(activeContactId)
+    }
+    NotificationDestinationEffect(
+        navController = navController,
+        authState = authState,
+        pendingContactId = pendingNotificationContactId,
+        onConsumed = onNotificationDestinationConsumed,
+    )
+    NotificationPermissionPromptEffect(activity, authState, route)
     LaunchedEffect(pendingConversation, navController) {
         val destination = pendingConversation ?: return@LaunchedEffect
         if (destination.transitionOrigin != null) {
@@ -275,6 +306,45 @@ private fun conversationNavigator(
             }
         }
     }
+
+@Composable
+private fun NotificationDestinationEffect(
+    navController: NavHostController,
+    authState: AuthState,
+    pendingContactId: String?,
+    onConsumed: () -> Unit,
+) {
+    LaunchedEffect(pendingContactId, authState, navController) {
+        val contactValue = pendingContactId ?: return@LaunchedEffect
+        if (authState !is AuthState.SignedIn) return@LaunchedEffect
+        navController.navigateToConversation(ConversationDestination(ContactId(contactValue)))
+        onConsumed()
+    }
+}
+
+@Composable
+private fun NotificationPermissionPromptEffect(
+    activity: ComponentActivity,
+    authState: AuthState,
+    route: String?,
+) {
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(authState, route) {
+        if (authState !is AuthState.SignedIn || route != AppRoutes.CHAT_LIST) return@LaunchedEffect
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@LaunchedEffect
+        val promptPreferences =
+            activity.getSharedPreferences(AppRoutes.NOTIFICATION_PROMPT_PREFERENCES, Context.MODE_PRIVATE)
+        if (promptPreferences.getBoolean(AppRoutes.NOTIFICATION_PROMPTED_KEY, false)) return@LaunchedEffect
+        promptPreferences.edit().putBoolean(AppRoutes.NOTIFICATION_PROMPTED_KEY, true).apply()
+        if (
+            !NotificationManagerCompat.from(activity).areNotificationsEnabled() &&
+            ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+}
 
 internal fun NavHostController.navigateToConversation(destination: ConversationDestination) {
     val cameFromContactImport = currentDestination?.route == AppRoutes.ADD_CONTACT_PATTERN
@@ -654,6 +724,8 @@ internal object AppRoutes {
     const val INITIAL_TAB_ARG = "initialTab"
     const val CONVERSATION_PATTERN = "conversation/{$CONTACT_ID_ARG}"
     const val ADD_CONTACT_PATTERN = "add-contact/{$INITIAL_TAB_ARG}"
+    const val NOTIFICATION_PROMPT_PREFERENCES = "notification-permission"
+    const val NOTIFICATION_PROMPTED_KEY = "prompted"
 
     fun conversation(contactId: ContactId): String = "conversation/${Uri.encode(contactId.value)}"
 

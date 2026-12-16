@@ -12,7 +12,10 @@ import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageDirection
 import com.lnight.valence.core.model.MessageId
+import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.MessageStatus
+import com.lnight.valence.core.model.NotificationCandidate
+import com.lnight.valence.core.model.NotificationContentMode
 import com.lnight.valence.core.model.Outbox
 import com.lnight.valence.core.model.OutboxState
 import com.lnight.valence.core.model.PlaintextControl
@@ -39,6 +42,7 @@ interface ValenceDatabase {
     val inboundStore: LocalInboundStore
     val messageRequestStore: LocalMessageRequestStore
     val outboxStore: LocalOutboxStore
+    val notificationStore: LocalNotificationStore
 
     fun close()
 }
@@ -105,6 +109,8 @@ internal class ValenceDatabaseImpl(
             messageMapper,
             outboxMapper,
         )
+    override val notificationStore: LocalNotificationStore =
+        NotificationStoreImpl(roomDatabase.notificationOutboxDao())
 
     override fun close() {
         if (closed.compareAndSet(false, true)) {
@@ -136,6 +142,9 @@ internal class PreferencesStoreImpl(
             themeMode = ThemeMode.entries.firstOrNull { it.storageKey == themeMode } ?: error("Unknown theme mode"),
             appLockEnabled = appLockEnabled,
             appLockTimeoutMinutes = appLockTimeoutMinutes,
+            notificationContentMode =
+                NotificationContentMode.entries.firstOrNull { it.storageKey == notificationContentMode }
+                    ?: NotificationContentMode.HIDDEN_CONTENT,
         )
 
     private fun AppPreferences.toEntity(): UserPreferencesEntity =
@@ -146,7 +155,27 @@ internal class PreferencesStoreImpl(
             themeMode = themeMode.storageKey,
             appLockEnabled = appLockEnabled,
             appLockTimeoutMinutes = appLockTimeoutMinutes,
+            notificationContentMode = notificationContentMode.storageKey,
         )
+}
+
+internal class NotificationStoreImpl(
+    private val dao: NotificationOutboxDao,
+) : LocalNotificationStore {
+    override fun observePending(): Flow<List<NotificationCandidate>> =
+        dao.observePending().map { rows -> rows.map(NotificationOutboxRow::toCandidate) }
+
+    override suspend fun acknowledge(messageIds: List<MessageId>) {
+        if (messageIds.isNotEmpty()) dao.deleteMessages(messageIds.map { it.value })
+    }
+
+    override suspend fun clearConversation(conversationId: ConversationId) {
+        dao.deleteForConversation(conversationId.value)
+    }
+
+    override suspend fun clearContact(contactId: ContactId) {
+        dao.deleteForContact(contactId.value)
+    }
 }
 
 internal class KeyStoreImpl(
@@ -1128,6 +1157,9 @@ internal class ContactStoreImpl(
                 outboxDao.failAndDeleteForContact(contactId.value)
                 roomDatabase.controlOutboxDao().deleteForContact(contactId.value)
             }
+            if (blocked) {
+                roomDatabase.notificationOutboxDao().deleteForContact(contactId.value)
+            }
             ContactStoreMutationResult.Updated
         }
 
@@ -1371,6 +1403,7 @@ internal class MessageStoreImpl(
                 inboundDirection = MessageDirection.Inbound.ordinal,
                 readStatus = MessageStatus.Read.ordinal,
             )
+            roomDatabase.notificationOutboxDao().deleteForConversation(conversationId.value)
             true
         }
 
@@ -1517,6 +1550,16 @@ internal class MessageStoreImpl(
                         unreadDelta = 1,
                     ) == 1,
                 ) { "Conversation summary update failed" }
+                if (localMessage.kind != MessageKind.System) {
+                    check(
+                        roomDatabase.notificationOutboxDao().insert(
+                            NotificationOutboxEntity(
+                                messageId = localMessage.id.value,
+                                queuedAtMillis = commit.committedAtMillis,
+                            ),
+                        ) != -1L,
+                    ) { "Notification enqueue failed" }
+                }
                 commit.deliveryReceiptCandidate?.let { candidate ->
                     val generation =
                         maxOf(

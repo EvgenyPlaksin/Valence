@@ -152,6 +152,10 @@ class SettingsViewModel
                     updateUiState { it.copy(error = null) }
                 }
 
+                is SettingsUiAction.SelectNotificationContentMode -> {
+                    persistPreferences { it.copy(notificationContentMode = action.mode) }
+                }
+
                 is SettingsUiAction.Load,
                 is SettingsUiAction.UpdateNickname,
                 is SettingsUiAction.SetDynamicColor,
