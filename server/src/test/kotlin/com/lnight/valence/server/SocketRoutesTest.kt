@@ -8,10 +8,13 @@ import com.lnight.valence.protocol.frame.DeliveryConfirmFrame
 import com.lnight.valence.protocol.frame.ErrorCode
 import com.lnight.valence.protocol.frame.ErrorFrame
 import com.lnight.valence.protocol.frame.MessageDeliverFrame
+import com.lnight.valence.protocol.frame.SyncCaughtUpFrame
 import com.lnight.valence.protocol.frame.SyncResumeFrame
+import com.lnight.valence.server.domain.MailboxSubscriptions
 import com.lnight.valence.server.domain.NewMessage
 import com.lnight.valence.server.domain.RateLimitPolicies
 import com.lnight.valence.server.domain.RateLimitPolicy
+import com.lnight.valence.server.routes.ServerMetrics
 import com.lnight.valence.server.store.InMemoryInboxStore
 import com.lnight.valence.server.store.InMemoryMailboxStore
 import io.ktor.client.HttpClient
@@ -40,6 +43,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -47,17 +51,21 @@ class SocketRoutesTest {
     private val id = RegistrationTestSupport.MAILBOX_ID
     private val token = FakeAccessTokens.bearer(id)
     private val now = ChallengeTestSupport.ISSUED_AT_MILLIS
+    private lateinit var subscriptions: MailboxSubscriptions
 
     private suspend fun ApplicationTestBuilder.start(
         messages: Int = 0,
         policies: RateLimitPolicies = RateLimitPolicies(),
+        metrics: ServerMetrics = ServerMetrics(),
     ): InMemoryInboxStore {
         val inbox = InMemoryInboxStore()
         (1..messages).forEach {
             inbox.append(id, ByteArray(32) { 9 }, NewMessage(byteArrayOf(it.toByte()), now, now + 60_000L), 1_000)
         }
         val store = InMemoryMailboxStore().seed(DeliveryKeyTestSupport.mailbox())
-        application { module(TestServices.create(store = store, inbox = inbox, policies = policies)) }
+        val services = TestServices.create(store = store, inbox = inbox, policies = policies, metrics = metrics)
+        subscriptions = services.subscriptions
+        application { module(services) }
         return inbox
     }
 
@@ -76,12 +84,22 @@ class SocketRoutesTest {
         withTimeout(5.seconds) { (incoming.receive() as Frame.Text).readText() }
 
     private suspend fun DefaultClientWebSocketSession.receiveDelivery(): MessageDeliverFrame =
-        assertIs<MessageDeliverFrame>(ProtocolJson.decodeServerFrame(receiveText()))
+        assertIs<MessageDeliverFrame>(ProtocolJson.decodeServerFrame(receiveTextSkippingCaughtUp()))
+
+    private suspend fun DefaultClientWebSocketSession.receiveCaughtUp(): SyncCaughtUpFrame =
+        assertIs<SyncCaughtUpFrame>(ProtocolJson.decodeServerFrame(receiveText()))
+
+    private suspend fun DefaultClientWebSocketSession.receiveTextSkippingCaughtUp(): String {
+        while (true) {
+            val text = receiveText()
+            if (ProtocolJson.decodeServerFrame(text) !is SyncCaughtUpFrame) return text
+        }
+    }
 
     private suspend fun DefaultClientWebSocketSession.assertInvalidFrame() {
         assertEquals(
             ProtocolJson.json.parseToJsonElement(GoldenFixtures.read("error-invalid-frame")),
-            ProtocolJson.json.parseToJsonElement(receiveText()),
+            ProtocolJson.json.parseToJsonElement(receiveTextSkippingCaughtUp()),
         )
     }
 
@@ -112,6 +130,44 @@ class SocketRoutesTest {
 
             socketClient().socket {
                 assertNull(withTimeoutOrNull(300.milliseconds) { incoming.receive() })
+            }
+        }
+
+    @Test
+    fun `an empty initial replay emits one catch up frame`() =
+        testApplication {
+            start()
+
+            socketClient().socket {
+                sendResume(after = 0)
+
+                assertEquals(2, receiveCaughtUp().v)
+                assertNull(withTimeoutOrNull(300.milliseconds) { incoming.receive() })
+            }
+        }
+
+    @Test
+    fun `the replay barrier follows deliveries and is not repeated on later wakes`() =
+        testApplication {
+            val metrics = ServerMetrics()
+            start(messages = 2, metrics = metrics)
+            val client = socketClient()
+
+            client.socket {
+                sendResume(after = 0)
+
+                assertEquals(listOf(1L, 2L), List(2) { receiveDelivery().serverSeq })
+                assertEquals(2, receiveCaughtUp().v)
+
+                subscriptions.wakeIfCurrent(id, generation = 1)
+                assertNull(withTimeoutOrNull(300.milliseconds) { incoming.receive() })
+
+                client.sendMessage("u8F2Q0xWm3sA")
+                assertEquals(3L, receiveDelivery().serverSeq)
+
+                subscriptions.wakeIfCurrent(id, generation = 1)
+                assertNull(withTimeoutOrNull(300.milliseconds) { incoming.receive() })
+                assertTrue(metrics.render().contains("valence_messages_delivered_total 3\n"))
             }
         }
 

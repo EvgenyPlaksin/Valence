@@ -6,6 +6,7 @@ import com.lnight.valence.protocol.ProtocolVersion
 import com.lnight.valence.protocol.frame.DeliveryConfirmFrame
 import com.lnight.valence.protocol.frame.ErrorCode
 import com.lnight.valence.protocol.frame.ErrorFrame
+import com.lnight.valence.protocol.frame.SyncCaughtUpFrame
 import com.lnight.valence.protocol.frame.SyncResumeFrame
 import com.lnight.valence.server.CrossNodeNotifier
 import com.lnight.valence.server.domain.ConfirmResult
@@ -93,6 +94,7 @@ private suspend fun DefaultWebSocketServerSession.serve(connection: Connection) 
     }
 
 private suspend fun DefaultWebSocketServerSession.pump(connection: Connection) {
+    var caughtUpSent = false
     while (true) {
         waitForWakeOrPoll(connection)
         val status = connection.session.checkForUpdates()
@@ -102,6 +104,10 @@ private suspend fun DefaultWebSocketServerSession.pump(connection: Connection) {
                 return
             }
             if (status.hasMessages) deliverMessages(connection)
+            if (!caughtUpSent) {
+                send(Frame.Text(ProtocolJson.encodeServerFrame(SyncCaughtUpFrame())))
+                caughtUpSent = true
+            }
         }
     }
 }

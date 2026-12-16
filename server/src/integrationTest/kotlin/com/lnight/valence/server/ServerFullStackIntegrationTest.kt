@@ -8,6 +8,7 @@ import com.lnight.valence.protocol.frame.DeliveryConfirmFrame
 import com.lnight.valence.protocol.frame.ErrorCode
 import com.lnight.valence.protocol.frame.ErrorFrame
 import com.lnight.valence.protocol.frame.MessageDeliverFrame
+import com.lnight.valence.protocol.frame.SyncCaughtUpFrame
 import com.lnight.valence.protocol.frame.SyncResumeFrame
 import com.lnight.valence.protocol.http.AccessTokenResponse
 import com.lnight.valence.protocol.http.AuthChallengeResponse
@@ -147,6 +148,41 @@ class ServerFullStackIntegrationTest {
             awaitUntil { !node.hasStoredMessages(RECIPIENT_ID) }
         } finally {
             reconnect.closeNormally()
+        }
+    }
+
+    @Test
+    fun replayBarrierFollowsPostgresBacklogAndIsNotRepeatedForRedisDelivery() {
+        val certificates = FullStackCertificateFixtures()
+        val tokenSigningKey = ByteArray(32).also(SecureRandom()::nextBytes)
+        val redisConfiguration = ServerFullStackContainers.redisConfiguration()
+        val senderNode = node(redis = redisConfiguration, certificates = certificates, tokenKey = tokenSigningKey)
+        val receiverNode = node(redis = redisConfiguration, certificates = certificates, tokenKey = tokenSigningKey)
+        val sender = FullStackClientKeys(SENDER_ID)
+        val recipient = FullStackClientKeys(RECIPIENT_ID)
+        register(senderNode, sender)
+        val recipientToken = register(receiverNode, recipient)
+        awaitRedisConnected(senderNode)
+        awaitRedisConnected(receiverNode)
+
+        val replayEnvelope = byteArrayOf(2, 4, 6, 8)
+        assertEquals(HttpResponseStatus.CREATED, sendMessage(senderNode, recipient, replayEnvelope).statusCode())
+        val socket = connect(receiverNode, recipientToken)
+        try {
+            socket.send(ProtocolJson.encodeClientFrame(SyncResumeFrame(afterServerSeq = 0)))
+
+            val replay = socket.receiveFrame<MessageDeliverFrame>(skipCaughtUp = false)
+            assertEquals(1L, replay.serverSeq)
+            assertContentEquals(replayEnvelope, Base64Url.decode(replay.envelope))
+            assertEquals(2, socket.receiveFrame<SyncCaughtUpFrame>(skipCaughtUp = false).v)
+
+            val liveEnvelope = byteArrayOf(3, 5, 7, 9)
+            assertEquals(HttpResponseStatus.CREATED, sendMessage(senderNode, recipient, liveEnvelope).statusCode())
+            val live = socket.receiveFrame<MessageDeliverFrame>(skipCaughtUp = false)
+            assertEquals(2L, live.serverSeq)
+            assertContentEquals(liveEnvelope, Base64Url.decode(live.envelope))
+        } finally {
+            socket.closeNormally()
         }
     }
 
@@ -828,11 +864,16 @@ class ServerFullStackIntegrationTest {
         body: String,
     ) = ProtocolJson.json.decodeFromString(serializer, body)
 
-    private inline fun <reified T> SocketProbe.receiveFrame(timeoutSeconds: Long = 10): T {
-        val text = receiveText(timeoutSeconds)
-        val frame = ProtocolJson.decodeServerFrame(text)
-        check(frame is T) { "Unexpected server frame type: ${frame::class.simpleName}" }
-        return frame
+    private inline fun <reified T> SocketProbe.receiveFrame(
+        timeoutSeconds: Long = 10,
+        skipCaughtUp: Boolean = true,
+    ): T {
+        while (true) {
+            val frame = ProtocolJson.decodeServerFrame(receiveText(timeoutSeconds))
+            if (skipCaughtUp && frame is SyncCaughtUpFrame) continue
+            check(frame is T) { "Unexpected server frame type: ${frame::class.simpleName}" }
+            return frame
+        }
     }
 
     private companion object {
