@@ -42,6 +42,16 @@ internal interface InboundQuarantineReplayer {
     suspend fun replayForMailbox(mailboxId: String)
 }
 
+internal interface InboundDeliveryPipeline {
+    suspend fun process(
+        serverSeq: Long,
+        serverTsMillis: Long,
+        envelope: ByteArray,
+    ): Long?
+
+    suspend fun confirmedCursor(): Long?
+}
+
 @Singleton
 @Suppress("LargeClass")
 internal class InboundFrameProcessor
@@ -57,7 +67,8 @@ internal class InboundFrameProcessor
         private val outboundDrainCoordinator: OutboundDrainCoordinator,
         private val dispatchers: DispatcherProvider,
         private val clock: Clock,
-    ) : InboundQuarantineReplayer {
+    ) : InboundQuarantineReplayer,
+        InboundDeliveryPipeline {
         override suspend fun replayForMailbox(mailboxId: String) {
             val database = openDatabase() ?: return
             database.inboundStore.quarantinedForMailbox(mailboxId).forEach { item ->
@@ -70,7 +81,7 @@ internal class InboundFrameProcessor
             }
         }
 
-        suspend fun process(
+        override suspend fun process(
             serverSeq: Long,
             serverTsMillis: Long,
             envelope: ByteArray,
@@ -768,7 +779,7 @@ internal class InboundFrameProcessor
                 -> null
             }
 
-        suspend fun confirmedCursor(): Long? = openDatabase()?.inboundStore?.confirmedCursor()
+        override suspend fun confirmedCursor(): Long? = openDatabase()?.inboundStore?.confirmedCursor()
 
         private companion object {
             const val MAX_SESSION_CONFLICT_RETRIES = 3

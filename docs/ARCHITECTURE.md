@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1.32 |
+| **Status** | Draft v1.33 |
 | **Scope** | System contracts, module boundaries, data design, concurrency model |
 | **Out of scope** | Application code, UI design, push-notification vendor integration |
 | **Audience** | Maintainers, security reviewers, contributors |
@@ -442,6 +442,17 @@ An unknown mailbox and an invalid delivery key both return `401`, so mailbox exi
   "afterServerSeq": 884200
 }
 ```
+
+**Server → Client (WebSocket): `sync.caught_up`**
+
+```json
+{
+  "type": "sync.caught_up",
+  "v": 2
+}
+```
+
+The server emits this marker once when the initial ordered replay after `sync.resume` first drains empty. It is a replay barrier, not a delivery frame, and does not repeat for later polling wake-ups or live deliveries. Clients supporting protocol versions 1 and 2 accept it; it does not change `ProtocolVersion.CURRENT`.
 
 **Server → Client (WebSocket): `error`**
 
@@ -960,7 +971,9 @@ Schema version 11 makes `contact.delivery_key` nullable for legacy and request-i
 
 Schema version 12 adds `notification_content_mode` to `user_preferences`, defaulting to `hidden`, and a durable `notification_outbox` keyed by message ID. Migration `11 → 12` preserves all existing state and creates an empty notification queue. The inbound commit inserts a queue row atomically with a newly stored, non-control, non-system message from a non-blocked accepted contact. Controls, duplicates, blocked messages, and staged Message Requests do not create rows. The app drains and coalesces pending rows per conversation, then removes them after posting or suppressing the notification; reading or foregrounding the conversation removes pending rows and cancels its stable local notification.
 
-Local notifications are generated on the device from Room data. `HIDDEN_CONTENT` is the default and displays only generic copy. The explicit `FULL_CONTENT` setting may show the contact display name and message text while unlocked; both modes use a generic Android public notification version for lock-screen presentation. A notification is suppressed for a conversation whose `muted_until` is greater than the current clock time, the currently visible foreground conversation, or when Android notification delivery is unavailable. Suppression never changes message persistence or unread counts. Opening a conversation marks its inbound messages read and clears its pending notifications locally. This release adds no push vendor SDK or background wake-up contract.
+Schema version 13 adds `instant_background_delivery` to `user_preferences`, defaulting to `0`; migration `12 → 13` preserves existing preferences and leaves the optional persistent socket disabled.
+
+Local notifications are generated on the device from Room data. `HIDDEN_CONTENT` is the default and displays only generic copy. The explicit `FULL_CONTENT` setting may show the contact display name and message text while unlocked; both modes use a generic Android public notification version for lock-screen presentation. A notification is suppressed for a conversation whose `muted_until` is greater than the current clock time, the currently visible foreground conversation, or when Android notification delivery is unavailable. Suppression never changes message persistence or unread counts. Opening a conversation marks its inbound messages read and clears its pending notifications locally. Background delivery uses a bounded WorkManager pull and an optional Android `remoteMessaging` foreground service. It adds no push-vendor SDK or server push contract.
 
 Opening a conversation and receiving an inbound message while it is visible clears `conversation.unread_count`, changes local inbound message statuses to `READ`, and clears its pending notification outbox rows in one Room transaction. This is local state and does not depend on network availability.
 
@@ -1009,7 +1022,7 @@ enum class InboundDisposition {
 **Per-connection coroutines.** Each connection runs a reader and a pump inside one scope tied to the session:
 
 1. **Reader** consumes control frames from `incoming` (`delivery.confirm`, `sync.resume`), validates frame size and schema, and answers an invalid frame with an `error` frame. A client frame over 4 KiB closes the connection with code 1009.
-2. **Pump** waits for the subscription's wake-up signal, reads the next batch of up to 100 unexpired messages after its cursor from the inbox, and writes `message.deliver` frames in order. It repeats until a read returns nothing. Delivery is driven by the store and not by pushed copies of messages, so order, the absence of duplicates, and the absence of gaps follow from the cursor.
+2. **Pump** waits for the subscription's wake-up signal, reads the next batch of up to 100 unexpired messages after its cursor from the inbox, and writes `message.deliver` frames in order. After `sync.resume`, it emits one `sync.caught_up` marker as soon as the initial replay first reads empty. Later polling wake-ups and live deliveries do not emit another marker. Delivery is driven by the store and not by pushed copies of messages, so order, the absence of duplicates, and the absence of gaps follow from the cursor.
 
 Backpressure is natural. A slow client suspends only its own pump, while its messages wait in the persisted inbox, bounded by the per-mailbox quota. A sender's request never waits for a connection.
 
@@ -1154,9 +1167,12 @@ Session establishment uses the same operation-scoped snapshot rule. It commits t
 | Resume | `sync.resume` with `last_confirmed_seq` from `sync_cursor`; server replays the gap |
 | Duplicates | Idempotent insert on `message_id`; unique index on `server_seq` (inbound rows only); replayed envelopes are rejected by the ratchet |
 | Sender certificate | Refreshed when fewer than 6 hours remain; a send uses the cached certificate and does not block on a refresh while it is still valid |
-| Process death | All durable state is in Room; the pipeline is reconstructible from the cursor and outbox. A WorkManager one-time worker requires `NetworkType.CONNECTED`, carries no keys or message bodies in WorkData, and invokes the same singleton drain coordinator as foreground triggers |
+| Process death | All durable state is in Room; the pipeline is reconstructible from the cursor and outbox. A 15-minute WorkManager worker requires `NetworkType.CONNECTED`, carries no keys or message bodies in WorkData, and invokes the same singleton socket lease, outbound drain, and notification drain as foreground triggers. Network recovery schedules a unique expedited pull |
 | Local notifications | Room-backed notification outbox is drained on-device; notifications are suppressed for active conversations, active mutes, or disabled OS notifications |
-| Background wake-up | Deferred to a separate design; this version does not add FCM, another push vendor, or a new wire contract |
+| Socket leases | One application-scoped controller owns the only `/v1/socket` connection. Foreground UI, the optional service, and a bounded worker pull acquire leases; a foreground or service lease promotes an in-progress worker connection instead of opening a competing socket |
+| Optional persistent delivery | `instant_background_delivery` defaults off. When enabled for a signed-in account, a `remoteMessaging` foreground service holds a quiet low-importance status notification and the shared socket lease. It is not blocked by notification permission denial |
+| Background sync barrier | A worker waits up to 25 s for `sync.caught_up`, flushes pending `delivery.confirm` frames, then awaits outbound and notification drains before releasing its lease with a normal WebSocket close. Timeout or failure leaves unsettled messages replayable |
+| Network availability | The process network callback pauses reconnection while offline and schedules one unique expedited pull when connectivity returns; WorkManager constraints remain the fallback when the process is absent |
 | Structured concurrency | The pipeline lives in an application-scoped `CoroutineScope(SupervisorJob() + dispatchers.default)` provided by Hilt; child failures are isolated and reported to a `CoroutineExceptionHandler` |
 | Cancellation | Cryptographic and Room operations are cancellation-safe because they are single transactions |
 
@@ -1181,6 +1197,7 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 - `:core:data` tests use store fakes to verify operation-scoped state loading, explicit unknown-contact and identity-change failures, atomic session/envelope commits, one-call sealing, exact-envelope retries, delivery-key revision races, and expiry handling. `:core:network` MockWebServer tests verify anonymous send status mapping, TTL and size limits, raw-version validation, and absence of `Authorization`. Room migrations and transactions are covered by migration-helper and database tests, including `4 → 5`, lazy conversation uniqueness, and outbox state transitions.
 - Delivery-receipt tests verify atomic enqueue with inbound commit, 250 ms batching and the 100-ID limit, loop prevention for controls, blocked-contact exclusion, quarantine replay eligibility, atomic `SENT` to `DELIVERED` promotion, non-regression of other statuses, and a two-party message/receipt round trip.
 - Local-notification tests verify Room `11 → 12` migration, atomic outbox insertion and control/duplicate/blocked/request exclusion, mute timestamp expiry, full-content versus hidden rendering, generic lock-screen content, per-conversation coalescing, foreground/read cancellation, permission-denial resilience, and navigation through the App Lock gate. Light and dark Roborazzi snapshots cover the Security & Privacy notification setting.
+- Background-sync tests verify the `12 → 13` preference migration, v1/v2 `sync.caught_up` decoding, one socket shared across concurrent leases, foreground promotion of a worker connection, confirmation flush before the post-catch-up drains and graceful release, and timeout retry behavior. The optional service and 15-minute/network-recovery workers carry no message or credential data in WorkData.
 - Message-request tests verify sender-profile validation and legacy fallback, unknown-control rejection, atomic request/session/prekey/cursor staging, nullable delivery-key migration, acceptance with atomic timeline and receipt creation, decline retention of pending session state, and block cleanup. Compose tests and Roborazzi light/dark snapshots cover request list/detail privacy copy and actions.
 - Contacts directory tests cover blocked-contact exclusion, favorite state without conversations, alphabetic and `#` grouping, diacritic-normalized search, and fast-scroll index behavior. Room `8 → 9` migration tests preserve favorite defaults, while message deletion tests verify outbox cascade, conversation summary recalculation, unread decrement for inbound rows, and preservation of Signal sessions and sync cursor.
 - Server tests run fast in-memory unit tests with `testApplication` and store fakes via `:server:test`. A dedicated `:server:integrationTest` task runs PostgreSQL 17 and Redis 8.12 integration tests using Testcontainers, including two-instance delivery, stale-confirm fencing, Redis-unavailable polling, reconnect catch-up, and purge-lock contention.
@@ -1229,7 +1246,7 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 | One-time prekey drain | A holder of a delivery key can exhaust a mailbox's one-time prekeys by fetching bundles repeatedly | Mitigated by a per-recipient limit on bundle fetches, 10 burst and one every 10 seconds (see 4.1), but not eliminated. The bundle degrades gracefully to the signed and Kyber prekeys when the one-time prekeys run out. |
 | Unknown frame types | Ignore vs. close the connection when a frame `type` is not recognised | The server answers an unknown or invalid client frame with an `error` frame (`INVALID_FRAME`). Fallback decoding of unknown server frames is implemented in `protocol/`; runtime WebSocket consumer wiring remains pending the `:core:network` transport. |
 | Plaintext structure location | `protocol/` vs. a client-only module | **Decided and implemented:** the contract and golden fixtures live in `protocol/`; the `:core:model` codec port is implemented by `:core:network`, preserving rule 6 of section 2.3. |
-| Background push wake-ups | FCM, UnifiedPush, persistent foreground socket, or separate build flavor | **Deferred to v1.1.4b.** Local notifications in this version use no push vendor SDK and make no server or protocol changes. |
+| Background push wake-ups | FCM, UnifiedPush, persistent foreground socket, or separate build flavor | **Decided for v1.1.4b.** Use a 15-minute WorkManager sync plus a network-recovery pull, with an opt-in `remoteMessaging` foreground service for a persistent socket. No push vendor SDK or Google Play Services is used. |
 
 ---
 
@@ -1506,3 +1523,10 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 - Updated the Android and server libsignal pins to 0.109.3; the license remains AGPL-3.0.
 - Re-verified the pinned `SealedSessionCipher.decrypt` behavior, so certificate validation, outer unsealing, and session decryption remain one operation and inbound processing remains K = 1.
 - Recorded libsignal's Kyber1024 public-key modulus validation. The release notes also add the typed `AuthDevicesService.changeDevicePassword()` API, which Valence does not use.
+
+## Appendix CM: Android Background Sync and Optional Remote Messaging
+
+- Added the `sync.caught_up` replay-barrier frame without changing the protocol version, and Room schema version 13 with an opt-in persistent-delivery preference defaulting off.
+- Consolidated foreground, worker, and optional `remoteMessaging` service socket ownership under one lease controller. The bounded worker waits for replay catch-up, flushes durable confirmations, drains outbound work and local notifications, and closes gracefully.
+- Added a 15-minute connected-network WorkManager sync, expedited network-recovery pulls, and offline reconnection pause. No push-vendor SDK or Google Play Services dependency is introduced.
+- Added the Security & Privacy toggle and localized service status/channel copy.

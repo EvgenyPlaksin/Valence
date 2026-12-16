@@ -437,3 +437,15 @@ internal val MIGRATION_11_12 =
             )
         }
     }
+
+internal val MIGRATION_12_13 =
+    object : Migration(12, 13) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                ALTER TABLE user_preferences
+                ADD COLUMN instant_background_delivery INTEGER NOT NULL DEFAULT 0
+                """.trimIndent(),
+            )
+        }
+    }

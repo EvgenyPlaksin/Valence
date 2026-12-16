@@ -218,6 +218,20 @@ class SettingsViewModelTest {
             )
         }
 
+    @Test
+    fun `instant background delivery preference is persisted`() =
+        runTest(dispatcher) {
+            val preferencesRepository = FakePreferencesRepository()
+            val viewModel = viewModel(preferencesRepository)
+            viewModelStore.put("settings", viewModel)
+            runCurrent()
+
+            viewModel.onAction(SettingsUiAction.SetInstantBackgroundDelivery(true))
+            advanceUntilIdle()
+
+            assertTrue(preferencesRepository.preferences.value.instantBackgroundDelivery)
+        }
+
     private fun viewModel(
         preferencesRepository: FakePreferencesRepository = FakePreferencesRepository(),
         ownInviteRepository: FakeOwnInviteRepository = FakeOwnInviteRepository(),

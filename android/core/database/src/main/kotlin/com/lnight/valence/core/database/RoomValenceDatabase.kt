@@ -28,7 +28,7 @@ import androidx.room.TypeConverters
         AccountStateEntity::class,
         UserPreferencesEntity::class,
     ],
-    version = 12,
+    version = 13,
     exportSchema = true,
 )
 @TypeConverters(

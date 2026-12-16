@@ -38,6 +38,10 @@ sealed interface SettingsUiAction {
         val mode: NotificationContentMode,
     ) : SettingsUiAction
 
+    data class SetInstantBackgroundDelivery(
+        val enabled: Boolean,
+    ) : SettingsUiAction
+
     data object ShowRotateConfirmation : SettingsUiAction
 
     data object DismissRotateConfirmation : SettingsUiAction

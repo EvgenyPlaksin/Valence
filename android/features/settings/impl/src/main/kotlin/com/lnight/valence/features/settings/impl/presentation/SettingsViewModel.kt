@@ -156,6 +156,10 @@ class SettingsViewModel
                     persistPreferences { it.copy(notificationContentMode = action.mode) }
                 }
 
+                is SettingsUiAction.SetInstantBackgroundDelivery -> {
+                    persistPreferences { it.copy(instantBackgroundDelivery = action.enabled) }
+                }
+
                 is SettingsUiAction.Load,
                 is SettingsUiAction.UpdateNickname,
                 is SettingsUiAction.SetDynamicColor,

@@ -602,9 +602,45 @@ private fun SecurityCard(
             onOpenNotificationSettings = onOpenNotificationSettings,
         )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        InstantBackgroundDeliverySettings(
+            enabled = state.preferences.instantBackgroundDelivery,
+            notificationsEnabled = notificationsEnabled,
+            onChange = { onAction(SettingsUiAction.SetInstantBackgroundDelivery(it)) },
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         DeliveryKeySettings(state.isRotating, onAction)
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         EncryptionStatus()
+    }
+}
+
+@Composable
+private fun InstantBackgroundDeliverySettings(
+    enabled: Boolean,
+    notificationsEnabled: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    val title = stringResource(R.string.settings_instant_background_delivery_title)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        SettingRow(
+            title = title,
+            subtitle = stringResource(R.string.settings_instant_background_delivery_description),
+            leading = { SettingsGlyph(SettingsGlyphKind.Security, Modifier.size(22.dp)) },
+        ) {
+            Switch(
+                checked = enabled,
+                onCheckedChange = onChange,
+                modifier = Modifier.semantics { contentDescription = title },
+            )
+        }
+        if (!notificationsEnabled) {
+            Text(
+                stringResource(R.string.settings_background_delivery_notifications_hint),
+                modifier = Modifier.padding(start = 32.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
     }
 }
 

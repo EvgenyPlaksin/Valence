@@ -86,6 +86,20 @@ class LocalNotificationCoordinatorTest {
         }
 
     @Test
+    fun drainNowWaitsUntilPendingNotificationRowsAreAcknowledged() =
+        runBlocking {
+            val repository = FakeNotificationRepository(listOf(candidate()))
+            val poster = FakePoster()
+            val coordinator = coordinator(repository, poster)
+
+            coordinator.drainNow()
+
+            assertEquals(1, poster.posts.size)
+            assertTrue(repository.pending.value.isEmpty())
+            coordinator.stop()
+        }
+
+    @Test
     fun activeConversationCancelsAndClearsPendingRows() =
         runBlocking {
             val contactId = ContactId("contact-1")

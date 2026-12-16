@@ -18,6 +18,8 @@ internal data class UserPreferencesEntity(
     @ColumnInfo(name = "app_lock_timeout_minutes", defaultValue = "0") val appLockTimeoutMinutes: Int = 0,
     @ColumnInfo(name = "notification_content_mode", defaultValue = "'hidden'")
     val notificationContentMode: String = "hidden",
+    @ColumnInfo(name = "instant_background_delivery", defaultValue = "0")
+    val instantBackgroundDelivery: Boolean = false,
 )
 
 @Entity(tableName = "identity_key")

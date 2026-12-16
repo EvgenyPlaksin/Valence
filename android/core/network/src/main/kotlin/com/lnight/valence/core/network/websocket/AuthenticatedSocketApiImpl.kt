@@ -5,6 +5,7 @@ import com.lnight.valence.core.network.http.AuthenticatedTokenProvider
 import com.lnight.valence.core.network.http.ValenceHttpClients
 import com.lnight.valence.protocol.ProtocolJson
 import com.lnight.valence.protocol.frame.SyncResumeFrame
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -76,18 +77,24 @@ internal class AuthenticatedSocketApiImpl
                     socket.listener,
                 )
             socket.attach(webSocket)
-            return when (val result = socket.opened.await()) {
-                OpenResult.Unauthorized,
-                OpenResult.Failed,
-                -> {
-                    webSocket.cancel()
-                    socket.finish()
-                    result
-                }
+            return try {
+                when (val result = socket.opened.await()) {
+                    OpenResult.Unauthorized,
+                    OpenResult.Failed,
+                    -> {
+                        webSocket.cancel()
+                        socket.finish()
+                        result
+                    }
 
-                is OpenResult.Opened -> {
-                    result
+                    is OpenResult.Opened -> {
+                        result
+                    }
                 }
+            } catch (cancelled: CancellationException) {
+                webSocket.cancel()
+                socket.finish()
+                throw cancelled
             }
         }
 
