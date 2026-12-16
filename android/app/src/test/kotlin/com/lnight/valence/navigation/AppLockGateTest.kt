@@ -35,13 +35,13 @@ class AppLockGateTest {
                     capability = AppLockCapability { true },
                     controller = controller,
                 ) {
-                    Text("Protected content")
+                    Text("Notification conversation")
                 }
             }
         }
 
         composeRule.onNodeWithText("Valence is locked").assertExists()
-        composeRule.onNodeWithText("Protected content").assertDoesNotExist()
+        composeRule.onNodeWithText("Notification conversation").assertDoesNotExist()
         activity.finish()
     }
 }

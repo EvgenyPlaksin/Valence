@@ -395,6 +395,7 @@ class OutboundDrainCoordinatorImplTest {
                 override val inboundStore = NoOpInboundStore
                 override val messageRequestStore = NoOpMessageRequestStore
                 override val outboxStore = outboxStore
+                override val notificationStore = NoOpNotificationStore
                 override val preferencesStore: LocalPreferencesStore =
                     object : LocalPreferencesStore {
                         override fun observe(): Flow<AppPreferences?> = emptyFlow()

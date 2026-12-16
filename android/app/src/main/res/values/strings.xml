@@ -26,4 +26,10 @@
     <string name="app_nav_paste_link">Paste Invite Link</string>
     <string name="app_nav_speed_dial_open">Open add contact options</string>
     <string name="app_nav_speed_dial_close">Close add contact options</string>
+    <string name="notification_channel_messages">Messages</string>
+    <string name="notification_channel_messages_description">Notifications for new messages from accepted contacts</string>
+    <string name="notification_generic_title">You have a new message</string>
+    <string name="notification_encrypted_attachment">Encrypted attachment</string>
+    <string name="notification_message_unavailable">New message</string>
+    <string name="notification_unread_summary">%1$d unread messages</string>
 </resources>

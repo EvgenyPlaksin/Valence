@@ -3,6 +3,7 @@ package com.lnight.valence.features.settings.impl.presentation
 import androidx.lifecycle.ViewModelStore
 import com.lnight.valence.core.model.AccentKey
 import com.lnight.valence.core.model.AppPreferences
+import com.lnight.valence.core.model.NotificationContentMode
 import com.lnight.valence.core.model.OwnInviteResult
 import com.lnight.valence.core.model.PreferencesUpdateResult
 import com.lnight.valence.core.model.auth.AuthAccountState
@@ -198,6 +199,23 @@ class SettingsViewModelTest {
             advanceUntilIdle()
 
             assertTrue(preferencesRepository.preferences.value.appLockEnabled)
+        }
+
+    @Test
+    fun `notification content mode is persisted`() =
+        runTest(dispatcher) {
+            val preferencesRepository = FakePreferencesRepository()
+            val viewModel = viewModel(preferencesRepository)
+            viewModelStore.put("settings", viewModel)
+            runCurrent()
+
+            viewModel.onAction(SettingsUiAction.SelectNotificationContentMode(NotificationContentMode.FULL_CONTENT))
+            advanceUntilIdle()
+
+            assertEquals(
+                NotificationContentMode.FULL_CONTENT,
+                preferencesRepository.preferences.value.notificationContentMode,
+            )
         }
 
     private fun viewModel(

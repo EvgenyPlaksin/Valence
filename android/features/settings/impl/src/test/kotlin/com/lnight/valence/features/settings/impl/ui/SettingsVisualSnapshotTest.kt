@@ -12,6 +12,8 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.RoborazziRule
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -112,6 +114,28 @@ class SettingsVisualSnapshotTest {
     }
 
     @Test
+    fun securityPrivacyNotificationsRenderInLightTheme() {
+        captureSettings(
+            darkTheme = false,
+            preferences = AppPreferences(),
+            fileName = "settings/security_notifications_light.png",
+            scrollToText = "Hide details",
+            scrollToBottomAfterTarget = true,
+        )
+    }
+
+    @Test
+    fun securityPrivacyNotificationsRenderInDarkTheme() {
+        captureSettings(
+            darkTheme = true,
+            preferences = AppPreferences(dynamicColor = false, accentKey = AccentKey.Teal),
+            fileName = "settings/security_notifications_dark.png",
+            scrollToText = "Hide details",
+            scrollToBottomAfterTarget = true,
+        )
+    }
+
+    @Test
     fun aboutLicensesSheetRendersInLightTheme() {
         captureSettings(
             darkTheme = false,
@@ -156,6 +180,7 @@ class SettingsVisualSnapshotTest {
         preferences: AppPreferences,
         fileName: String,
         scrollToText: String? = null,
+        scrollToBottomAfterTarget: Boolean = false,
         aboutVisible: Boolean = false,
         showSnackbar: Boolean = false,
     ) {
@@ -196,6 +221,11 @@ class SettingsVisualSnapshotTest {
         }
         composeRule.waitForIdle()
         scrollToText?.let { composeRule.onNodeWithText(it).performScrollTo() }
+        if (scrollToBottomAfterTarget) {
+            composeRule.onRoot().performTouchInput {
+                swipeUp(startY = height * 0.9f, endY = height * 0.78f)
+            }
+        }
         composeRule.waitForIdle()
         composeRule.onRoot().captureRoboImage(snapshotPath(fileName))
     }
