@@ -73,7 +73,7 @@ internal class ServerSocketFrameDecoder {
             }
 
             is SyncCaughtUpFrame -> {
-                FrameDecodeResult.Decoded(null)
+                FrameDecodeResult.Decoded(ServerSocketEvent.SyncCaughtUp)
             }
 
             is ServerFrame.Unknown -> {

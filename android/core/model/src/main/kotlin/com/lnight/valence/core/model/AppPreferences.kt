@@ -28,4 +28,5 @@ data class AppPreferences(
     val appLockEnabled: Boolean = false,
     val appLockTimeoutMinutes: Int = 0,
     val notificationContentMode: NotificationContentMode = NotificationContentMode.HIDDEN_CONTENT,
+    val instantBackgroundDelivery: Boolean = false,
 )

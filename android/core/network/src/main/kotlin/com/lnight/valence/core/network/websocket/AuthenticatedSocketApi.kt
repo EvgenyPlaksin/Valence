@@ -25,6 +25,8 @@ interface AuthenticatedSocket {
 }
 
 sealed interface ServerSocketEvent {
+    data object SyncCaughtUp : ServerSocketEvent
+
     data class Delivery(
         val serverSeq: Long,
         val serverTsMillis: Long,

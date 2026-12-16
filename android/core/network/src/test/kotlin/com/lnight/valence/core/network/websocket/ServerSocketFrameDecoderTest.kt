@@ -42,7 +42,7 @@ class ServerSocketFrameDecoderTest {
     fun `sync caught up frames are ignored for supported versions`() {
         listOf(1, 2).forEach { version ->
             assertEquals(
-                FrameDecodeResult.Decoded(null),
+                FrameDecodeResult.Decoded(ServerSocketEvent.SyncCaughtUp),
                 decoder.decode("""{"type":"sync.caught_up","v":$version}"""),
             )
         }

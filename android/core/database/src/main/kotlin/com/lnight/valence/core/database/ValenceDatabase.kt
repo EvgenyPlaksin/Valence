@@ -145,6 +145,7 @@ internal class PreferencesStoreImpl(
             notificationContentMode =
                 NotificationContentMode.entries.firstOrNull { it.storageKey == notificationContentMode }
                     ?: NotificationContentMode.HIDDEN_CONTENT,
+            instantBackgroundDelivery = instantBackgroundDelivery,
         )
 
     private fun AppPreferences.toEntity(): UserPreferencesEntity =
@@ -156,6 +157,7 @@ internal class PreferencesStoreImpl(
             appLockEnabled = appLockEnabled,
             appLockTimeoutMinutes = appLockTimeoutMinutes,
             notificationContentMode = notificationContentMode.storageKey,
+            instantBackgroundDelivery = instantBackgroundDelivery,
         )
 }
 

@@ -9,6 +9,7 @@ import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.ConversationSummary
 import com.lnight.valence.core.model.MailboxId
+import com.lnight.valence.core.model.repository.BackgroundSyncResult
 import com.lnight.valence.core.model.repository.ContactRepository
 import com.lnight.valence.core.model.repository.ConversationRepository
 import com.lnight.valence.core.model.repository.InboundConnectionController
@@ -109,6 +110,14 @@ class ChatListUseCasesTest {
         override fun start() = Unit
 
         override fun stop() = Unit
+
+        override fun setForegroundLease(active: Boolean) = Unit
+
+        override fun setPersistentLease(active: Boolean) = Unit
+
+        override fun setNetworkAvailable(available: Boolean) = Unit
+
+        override suspend fun runBackgroundSync(drainAfterCatchUp: suspend () -> Unit) = BackgroundSyncResult.TimedOut
     }
 
     private class FakeContactRepository(

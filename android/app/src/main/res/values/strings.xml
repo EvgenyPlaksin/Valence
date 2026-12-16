@@ -32,4 +32,9 @@
     <string name="notification_encrypted_attachment">Encrypted attachment</string>
     <string name="notification_message_unavailable">New message</string>
     <string name="notification_unread_summary">%1$d unread messages</string>
+    <string name="notification_remote_messaging_channel_name">Background connection</string>
+    <string name="notification_remote_messaging_channel_description">Quiet status for private background message delivery</string>
+    <string name="notification_remote_messaging_status_title">Valence · Connected privately</string>
+    <string name="notification_remote_messaging_status_content">Your encrypted messages can arrive in the background</string>
+    <string name="notification_remote_messaging_status_accessibility">Valence private background connection status</string>
 </resources>

@@ -17,7 +17,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -34,6 +37,7 @@ class LocalNotificationCoordinator
     ) {
         private val foreground = MutableStateFlow(false)
         private val activeContactId = MutableStateFlow<ContactId?>(null)
+        private val drainMutex = Mutex()
         private val exceptionHandler =
             CoroutineExceptionHandler { _, failure ->
                 Log.e(TAG, "Notification processing failed (${failure.javaClass.simpleName})")
@@ -72,6 +76,23 @@ class LocalNotificationCoordinator
             rootJob.cancel()
         }
 
+        suspend fun drainNow() {
+            if (authSessionObserver.state.value !is AuthState.SignedIn) return
+            while (true) {
+                val candidates = notificationRepository.observePending().first()
+                if (candidates.isEmpty()) return
+                val preferences = preferencesRepository.observe().first()
+                drain(
+                    NotificationBatch(
+                        candidates = candidates,
+                        contentMode = preferences.notificationContentMode,
+                        isForeground = foreground.value,
+                        activeContactId = activeContactId.value,
+                    ),
+                )
+            }
+        }
+
         fun setActiveContact(contactId: ContactId?) {
             activeContactId.value = contactId
             if (contactId != null && foreground.value) cancelContactNotification(contactId)
@@ -86,31 +107,32 @@ class LocalNotificationCoordinator
             scope.launch { notificationRepository.clearContact(contactId) }
         }
 
-        private suspend fun drain(batch: NotificationBatch) {
-            val candidatesByContact = batch.candidates.groupBy(NotificationCandidate::contactId)
-            candidatesByContact.forEach { (contactId, candidates) ->
-                if (
-                    shouldSuppressNotification(
-                        candidate = candidates.first(),
-                        nowMillis = clock.nowMillis(),
-                        isForeground = batch.isForeground,
-                        activeContactId = batch.activeContactId,
-                        notificationsEnabled = poster.areNotificationsEnabled(),
-                    )
-                ) {
-                    poster.cancel(contactId)
-                    notificationRepository.acknowledge(candidates.map(NotificationCandidate::messageId))
-                } else {
-                    try {
-                        poster.post(candidates, batch.contentMode)
+        private suspend fun drain(batch: NotificationBatch) =
+            drainMutex.withLock {
+                val candidatesByContact = batch.candidates.groupBy(NotificationCandidate::contactId)
+                candidatesByContact.forEach { (contactId, candidates) ->
+                    if (
+                        shouldSuppressNotification(
+                            candidate = candidates.first(),
+                            nowMillis = clock.nowMillis(),
+                            isForeground = batch.isForeground,
+                            activeContactId = batch.activeContactId,
+                            notificationsEnabled = poster.areNotificationsEnabled(),
+                        )
+                    ) {
+                        poster.cancel(contactId)
                         notificationRepository.acknowledge(candidates.map(NotificationCandidate::messageId))
-                    } catch (failure: SecurityException) {
-                        Log.w(TAG, "Notification permission changed while posting", failure)
-                        notificationRepository.acknowledge(candidates.map(NotificationCandidate::messageId))
+                    } else {
+                        try {
+                            poster.post(candidates, batch.contentMode)
+                            notificationRepository.acknowledge(candidates.map(NotificationCandidate::messageId))
+                        } catch (failure: SecurityException) {
+                            Log.w(TAG, "Notification permission changed while posting", failure)
+                            notificationRepository.acknowledge(candidates.map(NotificationCandidate::messageId))
+                        }
                     }
                 }
             }
-        }
 
         private data class NotificationBatch(
             val candidates: List<NotificationCandidate>,

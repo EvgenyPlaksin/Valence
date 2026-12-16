@@ -57,6 +57,9 @@ internal abstract class DataCryptoModule {
     abstract fun bindInboundQuarantineReplayer(implementation: InboundFrameProcessor): InboundQuarantineReplayer
 
     @Binds
+    abstract fun bindInboundDeliveryPipeline(implementation: InboundFrameProcessor): InboundDeliveryPipeline
+
+    @Binds
     abstract fun bindMessageRepository(implementation: MessageRepositoryImpl): MessageRepository
 
     @Binds

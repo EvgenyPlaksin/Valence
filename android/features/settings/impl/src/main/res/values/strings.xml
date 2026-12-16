@@ -44,6 +44,9 @@
     <string name="settings_notification_show_content">Show sender &amp; message</string>
     <string name="settings_notifications_disabled_hint">Notifications are disabled in Android settings.</string>
     <string name="settings_open_notification_settings">Open notification settings</string>
+    <string name="settings_instant_background_delivery_title">Instant background delivery</string>
+    <string name="settings_instant_background_delivery_description">Keep a private connection active in the background without Google push services. A quiet status notification is shown.</string>
+    <string name="settings_background_delivery_notifications_hint">System notifications are off. Background message delivery can still continue.</string>
     <string name="settings_app_lock_requires_screen_lock">Set a device screen lock before enabling App Lock.</string>
     <string name="settings_timeout_immediately">Immediately</string>
     <string name="settings_timeout_one_minute">1 min</string>

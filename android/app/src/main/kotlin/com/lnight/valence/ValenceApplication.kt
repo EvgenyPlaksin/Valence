@@ -25,6 +25,9 @@ class ValenceApplication :
     @Inject
     lateinit var localNotificationCoordinator: LocalNotificationCoordinator
 
+    @Inject
+    internal lateinit var backgroundDeliveryCoordinator: BackgroundDeliveryCoordinator
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
 
@@ -33,5 +36,6 @@ class ValenceApplication :
         outboundWorkScheduler.scheduleNow()
         inboundConnectionController.start()
         localNotificationCoordinator.start()
+        backgroundDeliveryCoordinator.start()
     }
 }

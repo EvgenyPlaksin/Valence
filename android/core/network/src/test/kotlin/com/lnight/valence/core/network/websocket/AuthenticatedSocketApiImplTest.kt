@@ -5,7 +5,9 @@ import com.lnight.valence.core.network.http.AuthenticatedTokenProvider
 import com.lnight.valence.core.network.http.NetworkConfiguration
 import com.lnight.valence.core.network.http.ValenceHttpClients
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.WebSocket
@@ -28,7 +30,7 @@ class AuthenticatedSocketApiImplTest {
         }
 
     @Test
-    fun `upgrade retries one unauthorized response and sends one resume frame`() =
+    fun `upgrade retries once sends resume and exposes caught up barrier`() =
         runBlocking {
             MockWebServer().use { server ->
                 server.start()
@@ -50,6 +52,7 @@ class AuthenticatedSocketApiImplTest {
                                         resumeFrames.incrementAndGet()
                                         resumeText.set(text)
                                         receivedResume.countDown()
+                                        webSocket.send("""{"type":"sync.caught_up","v":2}""")
                                         webSocket.close(1000, "test complete")
                                     }
                                 }
@@ -75,7 +78,12 @@ class AuthenticatedSocketApiImplTest {
                 val result = api.connect(afterServerSeq = 17)
 
                 assertTrue(result is SocketConnectResult.Connected)
+                val connected = result as SocketConnectResult.Connected
                 assertTrue(receivedResume.await(5, TimeUnit.SECONDS))
+                assertEquals(
+                    ServerSocketEvent.SyncCaughtUp,
+                    withTimeout(5_000L) { connected.socket.events.first() },
+                )
                 val first = server.takeRequest(5, TimeUnit.SECONDS)
                 val second = server.takeRequest(5, TimeUnit.SECONDS)
                 assertEquals("Bearer initial", first?.headers?.get("Authorization"))
