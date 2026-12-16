@@ -49,4 +49,7 @@ data class AttachmentRef(
     val contentType: String,
     val sizeBytes: Long,
     val fileName: String? = null,
+    val digest: String? = null,
+    val durationMs: Long? = null,
+    val waveform: List<Int>? = null,
 )

@@ -1,0 +1,17 @@
+{
+  "v": 2,
+  "kind": "attachment",
+  "messageId": "msg_document_01",
+  "sentAt": 1760000000000,
+  "conversationId": "conv_document_01",
+  "attachments": [
+    {
+      "blobId": "blob_document_01",
+      "key": "fixture-key-not-secret",
+      "contentType": "application/pdf",
+      "sizeBytes": 2048,
+      "fileName": "report.pdf",
+      "digest": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    }
+  ]
+}

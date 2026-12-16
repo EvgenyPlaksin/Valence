@@ -129,6 +129,175 @@ class PlaintextCodecTest {
     }
 
     @Test
+    fun `attachment metadata encodes and decodes for images documents and audio`() {
+        val attachments =
+            listOf(
+                AttachmentRef(
+                    blobId = "blob_image_01",
+                    key = "fixture-key-not-secret",
+                    contentType = "image/jpeg",
+                    sizeBytes = 1_024,
+                    fileName = "photo.jpg",
+                    digest = VALID_DIGEST,
+                ),
+                AttachmentRef(
+                    blobId = "blob_document_01",
+                    key = "fixture-key-not-secret",
+                    contentType = "application/pdf",
+                    sizeBytes = 2_048,
+                    fileName = "report.pdf",
+                    digest = VALID_DIGEST,
+                ),
+                AttachmentRef(
+                    blobId = "blob_audio_01",
+                    key = "fixture-key-not-secret",
+                    contentType = "audio/ogg",
+                    sizeBytes = 4_096,
+                    fileName = "voice.ogg",
+                    digest = VALID_DIGEST,
+                    durationMs = 2_500,
+                    waveform = listOf(0, 20, 55, 100, 65, 30, 5),
+                ),
+            )
+
+        attachments.forEach { attachment ->
+            val payload = attachmentPayload(attachment)
+
+            val encoded = PlaintextCodec.encode(payload)
+            val decoded = PlaintextCodec.decode(encoded)
+
+            assertEquals(0, encoded.size % 256)
+            assertEquals(listOf(attachment), decoded.attachments)
+        }
+    }
+
+    @Test
+    fun `legacy attachment metadata may omit digest duration and waveform`() {
+        listOf(1, 2).forEach { version ->
+            val json =
+                """{"v":$version,"kind":"attachment","messageId":"m1","sentAt":100,"conversationId":"c1","attachments":[{"blobId":"blob_1","key":"fixture-key-not-secret","contentType":"image/jpeg","sizeBytes":1}]}"""
+
+            val attachment = PlaintextCodec.decode(json.encodeToByteArray()).attachments.single()
+
+            assertNull(attachment.digest)
+            assertNull(attachment.durationMs)
+            assertNull(attachment.waveform)
+        }
+    }
+
+    @Test
+    fun `attachment digest must be canonical unpadded base64url sha256`() {
+        val valid = AttachmentRef("blob_1", "fixture-key-not-secret", "image/jpeg", 1, digest = VALID_DIGEST)
+
+        assertEquals(listOf(valid), PlaintextCodec.decode(PlaintextCodec.encode(attachmentPayload(valid))).attachments)
+
+        listOf(
+            "A".repeat(42),
+            "$VALID_DIGEST=",
+            "${"A".repeat(42)}B",
+            "${"A".repeat(42)}!",
+        ).forEach { digest ->
+            assertEncodeAndDecodeReject(attachmentPayload(valid.copy(digest = digest)))
+        }
+    }
+
+    @Test
+    fun `attachment size accepts zero and twenty five mib and rejects values outside bounds`() {
+        listOf(0L, MAX_ATTACHMENT_SIZE_BYTES).forEach { sizeBytes ->
+            val attachment = AttachmentRef("blob_1", "fixture-key-not-secret", "application/pdf", sizeBytes)
+
+            assertEquals(
+                sizeBytes,
+                PlaintextCodec
+                    .decode(
+                        PlaintextCodec.encode(attachmentPayload(attachment)),
+                    ).attachments
+                    .single()
+                    .sizeBytes,
+            )
+        }
+
+        listOf(-1L, MAX_ATTACHMENT_SIZE_BYTES + 1).forEach { sizeBytes ->
+            assertEncodeAndDecodeReject(
+                attachmentPayload(
+                    AttachmentRef("blob_1", "fixture-key-not-secret", "application/pdf", sizeBytes),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `attachment duration accepts zero and twenty four hours and rejects values outside bounds`() {
+        listOf(0L, MAX_ATTACHMENT_DURATION_MILLIS).forEach { durationMs ->
+            val attachment =
+                AttachmentRef(
+                    "blob_1",
+                    "fixture-key-not-secret",
+                    "audio/ogg",
+                    1,
+                    durationMs = durationMs,
+                )
+
+            assertEquals(
+                durationMs,
+                PlaintextCodec
+                    .decode(
+                        PlaintextCodec.encode(attachmentPayload(attachment)),
+                    ).attachments
+                    .single()
+                    .durationMs,
+            )
+        }
+
+        listOf(-1L, MAX_ATTACHMENT_DURATION_MILLIS + 1).forEach { durationMs ->
+            assertEncodeAndDecodeReject(
+                attachmentPayload(
+                    AttachmentRef(
+                        "blob_1",
+                        "fixture-key-not-secret",
+                        "audio/ogg",
+                        1,
+                        durationMs = durationMs,
+                    ),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `attachment waveform accepts one hundred bounded samples`() {
+        val valid =
+            AttachmentRef(
+                "blob_1",
+                "fixture-key-not-secret",
+                "audio/ogg",
+                1,
+                waveform = List(100) { if (it % 2 == 0) 0 else 100 },
+            )
+
+        assertEquals(valid, PlaintextCodec.decode(PlaintextCodec.encode(attachmentPayload(valid))).attachments.single())
+        assertEquals(
+            emptyList(),
+            PlaintextCodec
+                .decode(
+                    PlaintextCodec.encode(attachmentPayload(valid.copy(waveform = emptyList()))),
+                ).attachments
+                .single()
+                .waveform,
+        )
+
+        listOf(
+            List(101) { 50 },
+            listOf(-1),
+            listOf(101),
+        ).forEach { waveform ->
+            assertEncodeAndDecodeReject(
+                attachmentPayload(valid.copy(waveform = waveform)),
+            )
+        }
+    }
+
+    @Test
     fun `decode tolerates non-256 byte padding leniently`() {
         val json =
             """
@@ -330,6 +499,19 @@ class PlaintextCodecTest {
             body = "Hello",
         )
 
+    private fun attachmentPayload(
+        attachment: AttachmentRef,
+        v: Int = 2,
+    ): PlaintextPayload =
+        PlaintextPayload(
+            v = v,
+            kind = "attachment",
+            messageId = "msg_attachment",
+            sentAt = 1_760_000_000_000L,
+            conversationId = "conv_01",
+            attachments = listOf(attachment),
+        )
+
     private fun assertEncodeAndDecodeReject(payload: PlaintextPayload) {
         assertFailsWith<SerializationException> {
             PlaintextCodec.encode(payload)
@@ -342,5 +524,8 @@ class PlaintextCodecTest {
 
     private companion object {
         const val VALID_DELIVERY_KEY = "AAAAAAAAAAAAAAAAAAAAAA"
+        const val VALID_DIGEST = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        const val MAX_ATTACHMENT_SIZE_BYTES = 26_214_400L
+        const val MAX_ATTACHMENT_DURATION_MILLIS = 86_400_000L
     }
 }

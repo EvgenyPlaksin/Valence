@@ -184,11 +184,20 @@ The bounded Redis publisher queue is FIFO and can contain repeated wake notices 
 
 The expiry purge runs on every process but is guarded by `pg_try_advisory_xact_lock`; instances that do not acquire the transaction-level lock skip that run. Rate-limit buckets remain process-local in this release, so effective limits may increase with the instance count. Keep coarse limits at the load balancer or tune per-instance limits until shared rate limiting is designed separately.
 
+## Encrypted blob storage
+
+Mount the shared `blob-data` volume at `/var/lib/valence/blobs` on every server instance. The underlying volume must be shared across the fleet; separate per-node disks can make a blob uploaded through one node unavailable when a later download reaches another node. Restrict filesystem access to the server service account and monitor available capacity.
+
+`POST /v1/blobs` accepts opaque ciphertext up to 25 MiB per request. Blob objects expire after 30 days. The scheduled expiry sweep uses a PostgreSQL `pg_try_advisory_xact_lock` so only one instance deletes expired objects during a sweep. Redis is not used as durable blob storage.
+
+Blob access is capability-based and does not use a JWT, delivery key, or mailbox credential. The same `blobId` is present on upload and download, so it can correlate those requests; IP addresses and timing are also visible. Configure both application and reverse-proxy access logs to redact `/v1/blobs/*`, including the `blobId`. Do not log request or response bodies, attachment keys, or blob IDs, and do not add them as metric labels. This redaction does not prevent an operator or passive observer from correlating live traffic.
+
 ## Behind a reverse proxy
 
 - Terminate TLS at the proxy, and allow WebSocket upgrades on `/v1/socket`.
 - The server pings every 20 seconds and closes a silent connection after 40 seconds, so the proxy's idle timeout must be longer.
 - Set `VALENCE_TRUST_PROXY_HEADERS=true` only when exactly one proxy hop appends `X-Forwarded-For`. Otherwise the rate limits see the proxy's address for every client.
+- Redact `/v1/blobs/*` paths from access logs because the `blobId` is a bearer capability.
 
 ## Shutdown
 
