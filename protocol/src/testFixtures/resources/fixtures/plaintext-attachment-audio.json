@@ -1,0 +1,19 @@
+{
+  "v": 2,
+  "kind": "attachment",
+  "messageId": "msg_audio_01",
+  "sentAt": 1760000000000,
+  "conversationId": "conv_audio_01",
+  "attachments": [
+    {
+      "blobId": "blob_audio_01",
+      "key": "fixture-key-not-secret",
+      "contentType": "audio/ogg",
+      "sizeBytes": 4096,
+      "fileName": "voice.ogg",
+      "digest": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "durationMs": 2500,
+      "waveform": [0, 20, 55, 100, 65, 30, 5]
+    }
+  ]
+}

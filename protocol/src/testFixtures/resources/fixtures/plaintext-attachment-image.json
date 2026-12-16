@@ -1,0 +1,17 @@
+{
+  "v": 2,
+  "kind": "attachment",
+  "messageId": "msg_image_01",
+  "sentAt": 1760000000000,
+  "conversationId": "conv_image_01",
+  "attachments": [
+    {
+      "blobId": "blob_image_01",
+      "key": "fixture-key-not-secret",
+      "contentType": "image/jpeg",
+      "sizeBytes": 1024,
+      "fileName": "photo.jpg",
+      "digest": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    }
+  ]
+}

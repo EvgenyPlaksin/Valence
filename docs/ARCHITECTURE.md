@@ -2,19 +2,19 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1.33 |
+| **Status** | Draft v1.34 |
 | **Scope** | System contracts, module boundaries, data design, concurrency model |
 | **Out of scope** | Application code, UI design, push-notification vendor integration |
 | **Audience** | Maintainers, security reviewers, contributors |
 
-Valence is an open-source, zero-knowledge messaging platform. The client is an offline-first Android application (Kotlin, Jetpack Compose, Dagger Hilt, Room). The server is a stateless-by-design asynchronous relay (Kotlin, Ktor) that routes opaque ciphertext and has no capability to read message content. All end-to-end cryptography is provided by libsignal. Valence composes it and does not implement it.
+Valence is an open-source, zero-knowledge messaging platform. The client is an offline-first Android application (Kotlin, Jetpack Compose, Dagger Hilt, Room). The server is a stateless-by-design asynchronous relay (Kotlin, Ktor) that routes opaque ciphertext and has no capability to read message content. Session, message, and Sealed Sender cryptography is provided by libsignal. Attachment contents use the platform AES-256-GCM provider specified in section 1.1; Valence does not implement cryptographic primitives.
 
 ---
 
 ## 0. Principles and Non-Goals
 
 1. **Zero knowledge by construction.** The server is never given key material that could decrypt content. Privacy does not depend on server-side policy or operator honesty.
-2. **Do not invent cryptography.** Valence uses the Signal Protocol as implemented by libsignal: PQXDH session establishment, the Double Ratchet, and Sealed Sender. No Valence code implements primitives, key agreement, ratcheting, or message encryption. Hand-rolled cryptography is prohibited. libsignal is reached only through the interfaces of `:core:crypto` on the client and a dedicated `crypto-support` package on the server, which is limited to signature verification and sender-certificate issuance.
+2. **Do not invent cryptography.** Valence uses the Signal Protocol as implemented by libsignal for PQXDH, the Double Ratchet, and Sealed Sender. Attachment contents use only the platform AES-256-GCM provider specified in section 1.1. No Valence code implements cryptographic primitives, key agreement, ratcheting, or message encryption; hand-rolled cryptography is prohibited. libsignal is reached only through the interfaces of `:core:crypto` on the client and a dedicated `crypto-support` package on the server, which is limited to signature verification and sender-certificate issuance.
 3. **Offline-first.** The local database is the single source of truth for the UI. The network is a synchronisation channel, never a rendering dependency.
 4. **Strict boundaries.** Dependencies point inward. Features never reference each other's implementations. Infrastructure is replaceable behind interfaces.
 5. **Honest threat model.** Section 1.7 states what the server can and cannot observe. Claims are limited to what the design guarantees.
@@ -34,7 +34,10 @@ Valence is an open-source, zero-knowledge messaging platform. The client is an o
 | Safety numbers | Numeric fingerprint of both identity keys | libsignal |
 | Local at-rest | SQLCipher (AES-256) with a Keystore-wrapped passphrase | SQLCipher, Android Keystore |
 | Key wrapping on device | Android Keystore AES-256-GCM key (StrongBox when available) | Android Keystore |
+| Attachment content encryption | AES-256-GCM with a fresh 256-bit key, 12-byte IV, and 128-bit tag | Platform JCA/Conscrypt provider |
 | Padding | Length bucketing to 256 B multiples inside the plaintext | Valence (not cryptography) |
+
+Attachment ciphertext carries a SHA-256 digest in its encrypted `AttachmentRef`. The recipient verifies the digest before decryption and authenticates the complete file before publishing plaintext to a viewer or player. The attachment key and digest travel only inside the libsignal-protected message plaintext; the server stores and relays opaque ciphertext.
 
 For the pinned libsignal 0.109.3, PQXDH combines X25519 with `KYBER_1024` and derives handshake keys with HKDF-SHA-256. Session encryption combines the Double Ratchet with SPQR v1; libsignal derives message keys with HKDF-SHA-256, encrypts message bodies with AES-256-CBC, and authenticates them with HMAC-SHA-256. Sealed Sender v2 uses AES-256-GCM-SIV with a 16-byte authentication tag. This release also rejects Kyber1024 public keys with unreduced coefficients during encapsulation, applying the FIPS 203 §7.2 modulus check because Round-3 Kyber shares ML-KEM public-key encoding. Valence does not select or modify these parameters or validation rules. Re-verify them against the pinned source on every libsignal upgrade.
 
@@ -155,6 +158,7 @@ The server is restricted to the following operations on message traffic:
 | Stamp `serverSeq` and `serverTs` on enqueue | Learn or store the sender of a message |
 | Enforce TTL (default 30 days) and per-mailbox quotas | Retain delivered messages after confirm |
 | Rate-limit by recipient mailbox and IP address | Hold any private key or session secret |
+| Accept anonymous blob uploads, issue 256-bit capabilities, and return opaque ciphertext by capability | Associate a blob capability with a mailbox or message, require account credentials for blob access, or inspect attachment content |
 | Issue short-lived sender certificates to authenticated mailboxes | Record which mailbox sent to which |
 
 **Sealed Sender.** Every message is sealed, starting with the first. The envelope has two layers:
@@ -168,6 +172,8 @@ The server is restricted to the following operations on message traffic:
 
 
 **Anonymous sends.** Sending over the authenticated socket would identify the sender through its JWT, so sends never use it. A send is `POST /v1/messages/{to}` with the recipient's delivery key in `X-Delivery-Key`, over a connection carrying no account credential. The server compares the SHA-256 of the presented key with the stored hash in constant time. The recipient generates the delivery key, registers its hash, and gives the key to contacts in the invite link or QR code. On rotation, the client persists the candidate key and hash, then calls JWT-authenticated `PUT /v1/keys/delivery`. Only after the server returns `204` does it promote the new key locally and enqueue a dedicated encrypted control notice for each non-blocked contact. The notice carries the new 16-byte key and a monotonically increasing generation; the server sees only the opaque Sealed Sender envelope. The endpoint accepts protocol versions N and N-1, replaces the hash immediately with no grace window, and returns an empty `204`, including on a retry of the same update. It accepts only the canonical unpadded Base64URL encoding of a 32-byte SHA-256 hash. The raw delivery key is never sent to or stored by the server. A leaked delivery key lets third parties enqueue messages up to the quotas, but never read anything, and rotation invalidates it. Prekey fetches use the same mechanism.
+
+**Capability blob relay.** `POST /v1/blobs` accepts opaque ciphertext without a JWT, delivery key, or mailbox identifier and returns a random 256-bit `blobId`. `GET /v1/blobs/{blobId}` authorizes retrieval by possession of that capability alone. This avoids account-based correlation, but it does not make retrieval unlinkable to the server: the same `blobId` appears on upload and download, and request IP addresses and timing are observable by the server and potentially a passive network observer. Access logs must redact `/v1/blobs/*`; the server does not associate blob IDs with mailbox or message records.
 
 **Encrypted sender profiles and requests.** Non-control plaintext may carry a `senderProfile` with a sanitized display name and the sender's active 16-byte delivery key plus its positive generation. These values remain inside the Double Ratchet ciphertext and Sealed Sender envelope. A recipient who decrypts a first message from an unknown, non-blocked mailbox stages its verified identity, advanced wrapped session, consumed one-time prekeys, and decoded request in SQLCipher, but creates no conversation, visible message, unread count, or delivery receipt. Control messages from unknown senders are rejected and never staged. A profile without a valid return key, or a legacy message without a profile, remains on the invite-import path. Accepting a profiled request requires a consistent return key; accept transfers the staged session and message(s) into the contact timeline and queues receipts atomically. Decline removes request content but retains the pending session; Block removes both request and pending session and suppresses future delivery.
 
@@ -186,9 +192,10 @@ Rotation notices are accepted only after Sealed Sender certificate validation an
 | Sender timestamp, read/typing state, per-message delivery receipt | None (inside ciphertext; receipts and delivery-key rotation controls are encrypted plaintext payloads) |
 | Sender identity | None, from the first message onward (Sealed Sender) |
 | Who requested a prekey bundle | Not tied to an identity (delivery-key authorised); IP address visible at request time |
+| Blob ciphertext and `blobId` | Opaque ciphertext and a capability are visible; the same ID links upload and retrieval, with IP address and timing available for correlation |
 | Recipient mailbox ID | Visible, required for routing; pseudonymous and random |
 | Sender-certificate requests | Visible as authenticated requests by a mailbox; reveal that it is active, not whom it contacts |
-| Approximate message size | Visible; mitigated by padding buckets |
+| Approximate message size | Visible; mitigated by padding buckets. Blob ciphertext size is visible to the relay |
 | Server arrival time and IP address | Visible; IP is not persisted, arrival time is retained only until confirm |
 | Public key bundles and delivery key hash | Visible by design |
 
@@ -263,7 +270,7 @@ It contains no cryptography, no Android code, and no Ktor code. Wire DTOs are de
 |---|---|---|---|
 | `:core:model` | Domain entities (`Message`, `Contact`, `Conversation`, `MessageStatus`), value classes (`MailboxId`, `MessageId`), preferences and repository interfaces | Immutable data types, repository interfaces | Nothing; has zero Android dependencies |
 | `:core:common` | `DispatcherProvider`, `Clock`, `IdGenerator`, `AppResult<T>`, error taxonomy | Interfaces | Implementations |
-| `:core:crypto` | Key generation, Keystore wrapping, session establishment, message encryption, Sealed Sender, safety numbers | `KeyStore`, `SessionCipher`, `SealedSender`, `PreKeyProvider`, `SafetyNumberGenerator`, and the `SignalStateStore` port | libsignal and all of its types, raw key bytes, ratchet internals |
+| `:core:crypto` | Key generation, Keystore wrapping, session establishment, message encryption, Sealed Sender, attachment encryption, safety numbers | `KeyStore`, `SessionCipher`, `SealedSender`, `AttachmentCipher`, `PreKeyProvider`, `SafetyNumberGenerator`, and the `SignalStateStore` port | libsignal and all of its types, raw key bytes, ratchet internals |
 | `:core:database` | Room schema, DAOs, SQLCipher integration, migrations, type converters, singleton user preferences | `ValenceDatabase`, local-store facades, storage DTOs | Room entities and `@Dao` interfaces are `internal` and mapped at the boundary |
 | `:core:network` | HTTP client, WebSocket transport, reconnection, authenticated and anonymous request executors, mapping between `protocol` DTOs and domain types | HTTP API interfaces used by `:core:data` | OkHttp client types, retry policy, TLS pinning, `protocol` DTOs |
 | `:core:data` | Repository implementations binding crypto, database, and network; the adapter implementing `SignalStateStore` over the DAOs | `MessageRepository`, `ContactRepository`, `SessionRepository`, `PreferencesRepository`, `OwnInviteRepository` | Orchestration, inbound pipeline, outbox |
@@ -626,7 +633,9 @@ The endpoints that manage a mailbox's own keys live under `/v1/keys/`. `GET /v1/
 }
 ```
 
-`AttachmentRef` is provisional until the separate Attachments specification is completed (section 6).
+`AttachmentRef` carries `blobId`, the client-held attachment `key`, `contentType`, and `sizeBytes`, with optional sanitized `fileName`, `digest`, `durationMs`, and `waveform`. When present, `digest` is the canonical unpadded Base64URL SHA-256 digest of the complete ciphertext and decodes to 32 bytes. `sizeBytes` is in `0..26,214,400`; `durationMs` is in `0..86,400,000`; and `waveform` has at most 100 integer samples, each in `0..100`. These optional fields default to absent so legacy v1/v2 payloads decode. Audio duration and waveform remain inside the encrypted message plaintext. Attachment references and waveforms contribute to the existing 256-byte plaintext length buckets.
+
+The recipient verifies the ciphertext digest before decryption, then verifies the complete AES-GCM authentication tag before publishing the file. The file key, reference, filename, and content type are protected by the message's Double Ratchet and Sealed Sender layers; the server sees only the opaque blob and its capability.
 
 `senderProfile` is optional on non-control payloads and does not change `v = 2`. When present, `displayName` is at most 64 Unicode code points and excludes control characters. `deliveryKey` is canonical unpadded Base64URL for exactly 16 bytes; `deliveryKeyGeneration` is positive and is present if and only if `deliveryKey` is present. The profile is prohibited on controls. New clients include the sanitized local profile on outbound messages when available; older clients and senders without profiles continue to use invite import. Unknown fields remain ignorable. The encoded profile contributes to the same 256-byte UTF-8 length buckets as the rest of the payload.
 
@@ -1241,7 +1250,7 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 | Multi-device | Per-device sessions (Signal model) vs. single device | Single device in v1 (a fixed device id); schema keyed by `contact_id` extends to `(contact_id, device_id)` |
 | Group messaging | Pairwise fan-out vs. sender keys | Out of scope for v1; libsignal provides sender keys for a later version |
 | Inbox store | PostgreSQL vs. Redis Streams | **Decided: PostgreSQL 17.** PostgreSQL with HikariCP and Flyway serves as the durable store for mailboxes, keys, inboxes, and socket generations; Redis 8 Pub/Sub is only a cross-node notification optimization. |
-| Attachments | Encrypted blob store with client-held keys | Separate spec; the message plaintext carries only the blob reference and key |
+| Attachments | Encrypted blob store with client-held keys | **Decided for v1.1.5.** AES-256-GCM attachment ciphertext is relayed by capability without account credentials; the key and metadata are carried in the encrypted message. Blob IDs correlate upload and retrieval at the server, so this is not traffic-analysis-resistant. See 1.1, 1.6, 1.7, and 3.1. |
 | Registration abuse control | How to limit mass registration | Per-IP rate limits first. Proof-of-work can be added later because the challenge format can carry a puzzle. |
 | One-time prekey drain | A holder of a delivery key can exhaust a mailbox's one-time prekeys by fetching bundles repeatedly | Mitigated by a per-recipient limit on bundle fetches, 10 burst and one every 10 seconds (see 4.1), but not eliminated. The bundle degrades gracefully to the signed and Kyber prekeys when the one-time prekeys run out. |
 | Unknown frame types | Ignore vs. close the connection when a frame `type` is not recognised | The server answers an unknown or invalid client frame with an `error` frame (`INVALID_FRAME`). Fallback decoding of unknown server frames is implemented in `protocol/`; runtime WebSocket consumer wiring remains pending the `:core:network` transport. |
@@ -1530,3 +1539,10 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 - Consolidated foreground, worker, and optional `remoteMessaging` service socket ownership under one lease controller. The bounded worker waits for replay catch-up, flushes durable confirmations, drains outbound work and local notifications, and closes gracefully.
 - Added a 15-minute connected-network WorkManager sync, expedited network-recovery pulls, and offline reconnection pause. No push-vendor SDK or Google Play Services dependency is introduced.
 - Added the Security & Privacy toggle and localized service status/channel copy.
+
+## Appendix CN: Encrypted Attachments, Voice Memos, and Privacy-Preserving Metadata Stripping
+
+- Specified AES-256-GCM attachment encryption with a fresh 256-bit key, 12-byte IV, 128-bit tag, SHA-256 ciphertext digest verification, and whole-file authentication before plaintext publication.
+- Defined optional attachment digest, audio duration, and normalized waveform fields in `AttachmentRef`, preserving decoding of legacy v1/v2 payloads.
+- Specified metadata stripping before encryption, including image re-encoding with orientation preserved and sanitized filenames and audio containers.
+- Defined unauthenticated blob capability access and its actual privacy boundary: the server does not receive account credentials or mailbox associations, but identical upload/download blob IDs, IP addresses, and timing remain correlatable.

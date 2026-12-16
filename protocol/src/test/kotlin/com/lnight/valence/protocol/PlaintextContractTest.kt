@@ -1,5 +1,6 @@
 package com.lnight.valence.protocol
 
+import com.lnight.valence.protocol.plaintext.AttachmentRef
 import com.lnight.valence.protocol.plaintext.DeliveryKeyRotationControl
 import com.lnight.valence.protocol.plaintext.DeliveryReceiptControl
 import com.lnight.valence.protocol.plaintext.PlaintextCodec
@@ -129,6 +130,72 @@ class PlaintextContractTest {
     }
 
     @Test
+    fun `image document and audio attachment payloads match their fixtures`() {
+        val image = ContractAssertions.roundTrip("plaintext-attachment-image", PlaintextPayload.serializer())
+        val document = ContractAssertions.roundTrip("plaintext-attachment-document", PlaintextPayload.serializer())
+        val audio = ContractAssertions.roundTrip("plaintext-attachment-audio", PlaintextPayload.serializer())
+
+        assertEquals(
+            AttachmentRef(
+                "blob_image_01",
+                "fixture-key-not-secret",
+                "image/jpeg",
+                1_024,
+                "photo.jpg",
+                VALID_DIGEST,
+            ),
+            image.attachments.single(),
+        )
+        assertEquals(
+            AttachmentRef(
+                "blob_document_01",
+                "fixture-key-not-secret",
+                "application/pdf",
+                2_048,
+                "report.pdf",
+                VALID_DIGEST,
+            ),
+            document.attachments.single(),
+        )
+        assertEquals(
+            AttachmentRef(
+                "blob_audio_01",
+                "fixture-key-not-secret",
+                "audio/ogg",
+                4_096,
+                "voice.ogg",
+                VALID_DIGEST,
+                2_500,
+                listOf(0, 20, 55, 100, 65, 30, 5),
+            ),
+            audio.attachments.single(),
+        )
+
+        listOf(image, document, audio).forEach { payload ->
+            assertEquals(0, PlaintextCodec.encode(payload).size % 256)
+        }
+    }
+
+    @Test
+    fun `padded attachment fixtures decode at their bucket sizes`() {
+        listOf(
+            "plaintext-attachment-image-padded-256" to 256,
+            "plaintext-attachment-document-padded-256" to 256,
+            "plaintext-attachment-audio-padded-512" to 512,
+        ).forEach { (fixture, expectedBytes) ->
+            val text = GoldenFixtures.read(fixture).trimEnd()
+            assertEquals(expectedBytes, text.encodeToByteArray().size)
+
+            val payload = ContractAssertions.roundTrip(fixture, PlaintextPayload.serializer())
+            val decoded = PlaintextCodec.decode(text.encodeToByteArray())
+
+            assertEquals(payload.attachments, decoded.attachments)
+            assertNull(decoded.padding)
+            assertEquals(expectedBytes, PlaintextCodec.encode(payload).size)
+        }
+    }
+
+    @Test
     fun `unknown control fields are ignored`() {
         val json =
             """
@@ -138,5 +205,9 @@ class PlaintextContractTest {
         val decoded = PlaintextCodec.decode(json.encodeToByteArray())
 
         assertEquals(DeliveryReceiptControl(listOf("msg_1")), decoded.control)
+    }
+
+    private companion object {
+        const val VALID_DIGEST = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
     }
 }

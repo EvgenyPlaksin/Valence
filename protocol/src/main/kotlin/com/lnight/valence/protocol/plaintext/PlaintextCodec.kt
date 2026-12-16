@@ -13,6 +13,12 @@ object PlaintextCodec {
     private const val MAX_DISPLAY_NAME_CODE_POINTS = 64
     private const val MAX_RECEIPT_MESSAGE_IDS = 100
     private const val MAX_RECEIPT_MESSAGE_ID_LENGTH = 128
+    private const val SHA256_DIGEST_BYTES = 32
+    private const val SHA256_DIGEST_BASE64_LENGTH = 43
+    private const val MAX_ATTACHMENT_SIZE_BYTES = 26_214_400L
+    private const val MAX_ATTACHMENT_DURATION_MILLIS = 86_400_000L
+    private const val MAX_WAVEFORM_SAMPLES = 100
+    private const val MAX_WAVEFORM_SAMPLE_VALUE = 100
     private val validKinds = setOf("text", "attachment", "system", "control")
 
     fun encode(payload: PlaintextPayload): ByteArray {
@@ -63,9 +69,22 @@ object PlaintextCodec {
                 control != null -> "Non-control payload cannot have control data"
                 conversationId.isNullOrBlank() -> "Blank conversationId"
                 senderProfile?.isValid() == false -> "Invalid sender profile"
+                attachments.any { !it.isValid() } -> "Invalid attachment reference"
                 else -> null
             }
         }
+
+    private fun AttachmentRef.isValid(): Boolean =
+        sizeBytes in 0L..MAX_ATTACHMENT_SIZE_BYTES &&
+            (digest == null || digest.isCanonicalSha256Digest()) &&
+            (durationMs == null || durationMs in 0L..MAX_ATTACHMENT_DURATION_MILLIS) &&
+            (
+                waveform == null ||
+                    (
+                        waveform.size <= MAX_WAVEFORM_SAMPLES &&
+                            waveform.all { it in 0..MAX_WAVEFORM_SAMPLE_VALUE }
+                    )
+            )
 
     private fun PlaintextPayload.controlValidationReason(): String? =
         when {
@@ -125,6 +144,17 @@ object PlaintextCodec {
         return try {
             val decoded = Base64.getUrlDecoder().decode(this)
             decoded.size == DELIVERY_KEY_BYTES &&
+                Base64.getUrlEncoder().withoutPadding().encodeToString(decoded) == this
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+    }
+
+    private fun String.isCanonicalSha256Digest(): Boolean {
+        if (length != SHA256_DIGEST_BASE64_LENGTH) return false
+        return try {
+            val decoded = Base64.getUrlDecoder().decode(this)
+            decoded.size == SHA256_DIGEST_BYTES &&
                 Base64.getUrlEncoder().withoutPadding().encodeToString(decoded) == this
         } catch (_: IllegalArgumentException) {
             false
