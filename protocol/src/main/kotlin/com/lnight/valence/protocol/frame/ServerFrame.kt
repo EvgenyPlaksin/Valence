@@ -24,6 +24,12 @@ data class MessageDeliverFrame(
 ) : ServerFrame
 
 @Serializable
+@SerialName("sync.caught_up")
+data class SyncCaughtUpFrame(
+    val v: Int = ProtocolVersion.CURRENT,
+) : ServerFrame
+
+@Serializable
 @SerialName("error")
 data class ErrorFrame(
     val v: Int = ProtocolVersion.CURRENT,

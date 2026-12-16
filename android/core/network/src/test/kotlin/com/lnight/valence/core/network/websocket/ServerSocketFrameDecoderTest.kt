@@ -37,4 +37,18 @@ class ServerSocketFrameDecoderTest {
             ),
         )
     }
+
+    @Test
+    fun `sync caught up frames are ignored for supported versions`() {
+        listOf(1, 2).forEach { version ->
+            assertEquals(
+                FrameDecodeResult.Decoded(null),
+                decoder.decode("""{"type":"sync.caught_up","v":$version}"""),
+            )
+        }
+        assertEquals(
+            FrameDecodeResult.Invalid,
+            decoder.decode("""{"type":"sync.caught_up","v":3}"""),
+        )
+    }
 }

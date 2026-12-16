@@ -7,6 +7,7 @@ import com.lnight.valence.protocol.frame.ErrorFrame
 import com.lnight.valence.protocol.frame.MessageDeliverFrame
 import com.lnight.valence.protocol.frame.ServerFrame
 import com.lnight.valence.protocol.frame.ServerFrameSerializer
+import com.lnight.valence.protocol.frame.SyncCaughtUpFrame
 import com.lnight.valence.protocol.frame.SyncResumeFrame
 import kotlinx.serialization.SerializationException
 import kotlin.test.Test
@@ -28,6 +29,16 @@ class FrameContractTest {
 
         assertEquals(ErrorCode.RATE_LIMITED, frame.code)
         assertEquals(2_000L, frame.retryAfterMs)
+    }
+
+    @Test
+    fun `sync caught up frame matches its fixture`() {
+        val frame =
+            assertIs<SyncCaughtUpFrame>(
+                ContractAssertions.roundTrip("sync-caught-up", ServerFrame.serializer()),
+            )
+
+        assertEquals(2, frame.v)
     }
 
     @Test

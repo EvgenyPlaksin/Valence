@@ -5,6 +5,7 @@ import com.lnight.valence.protocol.ProtocolVersion
 import com.lnight.valence.protocol.frame.ErrorFrame
 import com.lnight.valence.protocol.frame.MessageDeliverFrame
 import com.lnight.valence.protocol.frame.ServerFrame
+import com.lnight.valence.protocol.frame.SyncCaughtUpFrame
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -37,7 +38,7 @@ internal class ServerSocketFrameDecoder {
         val type =
             (objectValue["type"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
                 ?: return FrameDecodeResult.Invalid
-        if (type != "message.deliver" && type != "error") {
+        if (type != "message.deliver" && type != "error" && type != "sync.caught_up") {
             return try {
                 ProtocolJson.decodeServerFrame(text)
                 FrameDecodeResult.Decoded(null)
@@ -59,6 +60,10 @@ internal class ServerSocketFrameDecoder {
                             retryAfterMillis = frame.retryAfterMs?.takeIf { it >= 0 },
                         ),
                     )
+                }
+
+                is SyncCaughtUpFrame -> {
+                    FrameDecodeResult.Decoded(null)
                 }
 
                 is ServerFrame.Unknown -> {
