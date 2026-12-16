@@ -43,7 +43,7 @@ Valence does not claim traffic-analysis resistance against a global passive adve
 | `loadtest/` | Opt-in multi-instance load and soak harness |
 | `docs/` | Architecture specification, operations runbook, and project documentation |
 
-The Android client uses Kotlin, Jetpack Compose with Material 3 Expressive, Dagger Hilt, Room, and SQLCipher. The backend uses Kotlin and Ktor, PostgreSQL 17 for durable state, and Redis 8 Pub/Sub for cross-instance notifications. The client and server use libsignal 0.108.7 through their designated crypto boundaries.
+The Android client uses Kotlin, Jetpack Compose with Material 3 Expressive, Dagger Hilt, Room, and SQLCipher. The backend uses Kotlin and Ktor, PostgreSQL 17 for durable state, and Redis 8 Pub/Sub for cross-instance notifications. The client and server use libsignal 0.109.3 through their designated crypto boundaries.
 
 ## Getting started
 
@@ -142,4 +142,4 @@ These are roadmap items, not capabilities promised by the current implementation
 
 ## License
 
-Valence is licensed under **AGPL-3.0**; see the root [`LICENSE`](LICENSE). libsignal 0.108.7 is also AGPL-3.0. Third-party notices are available in the app's license screen and [Architecture §5](docs/ARCHITECTURE.md#5-cross-cutting-concerns).
+Valence is licensed under **AGPL-3.0**; see the root [`LICENSE`](LICENSE). libsignal 0.109.3 is also AGPL-3.0. Third-party notices are available in the app's license screen and [Architecture §5](docs/ARCHITECTURE.md#5-cross-cutting-concerns).
