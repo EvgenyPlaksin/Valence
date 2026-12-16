@@ -17,6 +17,7 @@ import androidx.room.TypeConverters
         ConversationEntity::class,
         MessageEntity::class,
         OutboxEntity::class,
+        NotificationOutboxEntity::class,
         ControlOutboxEntity::class,
         SyncCursorEntity::class,
         InboundDispositionEntity::class,
@@ -27,7 +28,7 @@ import androidx.room.TypeConverters
         AccountStateEntity::class,
         UserPreferencesEntity::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = true,
 )
 @TypeConverters(
@@ -47,6 +48,8 @@ internal abstract class RoomValenceDatabase : RoomDatabase() {
     abstract fun messageDao(): MessageDao
 
     abstract fun outboxDao(): OutboxDao
+
+    abstract fun notificationOutboxDao(): NotificationOutboxDao
 
     abstract fun controlOutboxDao(): ControlOutboxDao
 

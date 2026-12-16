@@ -104,6 +104,7 @@ object ValenceDatabaseFactory {
                                 MIGRATION_8_9,
                                 MIGRATION_9_10,
                                 MIGRATION_10_11,
+                                MIGRATION_11_12,
                             ).addCallback(singletonConstraintCallback())
                             .build()
                     roomDatabase.openHelper.writableDatabase
@@ -189,8 +190,8 @@ object ValenceDatabaseFactory {
             """
             INSERT INTO user_preferences (
                 id, nickname, dynamic_color, accent_key, theme_mode,
-                app_lock_enabled, app_lock_timeout_minutes
-            ) VALUES (1, NULL, 1, 'electric', 'system', 0, 0)
+                app_lock_enabled, app_lock_timeout_minutes, notification_content_mode
+            ) VALUES (1, NULL, 1, 'electric', 'system', 0, 0, 'hidden')
             """.trimIndent(),
         )
     }

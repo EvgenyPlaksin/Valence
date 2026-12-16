@@ -841,7 +841,7 @@ class ChatListVisualSnapshotTest {
                 senderMailboxId = MailboxId("mbx_cccccccccccccccccccccccc"),
                 displayName = null,
                 preview = "Hello, would you like to chat?",
-                receivedAtMillis = todayAt(11, 2, -2),
+                receivedAtMillis = fixedAt(12, 11, 2),
                 messageCount = 1,
                 messages =
                     listOf(
@@ -849,15 +849,15 @@ class ChatListVisualSnapshotTest {
                             messageId = "unknown-message",
                             body = "Hello, would you like to chat?",
                             kind = MessageKind.Text,
-                            sentAtMillis = todayAt(11, 2, -2),
-                            receivedAtMillis = todayAt(11, 2, -2),
+                            sentAtMillis = fixedAt(12, 11, 2),
+                            receivedAtMillis = fixedAt(12, 11, 2),
                         ),
                     ),
             ),
             middleLinkRequest().copy(
                 senderMailboxId = MailboxId("mbx_eeeeeeeeeeeeeeeeeeeeeeeeee"),
                 displayName = "Morgan",
-                receivedAtMillis = todayAt(9, 17, -3),
+                receivedAtMillis = fixedAt(11, 9, 17),
             ),
         )
     }
@@ -874,6 +874,18 @@ class ChatListVisualSnapshotTest {
                 set(Calendar.HOUR_OF_DAY, hour)
                 set(Calendar.MINUTE, minute)
                 set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+
+    private fun fixedAt(
+        day: Int,
+        hour: Int,
+        minute: Int,
+    ): Long =
+        Calendar
+            .getInstance()
+            .apply {
+                set(2020, Calendar.DECEMBER, day, hour, minute, 0)
                 set(Calendar.MILLISECOND, 0)
             }.timeInMillis
 
