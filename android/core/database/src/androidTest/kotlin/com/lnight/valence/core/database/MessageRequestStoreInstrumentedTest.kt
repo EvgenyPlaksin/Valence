@@ -73,6 +73,13 @@ class MessageRequestStoreInstrumentedTest {
                 assertNotNull(database.messageDao().getMessage("message-1"))
                 assertEquals(CONTACT_ID, database.controlOutboxDao().get("receipt-1")?.contactId)
                 assertEquals(1, database.conversationDao().getConversation(CONVERSATION_ID)?.unreadCount)
+                assertTrue(
+                    database
+                        .notificationOutboxDao()
+                        .observePending()
+                        .first()
+                        .isEmpty(),
+                )
             } finally {
                 database.close()
             }

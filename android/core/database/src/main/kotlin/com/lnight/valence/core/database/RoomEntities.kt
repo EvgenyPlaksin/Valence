@@ -16,6 +16,8 @@ internal data class UserPreferencesEntity(
     @ColumnInfo(name = "theme_mode", defaultValue = "'system'") val themeMode: String = "system",
     @ColumnInfo(name = "app_lock_enabled", defaultValue = "0") val appLockEnabled: Boolean = false,
     @ColumnInfo(name = "app_lock_timeout_minutes", defaultValue = "0") val appLockTimeoutMinutes: Int = 0,
+    @ColumnInfo(name = "notification_content_mode", defaultValue = "'hidden'")
+    val notificationContentMode: String = "hidden",
 )
 
 @Entity(tableName = "identity_key")
@@ -201,6 +203,23 @@ internal data class OutboxEntity(
     val state: Int = 0,
     @ColumnInfo(name = "expires_at") val expiresAtMillis: Long,
     @ColumnInfo(name = "last_error") val lastErrorCode: Int?,
+)
+
+@Entity(
+    tableName = "notification_outbox",
+    indices = [Index(value = ["queued_at"], name = "idx_notification_outbox_queued_at")],
+    foreignKeys = [
+        ForeignKey(
+            entity = MessageEntity::class,
+            parentColumns = ["message_id"],
+            childColumns = ["message_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+internal data class NotificationOutboxEntity(
+    @PrimaryKey @ColumnInfo(name = "message_id") val messageId: String,
+    @ColumnInfo(name = "queued_at") val queuedAtMillis: Long,
 )
 
 @Entity(

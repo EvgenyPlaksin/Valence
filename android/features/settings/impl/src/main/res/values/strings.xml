@@ -38,6 +38,12 @@
     <string name="settings_security_title">Security &amp; Privacy</string>
     <string name="settings_app_lock">App Lock &amp; Biometrics</string>
     <string name="settings_app_lock_description">Require unlock to open Valence</string>
+    <string name="settings_notification_content_title">Notification Content / Privacy</string>
+    <string name="settings_notification_content_description">Choose how much detail appears in notifications while your device is unlocked.</string>
+    <string name="settings_notification_hide_details">Hide details</string>
+    <string name="settings_notification_show_content">Show sender &amp; message</string>
+    <string name="settings_notifications_disabled_hint">Notifications are disabled in Android settings.</string>
+    <string name="settings_open_notification_settings">Open notification settings</string>
     <string name="settings_app_lock_requires_screen_lock">Set a device screen lock before enabling App Lock.</string>
     <string name="settings_timeout_immediately">Immediately</string>
     <string name="settings_timeout_one_minute">1 min</string>
