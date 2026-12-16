@@ -2,6 +2,7 @@ package com.lnight.valence.features.settings.impl.presentation
 
 import com.lnight.valence.core.model.AccentKey
 import com.lnight.valence.core.model.MailboxId
+import com.lnight.valence.core.model.NotificationContentMode
 import com.lnight.valence.core.model.ThemeMode
 
 sealed interface SettingsUiAction {
@@ -31,6 +32,10 @@ sealed interface SettingsUiAction {
 
     data class SetAppLockTimeout(
         val timeoutMinutes: Int,
+    ) : SettingsUiAction
+
+    data class SelectNotificationContentMode(
+        val mode: NotificationContentMode,
     ) : SettingsUiAction
 
     data object ShowRotateConfirmation : SettingsUiAction

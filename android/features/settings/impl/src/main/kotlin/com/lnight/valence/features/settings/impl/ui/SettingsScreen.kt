@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import com.lnight.valence.core.model.AccentKey
 import com.lnight.valence.core.model.AppPreferences
 import com.lnight.valence.core.model.MailboxId
+import com.lnight.valence.core.model.NotificationContentMode
 import com.lnight.valence.core.model.ThemeMode
 import com.lnight.valence.core.uitheme.ValenceAccent
 import com.lnight.valence.core.uitheme.components.ValenceSnackbarHost
@@ -92,6 +93,8 @@ fun SettingsScreen(
     onCopyInvite: (String) -> Unit,
     onShareInvite: (String) -> Unit,
     modifier: Modifier = Modifier,
+    notificationsEnabled: Boolean = true,
+    onOpenNotificationSettings: () -> Unit = {},
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -108,6 +111,8 @@ fun SettingsScreen(
             onCopyMailboxId = onCopyMailboxId,
             onCopyInvite = onCopyInvite,
             onShareInvite = onShareInvite,
+            notificationsEnabled = notificationsEnabled,
+            onOpenNotificationSettings = onOpenNotificationSettings,
         )
     }
     SettingsOverlays(state, onAction)
@@ -124,6 +129,8 @@ private fun SettingsPage(
     onCopyMailboxId: (String) -> Unit,
     onCopyInvite: (String) -> Unit,
     onShareInvite: (String) -> Unit,
+    notificationsEnabled: Boolean,
+    onOpenNotificationSettings: () -> Unit,
 ) {
     Column(modifier) {
         SettingsHeader(onBack)
@@ -141,7 +148,7 @@ private fun SettingsPage(
                 onShareInvite = onShareInvite,
             )
             AppearanceCard(state.preferences, onAction)
-            SecurityCard(state, onAction)
+            SecurityCard(state, onAction, notificationsEnabled, onOpenNotificationSettings)
             AboutCard(onClick = { onAction(SettingsUiAction.ShowAbout) })
             VersionFooter(versionName, versionCode)
             Spacer(Modifier.height(18.dp))
@@ -581,14 +588,110 @@ private fun AccentKey.seedHex(): String =
 private fun SecurityCard(
     state: SettingsUiState,
     onAction: (SettingsUiAction) -> Unit,
+    notificationsEnabled: Boolean,
+    onOpenNotificationSettings: () -> Unit,
 ) {
     SettingsCard {
         SectionTitle(SettingsGlyphKind.Security, stringResource(R.string.settings_security_title))
         AppLockSettings(state.preferences, onAction)
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        NotificationContentSettings(
+            mode = state.preferences.notificationContentMode,
+            notificationsEnabled = notificationsEnabled,
+            onSelect = { onAction(SettingsUiAction.SelectNotificationContentMode(it)) },
+            onOpenNotificationSettings = onOpenNotificationSettings,
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         DeliveryKeySettings(state.isRotating, onAction)
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         EncryptionStatus()
+    }
+}
+
+@Composable
+private fun NotificationContentSettings(
+    mode: NotificationContentMode,
+    notificationsEnabled: Boolean,
+    onSelect: (NotificationContentMode) -> Unit,
+    onOpenNotificationSettings: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.settings_notification_content_title), style = MaterialTheme.typography.titleSmall)
+        Text(
+            stringResource(R.string.settings_notification_content_description),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        NotificationContentModeSelector(mode, onSelect)
+        if (!notificationsEnabled) {
+            NotificationSettingsDisabledHint(onOpenNotificationSettings)
+        }
+    }
+}
+
+@Composable
+private fun NotificationContentModeSelector(
+    mode: NotificationContentMode,
+    onSelect: (NotificationContentMode) -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        NotificationContentMode.entries.forEach { option ->
+            val label =
+                stringResource(
+                    if (option == NotificationContentMode.HIDDEN_CONTENT) {
+                        R.string.settings_notification_hide_details
+                    } else {
+                        R.string.settings_notification_show_content
+                    },
+                )
+            Surface(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .clip(CircleShape)
+                        .clickable { onSelect(option) }
+                        .semantics {
+                            contentDescription = label
+                            this.selected = option == mode
+                            role = Role.RadioButton
+                        },
+                color =
+                    if (option == mode) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        Color.Transparent
+                    },
+                shape = CircleShape,
+            ) {
+                Text(
+                    text = label,
+                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationSettingsDisabledHint(onOpenNotificationSettings: () -> Unit) {
+    Text(
+        stringResource(R.string.settings_notifications_disabled_hint),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall,
+    )
+    TextButton(onClick = onOpenNotificationSettings) {
+        Text(stringResource(R.string.settings_open_notification_settings))
     }
 }
 

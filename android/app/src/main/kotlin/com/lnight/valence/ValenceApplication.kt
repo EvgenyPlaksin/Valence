@@ -5,6 +5,7 @@ import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.lnight.valence.core.model.repository.InboundConnectionController
 import com.lnight.valence.core.model.repository.OutboundWorkScheduler
+import com.lnight.valence.notifications.LocalNotificationCoordinator
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 
@@ -21,6 +22,9 @@ class ValenceApplication :
     @Inject
     lateinit var inboundConnectionController: InboundConnectionController
 
+    @Inject
+    lateinit var localNotificationCoordinator: LocalNotificationCoordinator
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
 
@@ -28,5 +32,6 @@ class ValenceApplication :
         super.onCreate()
         outboundWorkScheduler.scheduleNow()
         inboundConnectionController.start()
+        localNotificationCoordinator.start()
     }
 }

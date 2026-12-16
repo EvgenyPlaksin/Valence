@@ -572,6 +572,13 @@ class ValenceDatabaseInstrumentedTest {
 
                 val result = db.messageStore.commitInbound(commit)
                 assertTrue(result is InboundCommitResult.Committed)
+                assertEquals(
+                    listOf(MessageId("msg-1")),
+                    db.notificationStore
+                        .observePending()
+                        .first()
+                        .map { it.messageId },
+                )
                 assertNull(db.keyStore.getOneTimePreKey(10))
                 assertNull(db.keyStore.getKyberPreKey(98))
                 assertNotNull(db.keyStore.getKyberPreKey(99))
@@ -606,6 +613,13 @@ class ValenceDatabaseInstrumentedTest {
                         ),
                     )
                 assertTrue(duplicateResult is InboundCommitResult.Committed)
+                assertEquals(
+                    1,
+                    db.notificationStore
+                        .observePending()
+                        .first()
+                        .size,
+                )
                 assertNull(db.keyStore.getOneTimePreKey(11))
                 assertNotNull(db.keyStore.getKyberPreKey(99))
                 assertArrayEquals(
@@ -647,6 +661,13 @@ class ValenceDatabaseInstrumentedTest {
                         .first()
                         .size,
                 )
+                assertEquals(
+                    2,
+                    db.notificationStore
+                        .observePending()
+                        .first()
+                        .size,
+                )
 
                 val duplicate =
                     db.messageStore.commitInbound(
@@ -659,6 +680,13 @@ class ValenceDatabaseInstrumentedTest {
                     )
                 assertEquals(InboundDisposition.Duplicate, (duplicate as InboundCommitResult.Committed).disposition)
                 assertEquals(2, db.outboxStore.dueControlItems(2_600L).size)
+                assertEquals(
+                    2,
+                    db.notificationStore
+                        .observePending()
+                        .first()
+                        .size,
+                )
             } finally {
                 db.close()
             }
@@ -689,6 +717,12 @@ class ValenceDatabaseInstrumentedTest {
                         .isEmpty(),
                 )
                 assertTrue(db.outboxStore.dueControlItems(1_250L).isEmpty())
+                assertTrue(
+                    db.notificationStore
+                        .observePending()
+                        .first()
+                        .isEmpty(),
+                )
             } finally {
                 db.close()
             }
@@ -731,6 +765,13 @@ class ValenceDatabaseInstrumentedTest {
                 )
                 assertEquals(1, db.outboxStore.dueControlItems(5_250L).size)
                 assertTrue(db.inboundStore.quarantinedForMailbox("mb1").isEmpty())
+                assertEquals(
+                    1,
+                    db.notificationStore
+                        .observePending()
+                        .first()
+                        .size,
+                )
             } finally {
                 db.close()
             }
@@ -774,6 +815,12 @@ class ValenceDatabaseInstrumentedTest {
                 assertEquals(MessageStatus.Read, db.messageStore.getMessage(read.id)?.status)
                 assertEquals(MessageStatus.Pending, db.messageStore.getMessage(pending.id)?.status)
                 assertEquals(MessageStatus.Failed, db.messageStore.getMessage(failed.id)?.status)
+                assertTrue(
+                    db.notificationStore
+                        .observePending()
+                        .first()
+                        .isEmpty(),
+                )
                 assertEquals(
                     4,
                     db.messageStore
@@ -1774,6 +1821,12 @@ class ValenceDatabaseInstrumentedTest {
                     ),
                 )
                 roomDb.conversationDao().updateSummary("conv1", "m-inbound-read", 1000L, 1)
+                roomDb.notificationOutboxDao().insert(
+                    NotificationOutboxEntity(
+                        messageId = "m-inbound-read",
+                        queuedAtMillis = 1000L,
+                    ),
+                )
 
                 assertTrue(db.messageStore.markConversationRead(ConversationId("conv1")))
 
@@ -1785,6 +1838,12 @@ class ValenceDatabaseInstrumentedTest {
                         ?.unreadCount,
                 )
                 assertEquals(MessageStatus.Read.ordinal, roomDb.messageDao().getMessage("m-inbound-read")?.status)
+                assertTrue(
+                    db.notificationStore
+                        .observePending()
+                        .first()
+                        .isEmpty(),
+                )
             } finally {
                 db.close()
             }

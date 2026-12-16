@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1.30 |
+| **Status** | Draft v1.31 |
 | **Scope** | System contracts, module boundaries, data design, concurrency model |
 | **Out of scope** | Application code, UI design, push-notification vendor integration |
 | **Audience** | Maintainers, security reviewers, contributors |
@@ -839,6 +839,13 @@ CREATE TABLE outbox (
 
 CREATE INDEX idx_outbox_due ON outbox (state, next_attempt_at);
 
+CREATE TABLE notification_outbox (
+    message_id TEXT PRIMARY KEY REFERENCES message(message_id) ON DELETE CASCADE,
+    queued_at  INTEGER NOT NULL
+);
+
+CREATE INDEX idx_notification_outbox_queued_at ON notification_outbox (queued_at);
+
 CREATE TABLE control_outbox (
     control_id         TEXT PRIMARY KEY,
     contact_id         TEXT NOT NULL REFERENCES contact(contact_id) ON DELETE CASCADE,
@@ -951,7 +958,11 @@ Schema version 9 adds `contact.favorite` with default `0`; migration `8 → 9` p
 Schema version 10 adds delivery-key generation state and a dedicated `control_outbox`. The rotation generation is distinct from `delivery_key_revision`, which remains a local compare-and-set counter. `control_outbox` is keyed by `control_id`, references `contact` with `ON DELETE CASCADE`, and is independent of conversations and visible messages. Its `(contact_id, control_kind, generation)` unique index makes fan-out idempotent. `payload_blob` is cleared in the same transaction that stores `envelope_blob` and the advanced Signal session; retries then send the exact envelope bytes. `state` is `0 = READY`, `1 = PAUSED_DELIVERY_KEY`, or `2 = PAUSED_IDENTITY_CHANGED`; rows expire after 30 days. Control inbound dispositions are appended after existing stored values without renumbering them. Deleting a conversation does not affect control delivery; deleting a contact removes its control rows. Delivery-receipt rows use a per-contact generation and are batched before sealing without adding a Room migration.
 Schema version 11 makes `contact.delivery_key` nullable for legacy and request-imported contacts, and adds bounded `message_request` plus `pending_sender_session` storage. Migration `10 → 11` preserves existing contacts, sessions, conversations, messages, and outboxes while rebuilding the contact table, then creates request/session expiry indexes. The request row retains the complete decoded payload, original envelope, verified mailbox, sanitized preview metadata, and optional return-key profile. Pending sessions use the existing wrapped Signal record format and are mailbox-keyed until acceptance. Request content expires after 30 days; decline keeps the pending session for future decryption, while block deletes it.
 
-Opening a conversation and receiving an inbound message while it is visible clears `conversation.unread_count` and changes local inbound message statuses to `READ` in one Room transaction. This is local state and does not depend on network availability.
+Schema version 12 adds `notification_content_mode` to `user_preferences`, defaulting to `hidden`, and a durable `notification_outbox` keyed by message ID. Migration `11 → 12` preserves all existing state and creates an empty notification queue. The inbound commit inserts a queue row atomically with a newly stored, non-control, non-system message from a non-blocked accepted contact. Controls, duplicates, blocked messages, and staged Message Requests do not create rows. The app drains and coalesces pending rows per conversation, then removes them after posting or suppressing the notification; reading or foregrounding the conversation removes pending rows and cancels its stable local notification.
+
+Local notifications are generated on the device from Room data. `HIDDEN_CONTENT` is the default and displays only generic copy. The explicit `FULL_CONTENT` setting may show the contact display name and message text while unlocked; both modes use a generic Android public notification version for lock-screen presentation. A notification is suppressed for a conversation whose `muted_until` is greater than the current clock time, the currently visible foreground conversation, or when Android notification delivery is unavailable. Suppression never changes message persistence or unread counts. Opening a conversation marks its inbound messages read and clears its pending notifications locally. This release adds no push vendor SDK or background wake-up contract.
+
+Opening a conversation and receiving an inbound message while it is visible clears `conversation.unread_count`, changes local inbound message statuses to `READ`, and clears its pending notification outbox rows in one Room transaction. This is local state and does not depend on network availability.
 
 `direction`: `0 = INBOUND`, `1 = OUTBOUND`.
 `status`: `0 = PENDING`, `1 = SENT` (server accepted), `2 = DELIVERED`, `3 = READ`, `4 = FAILED`.
@@ -1144,7 +1155,8 @@ Session establishment uses the same operation-scoped snapshot rule. It commits t
 | Duplicates | Idempotent insert on `message_id`; unique index on `server_seq` (inbound rows only); replayed envelopes are rejected by the ratchet |
 | Sender certificate | Refreshed when fewer than 6 hours remain; a send uses the cached certificate and does not block on a refresh while it is still valid |
 | Process death | All durable state is in Room; the pipeline is reconstructible from the cursor and outbox. A WorkManager one-time worker requires `NetworkType.CONNECTED`, carries no keys or message bodies in WorkData, and invokes the same singleton drain coordinator as foreground triggers |
-| Foreground/background | Socket maintained while foreground; FCM data message wakes a short-lived `ForegroundService` or expedited WorkManager task in background |
+| Local notifications | Room-backed notification outbox is drained on-device; notifications are suppressed for active conversations, active mutes, or disabled OS notifications |
+| Background wake-up | Deferred to a separate design; this version does not add FCM, another push vendor, or a new wire contract |
 | Structured concurrency | The pipeline lives in an application-scoped `CoroutineScope(SupervisorJob() + dispatchers.default)` provided by Hilt; child failures are isolated and reported to a `CoroutineExceptionHandler` |
 | Cancellation | Cryptographic and Room operations are cancellation-safe because they are single transactions |
 
@@ -1168,6 +1180,7 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 - `:core:crypto` integration tests run two in-memory parties through the full flow: registration bundle, session establishment, sealed round trip, out-of-order delivery, replay rejection, and identity change. Cryptographic correctness itself is libsignal's responsibility and is covered by its own test suite. Valence's tests verify that it is wired correctly.
 - `:core:data` tests use store fakes to verify operation-scoped state loading, explicit unknown-contact and identity-change failures, atomic session/envelope commits, one-call sealing, exact-envelope retries, delivery-key revision races, and expiry handling. `:core:network` MockWebServer tests verify anonymous send status mapping, TTL and size limits, raw-version validation, and absence of `Authorization`. Room migrations and transactions are covered by migration-helper and database tests, including `4 → 5`, lazy conversation uniqueness, and outbox state transitions.
 - Delivery-receipt tests verify atomic enqueue with inbound commit, 250 ms batching and the 100-ID limit, loop prevention for controls, blocked-contact exclusion, quarantine replay eligibility, atomic `SENT` to `DELIVERED` promotion, non-regression of other statuses, and a two-party message/receipt round trip.
+- Local-notification tests verify Room `11 → 12` migration, atomic outbox insertion and control/duplicate/blocked/request exclusion, mute timestamp expiry, full-content versus hidden rendering, generic lock-screen content, per-conversation coalescing, foreground/read cancellation, permission-denial resilience, and navigation through the App Lock gate. Light and dark Roborazzi snapshots cover the Security & Privacy notification setting.
 - Message-request tests verify sender-profile validation and legacy fallback, unknown-control rejection, atomic request/session/prekey/cursor staging, nullable delivery-key migration, acceptance with atomic timeline and receipt creation, decline retention of pending session state, and block cleanup. Compose tests and Roborazzi light/dark snapshots cover request list/detail privacy copy and actions.
 - Contacts directory tests cover blocked-contact exclusion, favorite state without conversations, alphabetic and `#` grouping, diacritic-normalized search, and fast-scroll index behavior. Room `8 → 9` migration tests preserve favorite defaults, while message deletion tests verify outbox cascade, conversation summary recalculation, unread decrement for inbound rows, and preservation of Signal sessions and sync cursor.
 - Server tests run fast in-memory unit tests with `testApplication` and store fakes via `:server:test`. A dedicated `:server:integrationTest` task runs PostgreSQL 17 and Redis 8.12 integration tests using Testcontainers, including two-instance delivery, stale-confirm fencing, Redis-unavailable polling, reconnect catch-up, and purge-lock contention.
@@ -1216,6 +1229,7 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 | One-time prekey drain | A holder of a delivery key can exhaust a mailbox's one-time prekeys by fetching bundles repeatedly | Mitigated by a per-recipient limit on bundle fetches, 10 burst and one every 10 seconds (see 4.1), but not eliminated. The bundle degrades gracefully to the signed and Kyber prekeys when the one-time prekeys run out. |
 | Unknown frame types | Ignore vs. close the connection when a frame `type` is not recognised | The server answers an unknown or invalid client frame with an `error` frame (`INVALID_FRAME`). Fallback decoding of unknown server frames is implemented in `protocol/`; runtime WebSocket consumer wiring remains pending the `:core:network` transport. |
 | Plaintext structure location | `protocol/` vs. a client-only module | **Decided and implemented:** the contract and golden fixtures live in `protocol/`; the `:core:model` codec port is implemented by `:core:network`, preserving rule 6 of section 2.3. |
+| Background push wake-ups | FCM, UnifiedPush, persistent foreground socket, or separate build flavor | **Deferred to v1.1.4b.** Local notifications in this version use no push vendor SDK and make no server or protocol changes. |
 
 ---
 
@@ -1479,3 +1493,10 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 - Unknown profiled messages stage their verified identity, ratchet session, consumed one-time prekeys, envelope, and decoded preview atomically. Unknown controls are rejected; unprofiled messages retain the invite-import quarantine flow.
 - Added Message Requests list/detail UI with localized privacy guidance and Accept, Decline, and Block actions. Accept transfers the pending session and messages into the visible conversation and enqueues receipts in one transaction; Decline retains pending ratchet state; Block removes it.
 - Outbound non-control payloads include the local sanitized display name and current delivery-key generation when available. Sender profile contents remain protected by end-to-end encryption and are never visible to the relay.
+
+## Appendix CK: Android Local Tray Notifications and Privacy
+
+- Added Room schema version 12 with a hidden-by-default notification content preference and a durable outbox inserted atomically only for newly committed, eligible inbound messages.
+- Added local notification coalescing, mute-expiry checks using `muted_until > now`, active-conversation suppression, read/foreground cancellation, and Android notification-permission handling without affecting Room messages or unread counts.
+- Added user-selectable hidden or full notification content. Both modes use a generic Android public version, and notification intents contain only a contact ID and pass through the existing App Lock gate.
+- Deferred all push-vendor integration and background wake-ups to the separate v1.1.4b design.

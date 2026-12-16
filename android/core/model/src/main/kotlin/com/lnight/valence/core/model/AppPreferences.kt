@@ -27,4 +27,5 @@ data class AppPreferences(
     val themeMode: ThemeMode = ThemeMode.System,
     val appLockEnabled: Boolean = false,
     val appLockTimeoutMinutes: Int = 0,
+    val notificationContentMode: NotificationContentMode = NotificationContentMode.HIDDEN_CONTENT,
 )

@@ -48,6 +48,7 @@ import com.lnight.valence.core.uitheme.ValenceTheme
 import com.lnight.valence.features.auth.api.AuthSessionObserver
 import com.lnight.valence.features.auth.api.AuthState
 import com.lnight.valence.features.settings.api.AppLockCapability
+import com.lnight.valence.notifications.LocalNotificationCoordinator
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -61,6 +62,9 @@ fun ValenceRoot(
     appLockCapability: AppLockCapability,
     appLockController: AppLockController,
     activity: FragmentActivity,
+    notificationCoordinator: LocalNotificationCoordinator? = null,
+    pendingNotificationContactId: String? = null,
+    onNotificationDestinationConsumed: () -> Unit = {},
 ) {
     val authState by authSessionObserver.state.collectAsStateWithLifecycle()
     var preferencesLoadState by remember { mutableStateOf<PreferencesLoadState>(PreferencesLoadState.Loading) }
@@ -118,6 +122,9 @@ fun ValenceRoot(
                         versionName = BuildConfig.VERSION_NAME,
                         versionCode = BuildConfig.VERSION_CODE,
                         conversationRepository = conversationRepository,
+                        notificationCoordinator = notificationCoordinator,
+                        pendingNotificationContactId = pendingNotificationContactId,
+                        onNotificationDestinationConsumed = onNotificationDestinationConsumed,
                     )
                 }
             }
