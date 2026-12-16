@@ -48,32 +48,38 @@ internal class ServerSocketFrameDecoder {
         }
         if (!isSupportedVersion(objectValue["v"])) return FrameDecodeResult.Invalid
         return try {
-            when (val frame = ProtocolJson.decodeServerFrame(text)) {
-                is MessageDeliverFrame -> {
-                    decodeDelivery(frame)
-                }
-
-                is ErrorFrame -> {
-                    FrameDecodeResult.Decoded(
-                        ServerSocketEvent.Error(
-                            code = (objectValue["code"] as? JsonPrimitive)?.content ?: "UNKNOWN",
-                            retryAfterMillis = frame.retryAfterMs?.takeIf { it >= 0 },
-                        ),
-                    )
-                }
-
-                is SyncCaughtUpFrame -> {
-                    FrameDecodeResult.Decoded(null)
-                }
-
-                is ServerFrame.Unknown -> {
-                    FrameDecodeResult.Decoded(null)
-                }
-            }
+            decodeFrame(ProtocolJson.decodeServerFrame(text), objectValue)
         } catch (_: SerializationException) {
             FrameDecodeResult.Invalid
         }
     }
+
+    private fun decodeFrame(
+        frame: ServerFrame,
+        objectValue: JsonObject,
+    ): FrameDecodeResult =
+        when (frame) {
+            is MessageDeliverFrame -> {
+                decodeDelivery(frame)
+            }
+
+            is ErrorFrame -> {
+                FrameDecodeResult.Decoded(
+                    ServerSocketEvent.Error(
+                        code = (objectValue["code"] as? JsonPrimitive)?.content ?: "UNKNOWN",
+                        retryAfterMillis = frame.retryAfterMs?.takeIf { it >= 0 },
+                    ),
+                )
+            }
+
+            is SyncCaughtUpFrame -> {
+                FrameDecodeResult.Decoded(null)
+            }
+
+            is ServerFrame.Unknown -> {
+                FrameDecodeResult.Decoded(null)
+            }
+        }
 
     @Suppress("ReturnCount")
     private fun decodeDelivery(frame: MessageDeliverFrame): FrameDecodeResult {
