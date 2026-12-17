@@ -624,7 +624,26 @@ class ConversationMotionRecordingTest {
             ConversationMotionTheme {
                 ConversationScreen(
                     state = state.value,
-                    onAction = {},
+                    onAction = { action ->
+                        when (action) {
+                            ConversationUiAction.RequestVoiceMemoPermission -> {
+                                state.value =
+                                    state.value.copy(
+                                        recordingState =
+                                            VoiceMemoRecordingState.Recording(
+                                                250L,
+                                                listOf(24, 58, 84, 36, 76, 43, 91, 32, 70, 53, 88, 41, 65, 29),
+                                            ),
+                                    )
+                            }
+
+                            ConversationUiAction.LockVoiceMemoRecording -> {
+                                state.value = state.value.copy(isRecordingLocked = true)
+                            }
+
+                            else -> {}
+                        }
+                    },
                     modifier = Modifier,
                 )
             }
@@ -640,24 +659,97 @@ class ConversationMotionRecordingTest {
                 state.value.copy(
                     recordingState =
                         VoiceMemoRecordingState.Recording(
-                            1_000L,
+                            250L,
                             listOf(24, 58, 84, 36, 76, 43, 91, 32, 70, 53, 88, 41, 65, 29),
                         ),
+                    isRecordingLocked = false,
                 )
-            repeat(8) { frame ->
-                state.value =
-                    state.value.copy(
-                        recordingState =
-                            VoiceMemoRecordingState.Recording(
-                                (frame + 2) * 250L,
-                                List(18) { index -> (index * 19 + frame * 23) % 100 },
-                            ),
-                    )
-                delay(110L)
+            delay(500L)
+            state.value =
+                state.value.copy(
+                    recordingState = VoiceMemoRecordingState.Idle,
+                    isRecordingLocked = false,
+                )
+            delay(300L)
+            val recordButton = composeRule.onNodeWithContentDescription("Record voice memo")
+            recordButton.performTouchInput {
+                down(center)
+                advanceEventTime(600)
+                moveBy(Offset(0f, -55f), delayMillis = 100)
             }
-            state.value = state.value.copy(isRecordingLocked = true)
-            delay(650L)
+            delay(500L)
+            recordButton.performTouchInput {
+                moveBy(Offset(0f, -10f), delayMillis = 100)
+                up()
+            }
+            delay(400L)
         }
+        assertTrue(Files.size(Paths.get(output)) > 0L)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun recordsVoiceMemoSlideToCancelGifWhenOptedIn() {
+        assumeTrue(java.lang.Boolean.getBoolean("valence.animation.record"))
+        val state = mutableStateOf(motionRestingState().copy(composerText = ""))
+        val actions = mutableListOf<ConversationUiAction>()
+        val output = prepareMotionGif("conversation_voice_slide_to_cancel.gif")
+        composeRule.setContent {
+            ConversationMotionTheme {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = { action ->
+                        actions += action
+                        when (action) {
+                            ConversationUiAction.RequestVoiceMemoPermission -> {
+                                state.value =
+                                    state.value.copy(
+                                        recordingState =
+                                            VoiceMemoRecordingState.Recording(
+                                                250L,
+                                                listOf(24, 58, 84, 36, 76, 43, 91, 32, 70, 53, 88, 41, 65, 29),
+                                            ),
+                                    )
+                            }
+
+                            ConversationUiAction.CancelVoiceMemoRecording -> {
+                                state.value =
+                                    state.value.copy(
+                                        recordingState = VoiceMemoRecordingState.Idle,
+                                        isRecordingLocked = false,
+                                    )
+                            }
+
+                            else -> {}
+                        }
+                    },
+                    modifier = Modifier,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onRoot().recordRoboVideo(
+            composeRule = composeRule,
+            filePath = output,
+            videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
+        ) {
+            val recordButton = composeRule.onNodeWithContentDescription("Record voice memo")
+            recordButton.performTouchInput {
+                down(center)
+                advanceEventTime(600)
+                moveBy(Offset(-120f, 0f), delayMillis = 100)
+            }
+            delay(500L)
+            recordButton.performTouchInput {
+                moveBy(Offset(-60f, 0f), delayMillis = 100)
+                up()
+            }
+            delay(500L)
+        }
+        assertTrue(actions.contains(ConversationUiAction.RequestVoiceMemoPermission))
+        assertTrue(actions.contains(ConversationUiAction.CancelVoiceMemoRecording))
+        assertTrue(state.value.recordingState is VoiceMemoRecordingState.Idle)
         assertTrue(Files.size(Paths.get(output)) > 0L)
     }
 
@@ -791,7 +883,19 @@ class ConversationMotionRecordingTest {
             videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
         ) {
             entries.forEach { (_, _, path) ->
-                delay(300L)
+                repeat(30) { frame ->
+                    state.value =
+                        state.value.copy(
+                            playerState =
+                                VoiceMemoPlayerState(
+                                    isPlaying = true,
+                                    currentPositionMs = (frame + 1) * 100,
+                                    durationMs = 3_000,
+                                    filePath = path,
+                                ),
+                        )
+                    delay(100L)
+                }
                 state.value =
                     state.value.copy(
                         playerState =
@@ -801,7 +905,7 @@ class ConversationMotionRecordingTest {
                                 filePath = path,
                             ),
                     )
-                delay(700L)
+                delay(100L)
             }
         }
         assertTrue(Files.size(Paths.get(output)) > 0L)

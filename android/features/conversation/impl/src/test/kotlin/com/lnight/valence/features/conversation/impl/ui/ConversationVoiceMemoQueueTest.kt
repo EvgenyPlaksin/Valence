@@ -3,7 +3,10 @@ package com.lnight.valence.features.conversation.impl.ui
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
 import com.lnight.valence.core.model.AttachmentPresentation
 import com.lnight.valence.core.model.AttachmentReference
 import com.lnight.valence.core.model.AttachmentState
@@ -110,6 +113,131 @@ class ConversationVoiceMemoQueueTest {
         }
 
         assertEquals(paths.drop(3), playedPaths)
+    }
+
+    @Test
+    fun tappingWaveformStartsPlaybackAtTappedPosition() {
+        val (messages, attachments) = listOf(MessageDirection.Inbound).toVoiceMemoSequence()
+        val attachment = attachments.single()
+        val path = attachment.localPath.orEmpty()
+        val state = mutableStateOf(ConversationUiState(messages = messages, attachments = attachments))
+        val actions = mutableListOf<ConversationUiAction>()
+        composeRule.setContent {
+            ValenceTheme(darkTheme = false, dynamicColor = false) {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = { action ->
+                        actions += action
+                        when (action) {
+                            is ConversationUiAction.PlayVoiceMemo -> {
+                                state.value =
+                                    state.value.copy(
+                                        playerState =
+                                            VoiceMemoPlayerState(
+                                                isPlaying = true,
+                                                durationMs = 1_000,
+                                                filePath = action.filePath,
+                                            ),
+                                    )
+                            }
+
+                            is ConversationUiAction.SeekVoiceMemo -> {
+                                state.value =
+                                    state.value.copy(
+                                        playerState =
+                                            state.value.playerState.copy(currentPositionMs = action.positionMs),
+                                    )
+                            }
+
+                            else -> {
+                                Unit
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(
+                "voice-memo-waveform-${attachment.blobId}",
+                useUnmergedTree = true,
+            ).performTouchInput {
+                down(Offset(center.x * 1.5f, center.y))
+                up()
+            }
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf(
+                ConversationUiAction.PlayVoiceMemo(path),
+                ConversationUiAction.SeekVoiceMemo(750),
+            ),
+            actions,
+        )
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun swipingWaveformStartsPlaybackAtLastSwipedPosition() {
+        val (messages, attachments) = listOf(MessageDirection.Inbound).toVoiceMemoSequence()
+        val attachment = attachments.single()
+        val path = attachment.localPath.orEmpty()
+        val state = mutableStateOf(ConversationUiState(messages = messages, attachments = attachments))
+        val actions = mutableListOf<ConversationUiAction>()
+        composeRule.setContent {
+            ValenceTheme(darkTheme = false, dynamicColor = false) {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = { action ->
+                        actions += action
+                        when (action) {
+                            is ConversationUiAction.PlayVoiceMemo -> {
+                                state.value =
+                                    state.value.copy(
+                                        playerState =
+                                            VoiceMemoPlayerState(
+                                                isPlaying = true,
+                                                durationMs = 1_000,
+                                                filePath = action.filePath,
+                                            ),
+                                    )
+                            }
+
+                            is ConversationUiAction.SeekVoiceMemo -> {
+                                state.value =
+                                    state.value.copy(
+                                        playerState =
+                                            state.value.playerState.copy(currentPositionMs = action.positionMs),
+                                    )
+                            }
+
+                            else -> {
+                                Unit
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(
+                "voice-memo-waveform-${attachment.blobId}",
+                useUnmergedTree = true,
+            ).performTouchInput {
+                down(Offset(center.x * 0.5f, center.y))
+                moveTo(Offset(center.x * 1.5f, center.y), delayMillis = 150)
+                up()
+            }
+        composeRule.waitForIdle()
+
+        assertEquals(1, actions.count { it is ConversationUiAction.PlayVoiceMemo })
+        assertEquals(ConversationUiAction.SeekVoiceMemo(750), actions.last())
     }
 
     private fun List<MessageDirection>.toVoiceMemoSequence(): Pair<List<Message>, List<AttachmentPresentation>> {

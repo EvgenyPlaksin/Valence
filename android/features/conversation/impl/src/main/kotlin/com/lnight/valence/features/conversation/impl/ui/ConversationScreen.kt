@@ -111,7 +111,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
@@ -592,9 +591,34 @@ private fun RecordingLockHint(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         }
-    val liftTransition = rememberInfiniteTransition(label = "recordLockHint")
+    val lockIcon = if (isArmed) ConversationIcon.Lock else ConversationIcon.LockOpen
+    val lockHintShape = RoundedCornerShape(percent = 50)
+    Column(
+        Modifier
+            .width(36.dp)
+            .padding(top = 8.dp, bottom = 6.dp)
+            .offset(y = (dragY * RECORDING_LOCK_DRAG_FACTOR).dp)
+            .shadow(6.dp, lockHintShape, clip = true)
+            .background(background, lockHintShape)
+            .testTag(
+                if (isArmed) {
+                    "conversation-recording-lock-hint-armed"
+                } else {
+                    "conversation-recording-lock-hint-open"
+                },
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        ConversationIcon(lockIcon, tint, Modifier.size(18.dp))
+        PulsingLockHintArrow(tint)
+    }
+}
+
+@Composable
+private fun PulsingLockHintArrow(tint: Color) {
+    val transition = rememberInfiniteTransition(label = "recordLockHint")
     val lift by
-        liftTransition.animateFloat(
+        transition.animateFloat(
             initialValue = 0f,
             targetValue = -RECORDING_LOCK_ARROW_LIFT_DP,
             animationSpec =
@@ -604,28 +628,28 @@ private fun RecordingLockHint(
                 ),
             label = "recordLockHintLift",
         )
-    Column(
-        Modifier
-            .width(36.dp)
-            .offset(y = (dragY * RECORDING_LOCK_DRAG_FACTOR).dp)
-            .shadow(6.dp, CircleShape)
-            .clip(CircleShape)
-            .background(background)
-            .padding(top = 8.dp, bottom = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        ConversationIcon(ConversationIcon.Lock, tint, Modifier.size(18.dp))
-        ConversationIcon(
-            ConversationIcon.ArrowBack,
-            tint,
-            Modifier
-                .size(18.dp)
-                .graphicsLayer {
-                    rotationZ = 90f
-                    translationY = lift.dp.toPx()
-                },
+    val alpha by
+        transition.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.5f,
+            animationSpec =
+                infiniteRepeatable(
+                    animation = tween(RECORDING_LOCK_ARROW_CYCLE_MILLIS),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+            label = "recordLockHintLiftAlpha",
         )
-    }
+    ConversationIcon(
+        ConversationIcon.ChevronRight,
+        tint,
+        Modifier
+            .size(18.dp)
+            .graphicsLayer {
+                rotationZ = -90f
+                translationY = lift.dp.toPx()
+                this.alpha = alpha
+            },
+    )
 }
 
 @Composable
@@ -1791,6 +1815,15 @@ private fun VoiceMemoBubble(
     val path = attachment.localPath
     val active = path != null && playerState.filePath == path
     val isPlaying = active && playerState.isPlaying
+    var pendingStartPosition by remember(path) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(active, isPlaying, pendingStartPosition) {
+        if (active && isPlaying) {
+            pendingStartPosition?.let { position ->
+                onAction(ConversationUiAction.SeekVoiceMemo(position))
+                pendingStartPosition = null
+            }
+        }
+    }
     val progress by animateFloatAsState(
         targetValue =
             if (active && playerState.durationMs > 0) {
@@ -1861,11 +1894,26 @@ private fun VoiceMemoBubble(
             VoiceMemoWaveform(
                 samples = attachment.waveform.orEmpty(),
                 progress = progress,
-                enabled = active,
+                enabled = path != null,
                 outgoing = outgoing,
+                testTag = "voice-memo-waveform-${attachment.blobId}",
                 onSeek = { fraction ->
-                    val duration = if (active) playerState.durationMs else attachment.durationMs?.toInt() ?: 0
-                    onAction(ConversationUiAction.SeekVoiceMemo((duration * fraction).toInt()))
+                    val duration =
+                        if (active) {
+                            playerState.durationMs
+                        } else {
+                            attachment.durationMs?.toInt() ?: 0
+                        }
+                    val position = (duration * fraction).toInt()
+                    if (active && isPlaying) {
+                        onAction(ConversationUiAction.SeekVoiceMemo(position))
+                    } else if (path != null) {
+                        val shouldStartPlayback = pendingStartPosition == null
+                        pendingStartPosition = position
+                        if (shouldStartPlayback) {
+                            onAction(ConversationUiAction.PlayVoiceMemo(path))
+                        }
+                    }
                 },
             )
             Text(
@@ -1984,6 +2032,7 @@ private fun VoiceMemoWaveform(
     progress: Float,
     enabled: Boolean,
     outgoing: Boolean,
+    testTag: String,
     onSeek: (Float) -> Unit,
 ) {
     val visible = normalizedVoiceMemoWaveform(samples)
@@ -1991,6 +2040,7 @@ private fun VoiceMemoWaveform(
         Modifier
             .fillMaxWidth()
             .height(34.dp)
+            .testTag(testTag)
             .pointerInput(enabled, visible) {
                 detectTapGestures { point ->
                     if (enabled && size.width > 0) onSeek((point.x / size.width).coerceIn(0f, 1f))
@@ -2126,8 +2176,8 @@ private fun Composer(
     var shortTapGeneration by remember { mutableStateOf(0) }
     val hapticFeedback = LocalHapticFeedback.current
     val composerScope = rememberCoroutineScope()
-    val micShake = remember { Animatable(0f) }
-    val buttonPressed = remember { mutableStateOf(false) }
+    val shortTapScale = remember { Animatable(1f) }
+    val shortTapAuraAlpha = remember { Animatable(0f) }
     val gestureOffset = remember { mutableStateOf(Offset.Zero) }
     val latestRecordingState = rememberUpdatedState(state.recordingState)
     val latestRecordingLocked = rememberUpdatedState(state.isRecordingLocked)
@@ -2182,14 +2232,16 @@ private fun Composer(
         shortTapVisible = true
         hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         composerScope.launch {
-            micShake.snapTo(0f)
-            listOf(MIC_SHAKE_DP, -MIC_SHAKE_DP, MIC_SHAKE_SETTLE_DP, -MIC_SHAKE_SETTLE_DP, 0f)
-                .forEach { offset ->
-                    micShake.animateTo(
-                        offset,
-                        spring(dampingRatio = 0.48f, stiffness = 620f),
-                    )
-                }
+            launch {
+                shortTapScale.snapTo(1f)
+                shortTapScale.animateTo(SHORT_TAP_BUTTON_SCALE, spring(dampingRatio = 0.46f, stiffness = 520f))
+                shortTapScale.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 620f))
+            }
+            launch {
+                shortTapAuraAlpha.snapTo(0f)
+                shortTapAuraAlpha.animateTo(SHORT_TAP_AURA_ALPHA, tween(SHORT_TAP_AURA_ENTER_MILLIS))
+                shortTapAuraAlpha.animateTo(0f, tween(SHORT_TAP_AURA_EXIT_MILLIS))
+            }
         }
     }
     Column(
@@ -2436,7 +2488,9 @@ private fun Composer(
                         val buttonScale by
                             animateFloatAsState(
                                 targetValue =
-                                    if (buttonPressed.value && isRecording && !isRecordingLocked) {
+                                    if (isRecording &&
+                                        !isRecordingLocked
+                                    ) {
                                         RECORDING_BUTTON_HOLD_SCALE
                                     } else {
                                         1f
@@ -2481,29 +2535,11 @@ private fun Composer(
                                 iconRotation.animateTo(0f, tween(RECORDING_ICON_MORPH_MILLIS))
                             }
                         }
-                        val buttonGlow =
-                            if (buttonPressed.value && isRecording && !isRecordingLocked) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = RECORDING_BUTTON_GLOW_ALPHA)
-                            } else {
-                                Color.Transparent
-                            }
+                        val auraColor = MaterialTheme.colorScheme.primary
                         Box(
                             Modifier
                                 .size(48.dp)
-                                .offset(x = micShake.value.dp)
-                                .offset(x = buttonOffsetX, y = buttonOffsetY)
-                                .graphicsLayer {
-                                    scaleX = buttonScale
-                                    scaleY = buttonScale
-                                }.drawBehind {
-                                    if (buttonPressed.value && isRecording && !isRecordingLocked) {
-                                        drawCircle(
-                                            color = buttonGlow,
-                                            radius = size.minDimension / 2f + RECORDING_BUTTON_GLOW_RADIUS_DP.dp.toPx(),
-                                            style = Stroke(width = RECORDING_BUTTON_GLOW_STROKE_DP.dp.toPx()),
-                                        )
-                                    }
-                                }.voiceMemoGestureHandler(
+                                .voiceMemoGestureHandler(
                                     cancelThreshold = cancelThreshold,
                                     lockThreshold = lockThreshold,
                                     hapticFeedback = hapticFeedback,
@@ -2511,11 +2547,27 @@ private fun Composer(
                                     recordingState = latestRecordingState,
                                     recordingLocked = latestRecordingLocked,
                                     cancelGesture = cancelGestureState,
-                                    buttonPressed = buttonPressed,
                                     gestureOffset = gestureOffset,
                                     onAction = latestOnAction,
                                     onShortTap = ::showShortTapFeedback,
-                                ).semantics {
+                                ).offset(x = buttonOffsetX, y = buttonOffsetY)
+                                .graphicsLayer {
+                                    scaleX = buttonScale * shortTapScale.value
+                                    scaleY = buttonScale * shortTapScale.value
+                                }.drawBehind {
+                                    val auraAlpha =
+                                        if (isRecording && !isRecordingLocked) {
+                                            RECORDING_BUTTON_GLOW_ALPHA
+                                        } else {
+                                            shortTapAuraAlpha.value
+                                        }
+                                    if (auraAlpha > 0f) {
+                                        drawCircle(
+                                            color = auraColor.copy(alpha = auraAlpha),
+                                            radius = size.minDimension / 2f + RECORDING_BUTTON_GLOW_RADIUS_DP.dp.toPx(),
+                                        )
+                                    }
+                                }.semantics {
                                     contentDescription = buttonDescription
                                     onClick(label = buttonDescription) {
                                         when {
@@ -2633,7 +2685,6 @@ private fun Modifier.voiceMemoGestureHandler(
     recordingState: State<VoiceMemoRecordingState>,
     recordingLocked: State<Boolean>,
     cancelGesture: MutableState<Boolean>,
-    buttonPressed: MutableState<Boolean>,
     gestureOffset: MutableState<Offset>,
     onAction: State<(ConversationUiAction) -> Unit>,
     onShortTap: () -> Unit,
@@ -2641,7 +2692,6 @@ private fun Modifier.voiceMemoGestureHandler(
     pointerInput(cancelThreshold, lockThreshold) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
-            buttonPressed.value = true
             try {
                 cancelGesture.value = false
                 gestureOffset.value = Offset.Zero
@@ -2690,7 +2740,6 @@ private fun Modifier.voiceMemoGestureHandler(
                     }
                 }
             } finally {
-                buttonPressed.value = false
                 cancelGesture.value = false
                 gestureOffset.value = Offset.Zero
             }
@@ -3115,7 +3164,6 @@ private const val RECORDING_BUTTON_DRAG_X_FACTOR = 0.6f
 private const val RECORDING_BUTTON_DRAG_Y_FACTOR = 0.7f
 private const val RECORDING_BUTTON_GLOW_ALPHA = 0.22f
 private const val RECORDING_BUTTON_GLOW_RADIUS_DP = 8f
-private const val RECORDING_BUTTON_GLOW_STROKE_DP = 8f
 private const val RECORDING_ICON_ENTER_SCALE = 0.3f
 private const val RECORDING_ICON_EXIT_SCALE = 0.3f
 private const val RECORDING_ICON_ENTER_ROTATION = -60f
@@ -3163,8 +3211,10 @@ private const val RECORD_CANCEL_NUDGE_DP = 4f
 private const val RECORD_CANCEL_NUDGE_MILLIS = 1_200
 private const val MIN_VOICE_MEMO_HOLD_MILLIS = 350L
 private const val SHORT_TAP_FEEDBACK_MILLIS = 1_500L
-private const val MIC_SHAKE_DP = 7f
-private const val MIC_SHAKE_SETTLE_DP = 4f
+private const val SHORT_TAP_BUTTON_SCALE = 1.12f
+private const val SHORT_TAP_AURA_ALPHA = 0.22f
+private const val SHORT_TAP_AURA_ENTER_MILLIS = 80
+private const val SHORT_TAP_AURA_EXIT_MILLIS = 320
 private const val FILE_BUBBLE_WIDTH = 0.78f
 private const val FILE_BUBBLE_PRESSED_SCALE = 0.96f
 private const val PLAY_BUTTON_PRESSED_SCALE = 0.86f

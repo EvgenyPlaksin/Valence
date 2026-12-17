@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -227,6 +228,68 @@ class ConversationMediaInteractionTest {
         composeRule.onNodeWithContentDescription("Discard recording").assertExists()
         composeRule.onNodeWithContentDescription("Send voice memo").assertExists()
         composeRule.onNodeWithContentDescription("Pause voice memo recording").assertDoesNotExist()
+    }
+
+    @Test
+    fun activeRecordingShowsOpenLockHint() {
+        composeRule.setContent {
+            MediaTestTheme {
+                ConversationScreen(
+                    mediaState().copy(
+                        recordingState = VoiceMemoRecordingState.Recording(1_000L, listOf(10, 80)),
+                    ),
+                    {},
+                    Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation-recording-lock-hint-open").assertExists()
+        composeRule.onNodeWithTag("conversation-recording-lock-hint-armed").assertDoesNotExist()
+    }
+
+    @Test
+    fun upwardDragArmsLockHintBeforeLockingRecording() {
+        val actions = mutableListOf<ConversationUiAction>()
+        val state = mutableStateOf(mediaState())
+        composeRule.setContent {
+            MediaTestTheme {
+                ConversationScreen(
+                    state.value,
+                    { action ->
+                        actions += action
+                        when (action) {
+                            ConversationUiAction.RequestVoiceMemoPermission -> {
+                                state.value =
+                                    state.value.copy(
+                                        recordingState = VoiceMemoRecordingState.Recording(500L, listOf(10, 80)),
+                                    )
+                            }
+
+                            ConversationUiAction.LockVoiceMemoRecording -> {
+                                state.value = state.value.copy(isRecordingLocked = true)
+                            }
+
+                            else -> {
+                                Unit
+                            }
+                        }
+                    },
+                    Modifier.fillMaxSize(),
+                )
+            }
+        }
+        val recordButton = composeRule.onNodeWithContentDescription("Record voice memo")
+        recordButton.performTouchInput {
+            down(center)
+            advanceEventTime(600)
+            moveBy(Offset(0f, -55f), delayMillis = 100)
+            advanceEventTime(100)
+            moveBy(Offset(0f, -10f), delayMillis = 100)
+            up()
+        }
+        assertTrue(actions.contains(ConversationUiAction.LockVoiceMemoRecording))
+        assertTrue(state.value.isRecordingLocked)
     }
 
     @Test
