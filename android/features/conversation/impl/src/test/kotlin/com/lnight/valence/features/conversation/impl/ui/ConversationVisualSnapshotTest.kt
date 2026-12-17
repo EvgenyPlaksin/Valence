@@ -1,5 +1,6 @@
 package com.lnight.valence.features.conversation.impl.ui
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
@@ -20,6 +21,9 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.RoborazziRule
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.lnight.valence.core.model.AttachmentPresentation
+import com.lnight.valence.core.model.AttachmentReference
+import com.lnight.valence.core.model.AttachmentState
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactTrustState
@@ -29,6 +33,8 @@ import com.lnight.valence.core.model.MessageDirection
 import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.MessageStatus
+import com.lnight.valence.core.model.VoiceMemoPlayerState
+import com.lnight.valence.core.model.VoiceMemoRecordingState
 import com.lnight.valence.core.uitheme.ValenceTheme
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
@@ -46,7 +52,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayOutputStream
 import java.util.TimeZone
+import android.graphics.Color as AndroidColor
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -79,6 +87,116 @@ class ConversationVisualSnapshotTest {
     @Test
     fun conversationRestingRendersInDarkTheme() =
         captureConversation(restingState(), true, "conversation/resting_dark.png")
+
+    @Test
+    fun pushToTalkRecordingRendersInLightAndDarkThemes() {
+        val recordingState =
+            restingState().copy(
+                composerText = "",
+                recordingState = VoiceMemoRecordingState.Recording(12_000L, listOf(14, 72, 48, 96, 38, 65)),
+            )
+        captureConversationVariants(
+            listOf(
+                Triple(recordingState, false, "conversation/recording_push_to_talk_light.png"),
+                Triple(recordingState, true, "conversation/recording_push_to_talk_dark.png"),
+            ),
+        )
+    }
+
+    @Test
+    fun lockedRecordingRendersInLightAndDarkThemes() {
+        val recordingState =
+            restingState().copy(
+                composerText = "",
+                isRecordingLocked = true,
+                recordingState = VoiceMemoRecordingState.Recording(24_000L, listOf(22, 84, 40, 100, 54, 72)),
+            )
+        captureConversationVariants(
+            listOf(
+                Triple(recordingState, false, "conversation/recording_locked_light.png"),
+                Triple(recordingState, true, "conversation/recording_locked_dark.png"),
+            ),
+        )
+    }
+
+    @Test
+    fun imageBubblesRenderIncomingAndOutgoingInBothThemes() {
+        captureConversationVariants(
+            listOf(MessageDirection.Inbound to "incoming", MessageDirection.Outbound to "outgoing")
+                .flatMap { (direction, name) ->
+                    listOf(
+                        Triple(mediaState("image/jpeg", direction), false, "conversation/image_${name}_light.png"),
+                        Triple(mediaState("image/jpeg", direction), true, "conversation/image_${name}_dark.png"),
+                    )
+                },
+        )
+    }
+
+    @Test
+    fun fileBubblesRenderIncomingAndOutgoingInBothThemes() {
+        captureConversationVariants(
+            listOf(MessageDirection.Inbound to "incoming", MessageDirection.Outbound to "outgoing")
+                .flatMap { (direction, name) ->
+                    listOf(
+                        Triple(mediaState("application/pdf", direction), false, "conversation/file_${name}_light.png"),
+                        Triple(mediaState("application/pdf", direction), true, "conversation/file_${name}_dark.png"),
+                    )
+                },
+        )
+    }
+
+    @Test
+    fun voiceMemoBubblesRenderIdlePlayingAndScrubbedInBothThemes() {
+        val idle = mediaState("audio/mp4", MessageDirection.Inbound)
+        val playing =
+            idle.copy(
+                playerState =
+                    VoiceMemoPlayerState(
+                        isPlaying = true,
+                        currentPositionMs = 12_000,
+                        durationMs = 42_000,
+                        playbackSpeed = 1.0f,
+                        filePath = idle.attachments.single().localPath,
+                    ),
+            )
+        val scrubbed =
+            playing.copy(
+                playerState = playing.playerState.copy(currentPositionMs = 28_000, playbackSpeed = 1.5f),
+            )
+        captureConversationVariants(
+            listOf(
+                Triple(idle, false, "conversation/voice_idle_light.png"),
+                Triple(idle, true, "conversation/voice_idle_dark.png"),
+                Triple(playing, false, "conversation/voice_playing_light.png"),
+                Triple(playing, true, "conversation/voice_playing_dark.png"),
+                Triple(scrubbed, false, "conversation/voice_scrubbed_light.png"),
+                Triple(scrubbed, true, "conversation/voice_scrubbed_dark.png"),
+            ),
+        )
+    }
+
+    @Test
+    fun fullscreenImageViewerRendersInBothThemes() {
+        val image = mediaState("image/jpeg", MessageDirection.Inbound)
+        val viewer = image.copy(fullscreenImage = image.attachments.single())
+        captureConversationVariants(
+            listOf(
+                Triple(viewer, false, "conversation/image_viewer_light.png"),
+                Triple(viewer, true, "conversation/image_viewer_dark.png"),
+            ),
+        )
+    }
+
+    @Test
+    fun attachmentPickerRendersInBothThemes() {
+        val picker = restingState().copy(isAttachmentSheetVisible = true)
+        captureConversationVariants(
+            listOf(
+                Triple(picker, false, "conversation/attachment_picker_light.png"),
+                Triple(picker, true, "conversation/attachment_picker_dark.png"),
+            ),
+        )
+    }
 
     @Test
     @Config(sdk = [35], qualifiers = "w892dp-h412dp-land-mdpi")
@@ -715,22 +833,115 @@ class ConversationVisualSnapshotTest {
         state: ConversationUiState,
         dark: Boolean,
         path: String,
-    ) {
+    ) = captureConversationVariants(listOf(Triple(state, dark, path)))
+
+    private fun captureConversationVariants(snapshots: List<Triple<ConversationUiState, Boolean, String>>) {
+        val displayed = mutableStateOf(snapshots.first())
         composeRule.setContent {
-            SnapshotTheme(dark) {
+            val current = displayed.value
+            SnapshotTheme(current.second) {
                 ConversationScreen(
-                    state = state,
+                    state = current.first,
                     onAction = {},
                     modifier = Modifier.fillMaxSize(),
                 )
             }
         }
-        composeRule.onRoot().captureRoboImage(snapshotPath(path))
+        snapshots.forEach { (_, _, path) ->
+            displayed.value = snapshots.first { it.third == path }
+            composeRule.waitForIdle()
+            composeRule.onRoot().captureRoboImage(snapshotPath(path))
+        }
     }
 
+    private fun mediaState(
+        contentType: String,
+        direction: MessageDirection,
+    ): ConversationUiState {
+        val messageId = MessageId("media-message")
+        val blobId = "media-blob"
+        val path = "/private/attachments/media-file"
+        val reference =
+            AttachmentReference(
+                blobId = blobId,
+                key = "test-key",
+                contentType = contentType,
+                sizeBytes = 1_468_006,
+                fileName = if (contentType == "application/pdf") "architecture-notes.pdf" else "media-file",
+                digest = "test-digest",
+                durationMs = if (contentType.startsWith("audio/")) 42_000L else null,
+                waveform = if (contentType.startsWith("audio/")) listOf(16, 48, 88, 42, 75, 30, 94, 55) else null,
+            )
+        val presentation =
+            AttachmentPresentation(
+                id = "attachment",
+                messageId = messageId,
+                blobId = blobId,
+                contentType = contentType,
+                sizeBytes = reference.sizeBytes,
+                fileName = reference.fileName,
+                durationMs = reference.durationMs,
+                waveform = reference.waveform,
+                state = AttachmentState.DOWNLOADED,
+                localPath = path,
+                previewBytes = if (contentType.startsWith("image/")) samplePreviewBytes() else null,
+            )
+        val message =
+            Message(
+                id = messageId,
+                conversationId =
+                    com.lnight.valence.core.model
+                        .ConversationId("conversation"),
+                direction = direction,
+                status = if (direction == MessageDirection.Outbound) MessageStatus.Read else MessageStatus.Delivered,
+                kind = MessageKind.Attachment,
+                body = if (contentType.startsWith("image/")) "Whiteboard from this morning" else null,
+                replyToId = null,
+                sentAtMillis = 2_000L,
+                serverSeq = if (direction == MessageDirection.Inbound) 2L else null,
+                serverTsMillis = 2_000L,
+                receivedAtMillis = if (direction == MessageDirection.Inbound) 2_000L else null,
+                createdAtMillis = 2_000L,
+                attachments = listOf(reference),
+            )
+        return restingState().copy(messages = listOf(message), attachments = listOf(presentation))
+    }
+
+    private fun samplePreviewBytes(): ByteArray =
+        ByteArrayOutputStream().use { output ->
+            val bitmap = Bitmap.createBitmap(96, 72, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(AndroidColor.rgb(62, 138, 158))
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)
+            bitmap.recycle()
+            output.toByteArray()
+        }
+
     @Suppress("LongMethod")
-    private fun restingState(): ConversationUiState =
-        ConversationUiState(
+    private fun restingState(): ConversationUiState {
+        val fileReference =
+            AttachmentReference(
+                blobId = "document-blob",
+                key = "test-key",
+                contentType = "application/pdf",
+                sizeBytes = 430_080L,
+                fileName = "architecture-notes.pdf",
+                digest = "test-digest",
+            )
+        val filePresentation =
+            AttachmentPresentation(
+                id = "document-attachment",
+                messageId = MessageId("message-2"),
+                blobId = fileReference.blobId,
+                contentType = fileReference.contentType,
+                sizeBytes = fileReference.sizeBytes,
+                fileName = fileReference.fileName,
+                durationMs = null,
+                waveform = null,
+                state = AttachmentState.DOWNLOADED,
+                localPath = "/private/attachments/architecture-notes.pdf",
+                previewBytes = null,
+            )
+        return ConversationUiState(
             contactId =
                 com.lnight.valence.core.model
                     .ContactId("maya"),
@@ -777,6 +988,7 @@ class ConversationVisualSnapshotTest {
                         serverTsMillis = 2_000L,
                         receivedAtMillis = null,
                         createdAtMillis = 2_000L,
+                        attachments = listOf(fileReference),
                     ),
                     Message(
                         id = MessageId("message-3"),
@@ -795,7 +1007,9 @@ class ConversationVisualSnapshotTest {
                         createdAtMillis = 3_000L,
                     ),
                 ),
+            attachments = listOf(filePresentation),
         )
+    }
 
     private fun changedState(): ConversationUiState =
         restingState().copy(

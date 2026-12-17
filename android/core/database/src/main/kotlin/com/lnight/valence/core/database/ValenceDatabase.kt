@@ -1300,6 +1300,7 @@ internal class MessageStoreImpl(
                 persistedMessage.id,
                 persistedMessage.attachments,
                 AttachmentTransferState.UPLOADED,
+                persistedMessage.localAttachments,
             )
             roomDatabase.outboxDao().insertOutbox(
                 OutboxEntity(
@@ -1331,12 +1332,24 @@ internal class MessageStoreImpl(
 
     override fun observeMessages(conversationId: ConversationId): Flow<List<Message>> =
         roomDatabase.messageDao().observeMessagesWithAttachments(conversationId.value).map { list ->
-            list.map { row -> messageMapper.toDomain(row.message, row.attachments.map(attachmentStore::toReference)) }
+            list.map { row ->
+                val storedAttachments = row.attachments.map(attachmentStore::toStoredAttachment)
+                messageMapper.toDomain(
+                    row.message,
+                    storedAttachments.map { it.reference },
+                    storedAttachments.map(attachmentStore::toLocalState),
+                )
+            }
         }
 
     override suspend fun getMessage(messageId: MessageId): Message? =
         roomDatabase.messageDao().getMessageWithAttachments(messageId.value)?.let { row ->
-            messageMapper.toDomain(row.message, row.attachments.map(attachmentStore::toReference))
+            val storedAttachments = row.attachments.map(attachmentStore::toStoredAttachment)
+            messageMapper.toDomain(
+                row.message,
+                storedAttachments.map { it.reference },
+                storedAttachments.map(attachmentStore::toLocalState),
+            )
         }
 
     override suspend fun deleteMessageLocally(messageId: MessageId): MessageDeletionResult {
@@ -1572,6 +1585,7 @@ internal class MessageStoreImpl(
                     localMessage.id,
                     localMessage.attachments,
                     AttachmentTransferState.PENDING_DOWNLOAD,
+                    localMessage.localAttachments,
                 )
                 check(
                     conversationDao.updateSummary(

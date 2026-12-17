@@ -22,6 +22,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoboVideoOptions
 import com.github.takahirom.roborazzi.recordRoboVideo
+import com.lnight.valence.core.model.AttachmentPresentation
+import com.lnight.valence.core.model.AttachmentReference
+import com.lnight.valence.core.model.AttachmentState
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactTrustState
@@ -32,6 +35,7 @@ import com.lnight.valence.core.model.MessageDirection
 import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.MessageStatus
+import com.lnight.valence.core.model.VoiceMemoRecordingState
 import com.lnight.valence.core.uitheme.ValenceTheme
 import com.lnight.valence.features.conversation.impl.R
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
@@ -521,6 +525,90 @@ class ConversationMotionRecordingTest {
             delay(700L)
         }
     }
+
+    @Test
+    @Suppress("LongMethod")
+    fun recordsVoiceMemoRecordingAndSendGifWhenOptedIn() {
+        assumeTrue(java.lang.Boolean.getBoolean("valence.animation.record"))
+        val state = mutableStateOf(motionRestingState().copy(composerText = ""))
+        val output = prepareMotionGif("conversation_voice_memo_send.gif")
+        composeRule.setContent {
+            ConversationMotionTheme {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = {},
+                    modifier = Modifier,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onRoot().recordRoboVideo(
+            composeRule = composeRule,
+            filePath = output,
+            videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
+        ) {
+            state.value =
+                state.value.copy(
+                    recordingState =
+                        VoiceMemoRecordingState.Recording(
+                            1_000L,
+                            listOf(24, 58, 84, 36, 76),
+                        ),
+                )
+            delay(1_000L)
+            val media = motionVoiceMemoAttachment()
+            state.value =
+                state.value.copy(
+                    recordingState = VoiceMemoRecordingState.Idle,
+                    messages = state.value.messages + media.first,
+                    attachments = listOf(media.second),
+                )
+            delay(1_000L)
+        }
+        assertTrue(state.value.messages.any { it.attachments.isNotEmpty() })
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun recordsVoiceMemoRecordingAndDiscardGifWhenOptedIn() {
+        assumeTrue(java.lang.Boolean.getBoolean("valence.animation.record"))
+        val state = mutableStateOf(motionRestingState().copy(composerText = ""))
+        val output = prepareMotionGif("conversation_voice_memo_discard.gif")
+        composeRule.setContent {
+            ConversationMotionTheme {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = {},
+                    modifier = Modifier,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onRoot().recordRoboVideo(
+            composeRule = composeRule,
+            filePath = output,
+            videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
+        ) {
+            state.value =
+                state.value.copy(
+                    recordingState =
+                        VoiceMemoRecordingState.Recording(
+                            2_000L,
+                            listOf(18, 88, 52, 94, 30),
+                        ),
+                )
+            delay(1_000L)
+            state.value =
+                state.value.copy(
+                    recordingState = VoiceMemoRecordingState.Idle,
+                    isRecordingLocked = false,
+                )
+            delay(700L)
+        }
+        assertTrue(state.value.recordingState is VoiceMemoRecordingState.Idle)
+    }
 }
 
 private fun motionRestingState(): ConversationUiState =
@@ -605,6 +693,58 @@ private fun motionContact(trustState: ContactTrustState): Contact =
         createdAtMillis = 1L,
         trustState = trustState,
     )
+
+private fun prepareMotionGif(fileName: String): String {
+    val output = Paths.get("build/outputs/roborazzi", fileName)
+    Files.createDirectories(output.parent)
+    Files.deleteIfExists(output)
+    return output.toString()
+}
+
+private fun motionVoiceMemoAttachment(): Pair<Message, AttachmentPresentation> {
+    val messageId = MessageId("voice-memo-message")
+    val blobId = "voice-memo-blob"
+    val path = "/private/attachments/voice-memo.m4a"
+    val reference =
+        AttachmentReference(
+            blobId = blobId,
+            key = "test-key",
+            contentType = "audio/mp4",
+            sizeBytes = 84_000L,
+            fileName = "voice-memo.m4a",
+            digest = "test-digest",
+            durationMs = 3_000L,
+            waveform = listOf(24, 58, 84, 36, 76),
+        )
+    return Message(
+        id = messageId,
+        conversationId = ConversationId("conversation"),
+        direction = MessageDirection.Outbound,
+        status = MessageStatus.Sent,
+        kind = MessageKind.Attachment,
+        body = null,
+        replyToId = null,
+        sentAtMillis = 30_000L,
+        serverSeq = null,
+        serverTsMillis = null,
+        receivedAtMillis = null,
+        createdAtMillis = 30_000L,
+        attachments = listOf(reference),
+    ) to
+        AttachmentPresentation(
+            id = "voice-memo-attachment",
+            messageId = messageId,
+            blobId = blobId,
+            contentType = reference.contentType,
+            sizeBytes = reference.sizeBytes,
+            fileName = reference.fileName,
+            durationMs = reference.durationMs,
+            waveform = reference.waveform,
+            state = AttachmentState.UPLOADED,
+            localPath = path,
+            previewBytes = null,
+        )
+}
 
 private fun motionMessages(): List<Message> =
     listOf(

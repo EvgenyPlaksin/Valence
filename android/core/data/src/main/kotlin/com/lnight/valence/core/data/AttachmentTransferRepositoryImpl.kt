@@ -1,7 +1,12 @@
 package com.lnight.valence.core.data
 
+import android.content.ContentResolver
 import android.content.Context
 import android.database.SQLException
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.OpenableColumns
 import com.lnight.valence.core.common.Clock
 import com.lnight.valence.core.common.DispatcherProvider
 import com.lnight.valence.core.crypto.AttachmentCipher
@@ -12,13 +17,24 @@ import com.lnight.valence.core.database.DatabaseOpenResult
 import com.lnight.valence.core.database.StoredAttachment
 import com.lnight.valence.core.database.ValenceDatabase
 import com.lnight.valence.core.database.ValenceDatabaseProvider
+import com.lnight.valence.core.model.AttachmentPresentation
 import com.lnight.valence.core.model.AttachmentReference
+import com.lnight.valence.core.model.AttachmentState
 import com.lnight.valence.core.model.AttachmentTransferRepository
+import com.lnight.valence.core.model.ConversationId
+import com.lnight.valence.core.model.StagedAttachment
+import com.lnight.valence.core.model.UploadedAttachment
 import com.lnight.valence.core.network.http.BlobApi
 import com.lnight.valence.core.network.http.BlobApiException
 import com.lnight.valence.core.network.http.BlobApiFailure
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -38,13 +54,60 @@ internal class AttachmentTransferRepositoryImpl
         private val dispatchers: DispatcherProvider,
         private val clock: Clock,
     ) : AttachmentTransferRepository {
+        override fun observeConversation(conversationId: ConversationId): Flow<List<AttachmentPresentation>> =
+            flow {
+                val database = openDatabase().getOrElse { throw it }
+                emitAll(
+                    database.attachmentStore.observeForConversation(conversationId).map { attachments ->
+                        attachments.map(::toPresentation)
+                    },
+                )
+            }.flowOn(dispatchers.io)
+
+        override suspend fun stageSource(uri: String): Result<StagedAttachment> =
+            withContext(dispatchers.io) {
+                val staging = stagingDirectory()
+                if (!staging.mkdirs() && !staging.isDirectory) {
+                    return@withContext Result.failure(IOException("Attachment staging directory is unavailable"))
+                }
+                val staged =
+                    try {
+                        Files.createTempFile(staging.toPath(), IMPORT_PREFIX, IMPORT_SUFFIX).toFile()
+                    } catch (failure: IOException) {
+                        return@withContext Result.failure(failure)
+                    }
+                try {
+                    val contentUri = Uri.parse(uri)
+                    val fileName = queryDisplayName(context.contentResolver, contentUri)
+                    val contentType = context.contentResolver.getType(contentUri) ?: DEFAULT_CONTENT_TYPE
+                    val input =
+                        context.contentResolver.openInputStream(contentUri)
+                            ?: throw IOException("Attachment source could not be opened")
+                    input.use { source ->
+                        staged.outputStream().use { target ->
+                            copyWithLimit(source, target, MAX_PLAINTEXT_BYTES)
+                        }
+                    }
+                    Result.success(StagedAttachment(staged.absolutePath, fileName, contentType))
+                } catch (failure: IOException) {
+                    staged.delete()
+                    Result.failure(failure)
+                } catch (failure: SecurityException) {
+                    staged.delete()
+                    Result.failure(failure)
+                } catch (failure: IllegalArgumentException) {
+                    staged.delete()
+                    Result.failure(IOException("Attachment source is invalid", failure))
+                }
+            }
+
         override suspend fun upload(
             sourcePath: String,
             fileName: String?,
             contentType: String,
             durationMs: Long?,
             waveform: List<Int>?,
-        ): Result<AttachmentReference> =
+        ): Result<UploadedAttachment> =
             withContext(dispatchers.io) {
                 uploadStagedFile(sourcePath, fileName, contentType, durationMs, waveform)
             }
@@ -64,6 +127,47 @@ internal class AttachmentTransferRepositoryImpl
                 Result.success(Unit)
             }
 
+        override suspend fun copyForExternalUse(localPath: String): Result<String> =
+            withContext(dispatchers.io) {
+                var copy: File? = null
+                var completed = false
+                try {
+                    val source = validatedFile(localPath, attachmentsDirectory())
+                    val shareDirectory = File(context.cacheDir, SHARE_DIRECTORY)
+                    if (!shareDirectory.mkdirs() && !shareDirectory.isDirectory) {
+                        return@withContext Result.failure(IOException("Attachment share directory is unavailable"))
+                    }
+                    val stagedCopy =
+                        Files.createTempFile(shareDirectory.toPath(), SHARE_PREFIX, SHARE_SUFFIX).toFile()
+                    copy = stagedCopy
+                    source.inputStream().use { input ->
+                        stagedCopy.outputStream().use { output -> copyWithLimit(input, output, MAX_CIPHERTEXT_BYTES) }
+                    }
+                    completed = true
+                    Result.success(stagedCopy.absolutePath)
+                } catch (failure: IOException) {
+                    Result.failure(failure)
+                } catch (failure: SecurityException) {
+                    Result.failure(failure)
+                } finally {
+                    if (!completed) copy?.delete()
+                }
+            }
+
+        override suspend fun deleteStagedFile(filePath: String) {
+            withContext(dispatchers.io) { deletePrivateFile(filePath, stagingDirectory()) }
+        }
+
+        override suspend fun deleteTemporarySource(filePath: String) {
+            withContext(dispatchers.io) {
+                deletePrivateFile(filePath, File(context.cacheDir, CAMERA_DIRECTORY))
+            }
+        }
+
+        override suspend fun deleteCachedFile(filePath: String) {
+            withContext(dispatchers.io) { deletePrivateFile(filePath, attachmentsDirectory()) }
+        }
+
         @Suppress("ReturnCount")
         private suspend fun uploadStagedFile(
             sourcePath: String,
@@ -71,7 +175,7 @@ internal class AttachmentTransferRepositoryImpl
             contentType: String,
             durationMs: Long?,
             waveform: List<Int>?,
-        ): Result<AttachmentReference> {
+        ): Result<UploadedAttachment> {
             val source = File(sourcePath)
             val validationFailure = validateUpload(source, contentType, durationMs, waveform)
             if (validationFailure != null) {
@@ -175,39 +279,65 @@ internal class AttachmentTransferRepositoryImpl
                 }
             }
 
+        @Suppress("ReturnCount")
         private suspend fun encryptAndUpload(
             prepared: PreparedAttachment,
             ciphertext: File,
             durationMs: Long?,
             waveform: List<Int>?,
-        ): Result<AttachmentReference> {
-            val metadata =
-                when (
-                    val result =
-                        prepared.file.inputStream().use { input ->
-                            ciphertext.outputStream().use { output -> cipher.encrypt(input, output) }
-                        }
-                ) {
-                    is CryptoResult.Failure -> return Result.failure(IOException(result.reason.name))
-                    is CryptoResult.Success -> result.value
+        ): Result<UploadedAttachment> {
+            val durableDirectory = attachmentsDirectory()
+            if (!durableDirectory.mkdirs() && !durableDirectory.isDirectory) {
+                return Result.failure(IOException("Attachment storage directory is unavailable"))
+            }
+            val durableFile =
+                try {
+                    Files.createTempFile(durableDirectory.toPath(), CACHED_PREFIX, CACHED_SUFFIX).toFile()
+                } catch (failure: IOException) {
+                    return Result.failure(failure)
                 }
-            return blobApi.uploadBlob(ciphertext).fold(
-                onSuccess = { blobId ->
-                    Result.success(
-                        AttachmentReference(
-                            blobId = blobId,
-                            key = metadata.keyMaterial,
-                            contentType = prepared.contentType,
-                            sizeBytes = metadata.ciphertextSizeBytes,
-                            fileName = prepared.fileName,
-                            digest = metadata.digest,
-                            durationMs = durationMs,
-                            waveform = waveform,
-                        ),
-                    )
-                },
-                onFailure = { Result.failure(it) },
-            )
+            var retained = false
+            return try {
+                prepared.file.inputStream().use { input ->
+                    durableFile.outputStream().use { output -> copyWithLimit(input, output, MAX_PLAINTEXT_BYTES) }
+                }
+                val metadata =
+                    when (
+                        val result =
+                            prepared.file.inputStream().use { input ->
+                                ciphertext.outputStream().use { output -> cipher.encrypt(input, output) }
+                            }
+                    ) {
+                        is CryptoResult.Failure -> return Result.failure(IOException(result.reason.name))
+                        is CryptoResult.Success -> result.value
+                    }
+                blobApi.uploadBlob(ciphertext).fold(
+                    onSuccess = { blobId ->
+                        retained = true
+                        Result.success(
+                            UploadedAttachment(
+                                reference =
+                                    AttachmentReference(
+                                        blobId = blobId,
+                                        key = metadata.keyMaterial,
+                                        contentType = prepared.contentType,
+                                        sizeBytes = metadata.ciphertextSizeBytes,
+                                        fileName = prepared.fileName,
+                                        digest = metadata.digest,
+                                        durationMs = durationMs,
+                                        waveform = waveform,
+                                    ),
+                                localPath = durableFile.absolutePath,
+                            ),
+                        )
+                    },
+                    onFailure = { Result.failure(it) },
+                )
+            } catch (failure: IOException) {
+                Result.failure(failure)
+            } finally {
+                if (!retained) durableFile.delete()
+            }
         }
 
         private suspend fun downloadOne(
@@ -344,6 +474,120 @@ internal class AttachmentTransferRepositoryImpl
 
         private fun stagingDirectory(): File = File(context.noBackupFilesDir, STAGING_DIRECTORY)
 
+        private fun attachmentsDirectory(): File = File(context.noBackupFilesDir, ATTACHMENTS_DIRECTORY)
+
+        private fun toPresentation(attachment: StoredAttachment): AttachmentPresentation =
+            AttachmentPresentation(
+                id = attachment.id,
+                messageId = attachment.messageId,
+                blobId = attachment.reference.blobId,
+                contentType = attachment.reference.contentType,
+                sizeBytes = attachment.reference.sizeBytes,
+                fileName = attachment.reference.fileName,
+                durationMs = attachment.reference.durationMs,
+                waveform = attachment.reference.waveform,
+                state = attachment.transferState.toModelState(),
+                localPath = attachment.localPath,
+                previewBytes =
+                    if (attachment.reference.contentType.startsWith(IMAGE_CONTENT_TYPE_PREFIX)) {
+                        attachment.localPath?.let(::imagePreview)
+                    } else {
+                        null
+                    },
+            )
+
+        private fun AttachmentTransferState.toModelState(): AttachmentState =
+            when (this) {
+                AttachmentTransferState.PENDING_UPLOAD -> AttachmentState.PENDING_UPLOAD
+                AttachmentTransferState.UPLOADED -> AttachmentState.UPLOADED
+                AttachmentTransferState.PENDING_DOWNLOAD -> AttachmentState.PENDING_DOWNLOAD
+                AttachmentTransferState.DOWNLOADED -> AttachmentState.DOWNLOADED
+                AttachmentTransferState.FAILED -> AttachmentState.FAILED
+            }
+
+        private fun imagePreview(path: String): ByteArray? {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sampleSize = 1
+            while (maxOf(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > MAX_PREVIEW_DIMENSION) {
+                sampleSize *= SAMPLE_SIZE_FACTOR
+            }
+            val bitmap =
+                BitmapFactory.decodeFile(
+                    path,
+                    BitmapFactory.Options().apply { inSampleSize = sampleSize },
+                )
+            return bitmap?.let { decoded ->
+                try {
+                    ByteArrayOutputStream().use { output ->
+                        output
+                            .takeIf {
+                                decoded.compress(Bitmap.CompressFormat.JPEG, PREVIEW_JPEG_QUALITY, output)
+                            }?.toByteArray()
+                    }
+                } finally {
+                    decoded.recycle()
+                }
+            }
+        }
+
+        private fun queryDisplayName(
+            resolver: ContentResolver,
+            uri: Uri,
+        ): String? =
+            resolver
+                .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (!cursor.moveToFirst()) return@use null
+                    val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (index < 0) null else cursor.getString(index)
+                }
+
+        private fun copyWithLimit(
+            input: java.io.InputStream,
+            output: java.io.OutputStream,
+            maxBytes: Long,
+        ) {
+            val buffer = ByteArray(STREAM_BUFFER_BYTES)
+            var totalBytes = 0L
+            try {
+                var read = input.read(buffer)
+                while (read >= 0) {
+                    if (read > 0) {
+                        totalBytes += read
+                        if (totalBytes > maxBytes) throw IOException("Attachment exceeds the maximum size")
+                        output.write(buffer, 0, read)
+                    }
+                    read = input.read(buffer)
+                }
+            } finally {
+                buffer.fill(0)
+            }
+        }
+
+        private fun validatedFile(
+            path: String,
+            privateDirectory: File,
+        ): File {
+            val rootPath = privateDirectory.canonicalFile.path + File.separator
+            val file = File(path).canonicalFile
+            if (!file.path.startsWith(rootPath) || !file.isFile) {
+                throw IOException("Attachment file is unavailable")
+            }
+            return file
+        }
+
+        private fun deletePrivateFile(
+            path: String,
+            privateDirectory: File,
+        ) {
+            val rootPath = privateDirectory.canonicalFile.path + File.separator
+            val file = File(path).canonicalFile
+            check(file.path.startsWith(rootPath)) { "Attachment path is outside private storage" }
+            if (file.exists()) check(file.isFile && file.delete()) { "Attachment file deletion failed" }
+        }
+
         private fun String.isValidContentType(): Boolean =
             length in MIN_CONTENT_TYPE_LENGTH..MAX_CONTENT_TYPE_LENGTH &&
                 CONTENT_TYPE_PATTERN.matches(this)
@@ -363,16 +607,26 @@ internal class AttachmentTransferRepositoryImpl
         private companion object {
             const val STAGING_DIRECTORY = "staging"
             const val ATTACHMENTS_DIRECTORY = "attachments"
+            const val SHARE_DIRECTORY = "attachment-share"
+            const val CAMERA_DIRECTORY = "attachment-capture"
             const val IMAGE_CONTENT_TYPE_PREFIX = "image/"
             const val JPEG_CONTENT_TYPE = "image/jpeg"
+            const val DEFAULT_CONTENT_TYPE = "application/octet-stream"
             const val DEFAULT_EXTENSION = "bin"
+            const val IMPORT_PREFIX = "attachment-import-"
+            const val IMPORT_SUFFIX = ".tmp"
             const val STAGED_PREFIX = "attachment-stage-"
             const val STAGED_SUFFIX = ".tmp"
             const val ENCRYPTED_PREFIX = "attachment-ciphertext-"
             const val ENCRYPTED_SUFFIX = ".bin"
             const val DOWNLOAD_PREFIX = "attachment-download-"
             const val DOWNLOAD_SUFFIX = ".bin"
+            const val CACHED_PREFIX = "attachment-cache-"
+            const val CACHED_SUFFIX = ".bin"
+            const val SHARE_PREFIX = "attachment-share-"
+            const val SHARE_SUFFIX = ".bin"
             const val MAX_PLAINTEXT_BYTES = 26_214_384L
+            const val MAX_CIPHERTEXT_BYTES = 26_214_400L
             const val MAX_DURATION_MILLIS = 86_400_000L
             const val MAX_WAVEFORM_SAMPLES = 100
             const val MAX_WAVEFORM_AMPLITUDE = 100
@@ -380,6 +634,9 @@ internal class AttachmentTransferRepositoryImpl
             const val MAX_CONTENT_TYPE_LENGTH = 128
             const val STREAM_BUFFER_BYTES = 8_192
             const val DOWNLOAD_BATCH_SIZE = 25
+            const val MAX_PREVIEW_DIMENSION = 560
+            const val SAMPLE_SIZE_FACTOR = 2
+            const val PREVIEW_JPEG_QUALITY = 80
             const val HTTP_SERVER_ERROR = 500
             const val STORAGE_FAILURE = "StorageFailure"
             val CONTENT_TYPE_PATTERN = Regex("[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+")

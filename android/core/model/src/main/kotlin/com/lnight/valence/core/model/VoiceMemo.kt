@@ -20,6 +20,7 @@ data class VoiceMemoPlayerState(
     val currentPositionMs: Int = 0,
     val durationMs: Int = 0,
     val playbackSpeed: Float = 1.0f,
+    val filePath: String? = null,
 )
 
 interface VoiceMemoRepository {

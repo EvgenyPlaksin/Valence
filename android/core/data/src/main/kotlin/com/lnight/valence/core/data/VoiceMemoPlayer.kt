@@ -71,6 +71,7 @@ class VoiceMemoPlayer
                                 currentPositionMs = 0,
                                 durationMs = createdPlayer.duration.coerceAtLeast(0),
                                 playbackSpeed = SPEEDS[speedIndex],
+                                filePath = file.absolutePath,
                             )
                         progressJob = scope.launch { updateProgress(createdPlayer) }
                         Result.success(Unit)
