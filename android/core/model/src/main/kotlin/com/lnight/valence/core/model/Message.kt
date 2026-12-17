@@ -13,4 +13,5 @@ data class Message(
     val serverTsMillis: Long?,
     val receivedAtMillis: Long?,
     val createdAtMillis: Long,
+    val attachments: List<AttachmentReference> = emptyList(),
 )

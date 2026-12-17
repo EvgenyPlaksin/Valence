@@ -8,6 +8,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.lnight.valence.core.common.DispatcherProvider
 import kotlinx.coroutines.withContext
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
+import java.io.File
 
 sealed interface DatabaseOpenResult {
     data class Opened(
@@ -106,10 +107,16 @@ object ValenceDatabaseFactory {
                                 MIGRATION_10_11,
                                 MIGRATION_11_12,
                                 MIGRATION_12_13,
+                                MIGRATION_13_14,
                             ).addCallback(singletonConstraintCallback())
                             .build()
                     roomDatabase.openHelper.writableDatabase
-                    val database = ValenceDatabaseImpl(roomDatabase, passphrase)
+                    val database =
+                        ValenceDatabaseImpl(
+                            roomDatabase,
+                            passphrase,
+                            File(context.noBackupFilesDir, "attachments"),
+                        )
                     transferred = true
                     DatabaseOpenResult.Opened(database)
                 }

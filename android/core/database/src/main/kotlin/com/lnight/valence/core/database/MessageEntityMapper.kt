@@ -1,5 +1,6 @@
 package com.lnight.valence.core.database
 
+import com.lnight.valence.core.model.AttachmentReference
 import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageDirection
@@ -11,7 +12,10 @@ import javax.inject.Inject
 internal class MessageEntityMapper
     @Inject
     constructor() {
-        fun toDomain(entity: MessageEntity): Message =
+        fun toDomain(
+            entity: MessageEntity,
+            attachments: List<AttachmentReference> = emptyList(),
+        ): Message =
             Message(
                 id = MessageId(entity.messageId),
                 conversationId = ConversationId(entity.conversationId),
@@ -25,6 +29,7 @@ internal class MessageEntityMapper
                 serverTsMillis = entity.serverTsMillis,
                 receivedAtMillis = entity.receivedAtMillis,
                 createdAtMillis = entity.createdAtMillis,
+                attachments = attachments,
             )
 
         fun toEntity(domain: Message): MessageEntity {

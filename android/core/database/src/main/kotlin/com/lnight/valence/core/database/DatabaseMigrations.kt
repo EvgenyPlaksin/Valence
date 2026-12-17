@@ -449,3 +449,32 @@ internal val MIGRATION_12_13 =
             )
         }
     }
+
+internal val MIGRATION_13_14 =
+    object : Migration(13, 14) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE message_attachment (
+                    id TEXT NOT NULL,
+                    message_id TEXT NOT NULL,
+                    blob_id TEXT NOT NULL,
+                    encryption_key BLOB NOT NULL,
+                    digest TEXT NOT NULL,
+                    content_type TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    file_name TEXT,
+                    duration_ms INTEGER,
+                    waveform BLOB,
+                    local_path TEXT,
+                    transfer_state INTEGER NOT NULL,
+                    PRIMARY KEY(id),
+                    FOREIGN KEY(message_id) REFERENCES message(message_id)
+                        ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX index_message_attachment_message_id ON message_attachment (message_id)")
+            db.execSQL("CREATE INDEX index_message_attachment_blob_id ON message_attachment (blob_id)")
+        }
+    }
