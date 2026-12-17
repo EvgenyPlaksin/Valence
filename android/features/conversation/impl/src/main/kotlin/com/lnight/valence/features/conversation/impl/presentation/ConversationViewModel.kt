@@ -83,6 +83,7 @@ class ConversationViewModel
         private var lastInvalidPayload: String? = null
         private var lastInvalidPayloadAtMillis = 0L
         private var hasQueuedOutboundMessage = false
+        private var isVoiceMemoPermissionPending = false
 
         init {
             viewModelScope.launch {
@@ -229,26 +230,40 @@ class ConversationViewModel
                 }
 
                 ConversationUiAction.StartVoiceMemoRecording -> {
+                    isVoiceMemoPermissionPending = false
                     startVoiceMemoRecording()
                 }
 
                 ConversationUiAction.RequestVoiceMemoPermission -> {
+                    isVoiceMemoPermissionPending = true
                     emitEvent(ConversationUiEvent.RequestVoiceMemoPermission)
                 }
 
                 is ConversationUiAction.VoiceMemoPermissionChanged -> {
-                    if (action.granted) {
+                    val permissionWasPending = isVoiceMemoPermissionPending
+                    isVoiceMemoPermissionPending = false
+                    if (permissionWasPending && action.granted) {
                         startVoiceMemoRecording()
-                    } else {
+                    } else if (permissionWasPending) {
                         emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.VoiceMemoPermissionDenied))
                     }
                 }
 
                 ConversationUiAction.StopVoiceMemoRecording -> {
+                    isVoiceMemoPermissionPending = false
                     stopAndSendVoiceMemo()
                 }
 
+                ConversationUiAction.PauseVoiceMemoRecording -> {
+                    runVoiceMemoRecordingControl(VoiceMemoRecordingAction.Pause)
+                }
+
+                ConversationUiAction.ResumeVoiceMemoRecording -> {
+                    runVoiceMemoRecordingControl(VoiceMemoRecordingAction.Resume)
+                }
+
                 ConversationUiAction.CancelVoiceMemoRecording -> {
+                    isVoiceMemoPermissionPending = false
                     viewModelScope.launch {
                         voiceMemoRecording(VoiceMemoRecordingAction.Cancel)
                         mutableUiState.value = mutableUiState.value.copy(isRecordingLocked = false)
@@ -602,6 +617,14 @@ class ConversationViewModel
         private fun startVoiceMemoRecording() {
             viewModelScope.launch {
                 if (voiceMemoRecording(VoiceMemoRecordingAction.Start).isFailure) {
+                    mutableUiState.value = mutableUiState.value.copy(error = ConversationError.ActionFailed)
+                }
+            }
+        }
+
+        private fun runVoiceMemoRecordingControl(action: VoiceMemoRecordingAction) {
+            viewModelScope.launch {
+                if (voiceMemoRecording(action).isFailure) {
                     mutableUiState.value = mutableUiState.value.copy(error = ConversationError.ActionFailed)
                 }
             }

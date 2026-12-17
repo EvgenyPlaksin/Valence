@@ -162,6 +162,10 @@ sealed interface ConversationUiAction {
 
     data object StopVoiceMemoRecording : ConversationUiAction
 
+    data object PauseVoiceMemoRecording : ConversationUiAction
+
+    data object ResumeVoiceMemoRecording : ConversationUiAction
+
     data object CancelVoiceMemoRecording : ConversationUiAction
 
     data object LockVoiceMemoRecording : ConversationUiAction

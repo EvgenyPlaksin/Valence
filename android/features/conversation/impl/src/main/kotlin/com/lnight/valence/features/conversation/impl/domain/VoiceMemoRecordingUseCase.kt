@@ -19,6 +19,14 @@ class VoiceMemoRecordingUseCase
                     voiceMemoRepository.startRecording().map { null }
                 }
 
+                VoiceMemoRecordingAction.Pause -> {
+                    voiceMemoRepository.pauseRecording().map { null }
+                }
+
+                VoiceMemoRecordingAction.Resume -> {
+                    voiceMemoRepository.resumeRecording().map { null }
+                }
+
                 VoiceMemoRecordingAction.Stop -> {
                     voiceMemoRepository.stopRecording().map { it }
                 }
@@ -32,6 +40,10 @@ class VoiceMemoRecordingUseCase
 
 sealed interface VoiceMemoRecordingAction {
     data object Start : VoiceMemoRecordingAction
+
+    data object Pause : VoiceMemoRecordingAction
+
+    data object Resume : VoiceMemoRecordingAction
 
     data object Stop : VoiceMemoRecordingAction
 

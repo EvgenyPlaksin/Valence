@@ -29,6 +29,11 @@ class VoiceMemoRecorderTest {
         assertEquals(0L, RecordingDuration.elapsed(3_500L, 2_000L))
     }
 
+    @Test
+    fun recordingDurationExcludesAccumulatedAndActivePauses() {
+        assertEquals(1_300L, RecordingDuration.elapsed(1_000L, 3_000L, 500L, 2_800L))
+    }
+
     private companion object {
         const val MAX_WAVEFORM_SAMPLES = 100
         const val MAX_WAVEFORM_AMPLITUDE = 100

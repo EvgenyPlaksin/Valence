@@ -35,6 +35,7 @@ import com.lnight.valence.core.model.MessageDirection
 import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.MessageStatus
+import com.lnight.valence.core.model.VoiceMemoPlayerState
 import com.lnight.valence.core.model.VoiceMemoRecordingState
 import com.lnight.valence.core.uitheme.ValenceTheme
 import com.lnight.valence.features.conversation.impl.R
@@ -63,6 +64,7 @@ import java.util.TimeZone
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-mdpi")
+@Suppress("LargeClass")
 class ConversationMotionRecordingTest {
     private lateinit var initialTimeZone: TimeZone
 
@@ -542,6 +544,7 @@ class ConversationMotionRecordingTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.mainClock.autoAdvance = false
 
         composeRule.onRoot().recordRoboVideo(
             composeRule = composeRule,
@@ -585,6 +588,7 @@ class ConversationMotionRecordingTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.mainClock.autoAdvance = false
 
         composeRule.onRoot().recordRoboVideo(
             composeRule = composeRule,
@@ -608,6 +612,138 @@ class ConversationMotionRecordingTest {
             delay(700L)
         }
         assertTrue(state.value.recordingState is VoiceMemoRecordingState.Idle)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun recordsVoiceRecordingAndLockAnimationGifWhenOptedIn() {
+        assumeTrue(java.lang.Boolean.getBoolean("valence.animation.record"))
+        val state = mutableStateOf(motionRestingState().copy(composerText = ""))
+        val output = prepareMotionGif("conversation_voice_recording.gif")
+        composeRule.setContent {
+            ConversationMotionTheme {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = {},
+                    modifier = Modifier,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onRoot().recordRoboVideo(
+            composeRule = composeRule,
+            filePath = output,
+            videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
+        ) {
+            state.value =
+                state.value.copy(
+                    recordingState =
+                        VoiceMemoRecordingState.Recording(
+                            1_000L,
+                            listOf(24, 58, 84, 36, 76, 43, 91, 32, 70, 53, 88, 41, 65, 29),
+                        ),
+                )
+            repeat(8) { frame ->
+                state.value =
+                    state.value.copy(
+                        recordingState =
+                            VoiceMemoRecordingState.Recording(
+                                (frame + 2) * 250L,
+                                List(18) { index -> (index * 19 + frame * 23) % 100 },
+                            ),
+                    )
+                delay(110L)
+            }
+            state.value = state.value.copy(isRecordingLocked = true)
+            delay(650L)
+        }
+        assertTrue(Files.size(Paths.get(output)) > 0L)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun recordsVoicePlaybackProgressAndSpeedAnimationGifWhenOptedIn() {
+        assumeTrue(java.lang.Boolean.getBoolean("valence.animation.record"))
+        val (message, attachment) = motionVoiceMemoAttachment()
+        val state =
+            mutableStateOf(
+                motionRestingState().copy(
+                    messages = listOf(message),
+                    attachments = listOf(attachment),
+                ),
+            )
+        val output = prepareMotionGif("conversation_voice_playback.gif")
+        composeRule.setContent {
+            ConversationMotionTheme {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = {},
+                    modifier = Modifier,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onRoot().recordRoboVideo(
+            composeRule = composeRule,
+            filePath = output,
+            videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
+        ) {
+            repeat(12) { frame ->
+                state.value =
+                    state.value.copy(
+                        playerState =
+                            VoiceMemoPlayerState(
+                                isPlaying = frame < 8,
+                                currentPositionMs = frame * 200,
+                                durationMs = 3_000,
+                                playbackSpeed =
+                                    if (frame < 7) {
+                                        1f
+                                    } else if (frame < 10) {
+                                        1.5f
+                                    } else {
+                                        2f
+                                    },
+                                filePath = attachment.localPath,
+                            ),
+                    )
+                delay(110L)
+            }
+            delay(450L)
+        }
+        assertTrue(Files.size(Paths.get(output)) > 0L)
+    }
+
+    @Test
+    fun recordsVoiceShortTapFeedbackGifWhenOptedIn() {
+        assumeTrue(java.lang.Boolean.getBoolean("valence.animation.record"))
+        val output = prepareMotionGif("conversation_voice_short_tap.gif")
+        composeRule.setContent {
+            ConversationMotionTheme {
+                ConversationScreen(
+                    state = motionRestingState().copy(composerText = ""),
+                    onAction = {},
+                    modifier = Modifier,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onRoot().recordRoboVideo(
+            composeRule = composeRule,
+            filePath = output,
+            videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
+        ) {
+            composeRule.onNodeWithContentDescription("Record voice memo").performTouchInput {
+                down(center)
+                advanceEventTime(100)
+                up()
+            }
+            delay(700L)
+        }
+        assertTrue(Files.size(Paths.get(output)) > 0L)
     }
 }
 

@@ -415,6 +415,10 @@ class ConversationViewModelTest {
 
                 override suspend fun startRecording(): Result<Unit> = Result.success(Unit)
 
+                override suspend fun pauseRecording(): Result<Unit> = Result.success(Unit)
+
+                override suspend fun resumeRecording(): Result<Unit> = Result.success(Unit)
+
                 override suspend fun stopRecording(): Result<VoiceMemoRecording> =
                     Result.failure(UnsupportedOperationException())
 

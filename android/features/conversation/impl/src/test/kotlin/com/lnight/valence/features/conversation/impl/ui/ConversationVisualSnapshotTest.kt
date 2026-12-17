@@ -120,6 +120,33 @@ class ConversationVisualSnapshotTest {
     }
 
     @Test
+    fun shortTapFeedbackRendersInLightTheme() {
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = restingState(),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.autoAdvance = false
+        composeRule
+            .onNodeWithContentDescription("Record voice memo")
+            .performTouchInput {
+                down(center)
+                advanceEventTime(100)
+                up()
+            }
+        composeRule.mainClock.advanceTimeBy(120)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Hold to record a voice memo").assertIsDisplayed()
+        composeRule.onRoot().captureRoboImage(snapshotPath("conversation/voice_short_tap_light.png"))
+    }
+
+    @Test
     fun imageBubblesRenderIncomingAndOutgoingInBothThemes() {
         captureConversationVariants(
             listOf(MessageDirection.Inbound to "incoming", MessageDirection.Outbound to "outgoing")
@@ -143,6 +170,22 @@ class ConversationVisualSnapshotTest {
                     )
                 },
         )
+    }
+
+    @Test
+    fun fileBubbleShowsSanitizedFilenameAndSizeType() {
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = mediaState("application/pdf", MessageDirection.Outbound),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("architecture-notes.pdf").assertIsDisplayed()
+        composeRule.onNodeWithText("1.4 MB · PDF").assertIsDisplayed()
     }
 
     @Test
@@ -172,6 +215,78 @@ class ConversationVisualSnapshotTest {
                 Triple(scrubbed, false, "conversation/voice_scrubbed_light.png"),
                 Triple(scrubbed, true, "conversation/voice_scrubbed_dark.png"),
             ),
+        )
+    }
+
+    @Test
+    fun voiceMemoWaveformRendersThirtyFourBars() {
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = mediaState("audio/mp4", MessageDirection.Inbound),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule
+            .onAllNodesWithTag("voice-memo-waveform-bar", useUnmergedTree = true)
+            .assertCountEquals(34)
+    }
+
+    @Test
+    fun voiceMemoSpeedChipDispatchesCycleAction() {
+        val media = mediaState("audio/mp4", MessageDirection.Inbound)
+        val attachmentPath = media.attachments.single().localPath
+        val state =
+            mutableStateOf(
+                media.copy(
+                    playerState =
+                        VoiceMemoPlayerState(
+                            durationMs = 42_000,
+                            filePath = attachmentPath,
+                        ),
+                ),
+            )
+        val actions = mutableListOf<ConversationUiAction>()
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = { action ->
+                        actions += action
+                        if (action == ConversationUiAction.CycleVoiceMemoSpeed) {
+                            val nextSpeed =
+                                when (state.value.playerState.playbackSpeed) {
+                                    1f -> 1.5f
+                                    1.5f -> 2f
+                                    else -> 1f
+                                }
+                            state.value =
+                                state.value.copy(
+                                    playerState = state.value.playerState.copy(playbackSpeed = nextSpeed),
+                                )
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Playback speed 1x").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Playback speed 1.5x").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Playback speed 2x").performClick()
+
+        assertEquals(
+            listOf(
+                ConversationUiAction.CycleVoiceMemoSpeed,
+                ConversationUiAction.CycleVoiceMemoSpeed,
+                ConversationUiAction.CycleVoiceMemoSpeed,
+            ),
+            actions,
         )
     }
 
