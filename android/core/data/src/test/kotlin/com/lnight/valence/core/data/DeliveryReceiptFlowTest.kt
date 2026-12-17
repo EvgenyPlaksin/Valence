@@ -372,6 +372,7 @@ class DeliveryReceiptFlowTest {
         identityChangeObserver = IdentityChangeEventHub(),
         contactOperations = ContactOperationCoordinator(),
         outboundDrainCoordinator = outboundDrain,
+        attachmentDownloadWorkScheduler = NoOpAttachmentDownloadWorkScheduler,
         dispatchers = dispatchers(),
         clock = clock,
     )

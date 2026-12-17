@@ -180,6 +180,7 @@ class InboundFrameProcessorTest {
                         object : OutboundDrainCoordinator {
                             override suspend fun drainDue(): Long? = null
                         },
+                    attachmentDownloadWorkScheduler = NoOpAttachmentDownloadWorkScheduler,
                     dispatchers =
                         object : DispatcherProvider {
                             override val main: CoroutineContext = Dispatchers.Unconfined
@@ -345,6 +346,7 @@ class InboundFrameProcessorTest {
                                 return null
                             }
                         },
+                    attachmentDownloadWorkScheduler = NoOpAttachmentDownloadWorkScheduler,
                     dispatchers =
                         object : DispatcherProvider {
                             override val main: CoroutineContext = Dispatchers.Unconfined

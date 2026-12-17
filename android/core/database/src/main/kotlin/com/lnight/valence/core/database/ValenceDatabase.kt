@@ -3,6 +3,7 @@ package com.lnight.valence.core.database
 import androidx.room.withTransaction
 import com.lnight.valence.core.model.AccentKey
 import com.lnight.valence.core.model.AppPreferences
+import com.lnight.valence.core.model.AttachmentReference
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactDirectoryEntry
 import com.lnight.valence.core.model.ContactId
@@ -26,6 +27,7 @@ import com.lnight.valence.core.model.repository.MessageEnqueueResult
 import com.lnight.valence.core.model.repository.MessageRetryResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.io.File
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -39,6 +41,7 @@ interface ValenceDatabase {
     val contactStore: LocalContactStore
     val conversationStore: LocalConversationStore
     val messageStore: LocalMessageStore
+    val attachmentStore: LocalAttachmentStore
     val inboundStore: LocalInboundStore
     val messageRequestStore: LocalMessageRequestStore
     val outboxStore: LocalOutboxStore
@@ -50,12 +53,18 @@ interface ValenceDatabase {
 internal class ValenceDatabaseImpl(
     val roomDatabase: RoomValenceDatabase,
     private val ownedPassphrase: ByteArray,
+    attachmentsDirectory: File,
 ) : ValenceDatabase {
     private val closed = AtomicBoolean(false)
     private val contactMapper = ContactEntityMapper()
     private val conversationMapper = ConversationEntityMapper()
     private val messageMapper = MessageEntityMapper()
     private val outboxMapper = OutboxEntityMapper()
+    private val attachmentStoreImpl =
+        AttachmentStoreImpl(
+            roomDatabase.attachmentDao(),
+            attachmentsDirectory,
+        )
 
     override val keyStore: LocalKeyStore =
         KeyStoreImpl(
@@ -91,7 +100,8 @@ internal class ValenceDatabaseImpl(
             ConversationSummaryMapper(ContactEntityMapper()),
         )
     override val messageStore: LocalMessageStore =
-        MessageStoreImpl(roomDatabase, messageMapper)
+        MessageStoreImpl(roomDatabase, messageMapper, attachmentStoreImpl)
+    override val attachmentStore: LocalAttachmentStore = attachmentStoreImpl
     override val inboundStore: LocalInboundStore = InboundStoreImpl(roomDatabase)
     override val messageRequestStore: LocalMessageRequestStore =
         MessageRequestStoreImpl(
@@ -1241,6 +1251,7 @@ internal class ConversationStoreImpl(
 internal class MessageStoreImpl(
     private val roomDatabase: RoomValenceDatabase,
     private val messageMapper: MessageEntityMapper,
+    private val attachmentStore: AttachmentStoreImpl,
 ) : LocalMessageStore {
     @Suppress("LongMethod")
     override suspend fun enqueue(
@@ -1285,6 +1296,11 @@ internal class MessageStoreImpl(
             val expiresAtMillis = persistedMessage.createdAtMillis + TimeUnit.DAYS.toMillis(30)
             val insertedRowId = roomDatabase.messageDao().insertMessage(entity)
             check(insertedRowId != -1L) { "Message insertion failed" }
+            attachmentStore.insertForMessage(
+                persistedMessage.id,
+                persistedMessage.attachments,
+                AttachmentTransferState.UPLOADED,
+            )
             roomDatabase.outboxDao().insertOutbox(
                 OutboxEntity(
                     messageId = persistedMessage.id.value,
@@ -1314,44 +1330,52 @@ internal class MessageStoreImpl(
     }
 
     override fun observeMessages(conversationId: ConversationId): Flow<List<Message>> =
-        roomDatabase.messageDao().observeMessages(conversationId.value).map { list ->
-            list.map { messageMapper.toDomain(it) }
+        roomDatabase.messageDao().observeMessagesWithAttachments(conversationId.value).map { list ->
+            list.map { row -> messageMapper.toDomain(row.message, row.attachments.map(attachmentStore::toReference)) }
         }
 
     override suspend fun getMessage(messageId: MessageId): Message? =
-        roomDatabase.messageDao().getMessage(messageId.value)?.let { messageMapper.toDomain(it) }
-
-    override suspend fun deleteMessageLocally(messageId: MessageId): MessageDeletionResult =
-        roomDatabase.withTransaction {
-            val messageDao = roomDatabase.messageDao()
-            val message =
-                messageDao.getMessage(messageId.value)
-                    ?: return@withTransaction MessageDeletionResult.NotFound
-            val conversationDao = roomDatabase.conversationDao()
-            val conversation =
-                conversationDao.getConversation(message.conversationId)
-                    ?: return@withTransaction MessageDeletionResult.NotFound
-            val unreadDelta =
-                if (
-                    message.direction == MessageDirection.Inbound.ordinal &&
-                    message.status != MessageStatus.Read.ordinal
-                ) {
-                    -1
-                } else {
-                    0
-                }
-            check(messageDao.deleteMessage(messageId.value) == 1) { "Message deletion failed" }
-            val latest = messageDao.getLatestMessage(conversation.conversationId)
-            check(
-                conversationDao.updateSummaryAfterMessageDeletion(
-                    conversationId = conversation.conversationId,
-                    lastMessageId = latest?.messageId,
-                    lastMessageAtMillis = latest?.sentAtMillis,
-                    unreadDelta = unreadDelta,
-                ) == 1,
-            ) { "Conversation summary update failed" }
-            MessageDeletionResult.Deleted
+        roomDatabase.messageDao().getMessageWithAttachments(messageId.value)?.let { row ->
+            messageMapper.toDomain(row.message, row.attachments.map(attachmentStore::toReference))
         }
+
+    override suspend fun deleteMessageLocally(messageId: MessageId): MessageDeletionResult {
+        val deletion =
+            roomDatabase.withTransaction {
+                val messageDao = roomDatabase.messageDao()
+                val message =
+                    messageDao.getMessage(messageId.value)
+                        ?: return@withTransaction null
+                val conversationDao = roomDatabase.conversationDao()
+                val conversation =
+                    conversationDao.getConversation(message.conversationId)
+                        ?: return@withTransaction null
+                val unreadDelta =
+                    if (
+                        message.direction == MessageDirection.Inbound.ordinal &&
+                        message.status != MessageStatus.Read.ordinal
+                    ) {
+                        -1
+                    } else {
+                        0
+                    }
+                val localPaths = roomDatabase.attachmentDao().getLocalPaths(messageId.value)
+                check(messageDao.deleteMessage(messageId.value) == 1) { "Message deletion failed" }
+                val latest = messageDao.getLatestMessage(conversation.conversationId)
+                check(
+                    conversationDao.updateSummaryAfterMessageDeletion(
+                        conversationId = conversation.conversationId,
+                        lastMessageId = latest?.messageId,
+                        lastMessageAtMillis = latest?.sentAtMillis,
+                        unreadDelta = unreadDelta,
+                    ) == 1,
+                ) { "Conversation summary update failed" }
+                MessageDeletionResult.Deleted to localPaths
+            }
+        if (deletion == null) return MessageDeletionResult.NotFound
+        attachmentStore.deleteCachedFiles(deletion.second)
+        return deletion.first
+    }
 
     @Suppress("MagicNumber")
     override suspend fun retryMessage(
@@ -1544,6 +1568,11 @@ internal class MessageStoreImpl(
                 check(roomDatabase.messageDao().insertMessage(messageMapper.toEntity(localMessage)) != -1L) {
                     "Inbound message insertion failed"
                 }
+                attachmentStore.insertForMessage(
+                    localMessage.id,
+                    localMessage.attachments,
+                    AttachmentTransferState.PENDING_DOWNLOAD,
+                )
                 check(
                     conversationDao.updateSummary(
                         conversationId = localConversation.conversationId,

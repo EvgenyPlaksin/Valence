@@ -30,6 +30,7 @@ import com.lnight.valence.core.model.Plaintext
 import com.lnight.valence.core.model.PlaintextCodec
 import com.lnight.valence.core.model.PlaintextCodecResult
 import com.lnight.valence.core.model.PlaintextControl
+import com.lnight.valence.core.model.repository.AttachmentDownloadWorkScheduler
 import com.lnight.valence.core.model.repository.IdentityChangeObserver
 import com.lnight.valence.core.model.repository.OutboundDrainCoordinator
 import kotlinx.coroutines.withContext
@@ -65,6 +66,7 @@ internal class InboundFrameProcessor
         private val identityChangeObserver: IdentityChangeObserver,
         private val contactOperations: ContactOperationCoordinator,
         private val outboundDrainCoordinator: OutboundDrainCoordinator,
+        private val attachmentDownloadWorkScheduler: AttachmentDownloadWorkScheduler,
         private val dispatchers: DispatcherProvider,
         private val clock: Clock,
     ) : InboundQuarantineReplayer,
@@ -357,6 +359,9 @@ internal class InboundFrameProcessor
                     commit == DecryptedProcessingResult.Committed &&
                     (message != null || control is PlaintextControl.DeliveryKeyRotation)
                 ) {
+                    if (message?.attachments?.isNotEmpty() == true) {
+                        attachmentDownloadWorkScheduler.scheduleNow()
+                    }
                     onOutboundWorkQueued()
                 }
                 commit
@@ -434,6 +439,7 @@ internal class InboundFrameProcessor
                 kind = kind,
                 body = body,
                 replyToId = replyToId,
+                attachments = attachments,
                 sentAtMillis = sentAt,
                 serverSeq = serverSeq,
                 serverTsMillis = serverTsMillis,

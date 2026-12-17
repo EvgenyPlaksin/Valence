@@ -977,6 +977,7 @@ internal class OutboundDrainCoordinatorImpl
                                 body = message.body,
                                 replyToId = message.replyToId,
                                 senderProfile = senderProfile,
+                                attachments = message.attachments,
                             ),
                         )
                 ) {

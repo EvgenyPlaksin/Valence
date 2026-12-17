@@ -18,6 +18,10 @@ sealed interface AppError {
     data class Persistence(
         val reason: PersistenceFailure,
     ) : AppError
+
+    data class AttachmentTransfer(
+        val reason: AttachmentTransferFailure,
+    ) : AppError
 }
 
 enum class ValidationFailure {
@@ -28,4 +32,9 @@ enum class ValidationFailure {
 
 enum class PersistenceFailure {
     WriteFailed,
+}
+
+enum class AttachmentTransferFailure {
+    RecordingFailed,
+    UploadFailed,
 }

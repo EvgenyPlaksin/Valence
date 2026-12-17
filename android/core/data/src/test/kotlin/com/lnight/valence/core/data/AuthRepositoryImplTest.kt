@@ -26,6 +26,7 @@ import com.lnight.valence.core.database.InboundCommitResult
 import com.lnight.valence.core.database.InboundMessageCommit
 import com.lnight.valence.core.database.KyberPreKeyRole
 import com.lnight.valence.core.database.KyberPreKeyStorage
+import com.lnight.valence.core.database.LocalAttachmentStore
 import com.lnight.valence.core.database.LocalContactStore
 import com.lnight.valence.core.database.LocalConversationStore
 import com.lnight.valence.core.database.LocalKeyStore
@@ -177,6 +178,7 @@ class AuthRepositoryImplTest {
                 override val contactStore: LocalContactStore = contactStore
                 override val conversationStore: LocalConversationStore = UnusedConversationStore
                 override val messageStore: LocalMessageStore = UnusedMessageStore
+                override val attachmentStore: LocalAttachmentStore = EmptyLocalAttachmentStore
                 override val inboundStore = NoOpInboundStore
                 override val messageRequestStore = NoOpMessageRequestStore
                 override val outboxStore: LocalOutboxStore = UnusedOutboxStore

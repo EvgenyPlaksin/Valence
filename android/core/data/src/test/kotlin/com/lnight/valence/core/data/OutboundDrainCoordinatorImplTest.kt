@@ -392,6 +392,7 @@ class OutboundDrainCoordinatorImplTest {
                 override val contactStore = contactStore
                 override val conversationStore = conversationStore
                 override val messageStore = messageStore
+                override val attachmentStore = EmptyLocalAttachmentStore
                 override val inboundStore = NoOpInboundStore
                 override val messageRequestStore = NoOpMessageRequestStore
                 override val outboxStore = outboxStore

@@ -4,15 +4,25 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
+@Suppress("TooManyFunctions")
 internal interface MessageDao {
     @Query("SELECT * FROM message WHERE conversation_id = :conversationId ORDER BY sent_at DESC, message_id DESC")
     fun observeMessages(conversationId: String): Flow<List<MessageEntity>>
 
+    @Transaction
+    @Query("SELECT * FROM message WHERE conversation_id = :conversationId ORDER BY sent_at DESC, message_id DESC")
+    fun observeMessagesWithAttachments(conversationId: String): Flow<List<MessageWithAttachments>>
+
     @Query("SELECT * FROM message WHERE message_id = :messageId")
     suspend fun getMessage(messageId: String): MessageEntity?
+
+    @Transaction
+    @Query("SELECT * FROM message WHERE message_id = :messageId")
+    suspend fun getMessageWithAttachments(messageId: String): MessageWithAttachments?
 
     @Query(
         "SELECT * FROM message WHERE conversation_id = :conversationId ORDER BY sent_at DESC, message_id DESC LIMIT 1",

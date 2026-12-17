@@ -27,8 +27,9 @@ import androidx.room.TypeConverters
         RegistrationIdEntity::class,
         AccountStateEntity::class,
         UserPreferencesEntity::class,
+        MessageAttachmentEntity::class,
     ],
-    version = 13,
+    version = 14,
     exportSchema = true,
 )
 @TypeConverters(
@@ -46,6 +47,8 @@ internal abstract class RoomValenceDatabase : RoomDatabase() {
     abstract fun conversationDao(): ConversationDao
 
     abstract fun messageDao(): MessageDao
+
+    abstract fun attachmentDao(): AttachmentDao
 
     abstract fun outboxDao(): OutboxDao
 

@@ -30,6 +30,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class ConversationSummaryInstrumentedTest {
@@ -84,6 +85,62 @@ class ConversationSummaryInstrumentedTest {
                 assertEquals(0, conversation?.unreadCount)
                 assertEquals(null, databaseRows.messageDao().getMessage(inboundId.value))
                 assertTrue(databaseRows.sessionDao().getSession(contactId.value) == null)
+            }
+        }
+
+    @Test
+    fun deletingMessageCascadesAttachmentAndRemovesCachedFile() =
+        runBlocking {
+            withDatabase { database ->
+                val contactId = ContactId("attachment-delete-contact")
+                val conversationId = ConversationId("attachment-delete-conversation")
+                seedContact(database, contactId)
+                seedConversation(database, contactId, conversationId)
+                val room = (database as ValenceDatabaseImpl).roomDatabase
+                val messageId = MessageId("attachment-delete-message")
+                room.messageDao().insertMessage(
+                    MessageEntity(
+                        messageId = messageId.value,
+                        conversationId = conversationId.value,
+                        direction = MessageDirection.Inbound.ordinal,
+                        status = MessageStatus.Delivered.ordinal,
+                        kind = MessageKind.Attachment.ordinal,
+                        body = null,
+                        replyToId = null,
+                        sentAtMillis = 2_000L,
+                        serverSeq = 2,
+                        serverTsMillis = 2_000L,
+                        receivedAtMillis = 2_000L,
+                        createdAtMillis = 2_000L,
+                    ),
+                )
+                val attachmentsDirectory = File(context.noBackupFilesDir, "attachments")
+                assertTrue(attachmentsDirectory.mkdirs() || attachmentsDirectory.isDirectory)
+                val cachedFile = File.createTempFile("attachment-cache-", ".bin", attachmentsDirectory)
+                room.attachmentDao().insertAttachments(
+                    listOf(
+                        MessageAttachmentEntity(
+                            id = "attachment-delete-row",
+                            messageId = messageId.value,
+                            blobId = "blob-capability",
+                            encryptionKey = byteArrayOf(),
+                            digest = "",
+                            contentType = "application/octet-stream",
+                            sizeBytes = 1,
+                            fileName = null,
+                            durationMs = null,
+                            waveform = null,
+                            localPath = cachedFile.absolutePath,
+                            transferState = AttachmentTransferState.DOWNLOADED.ordinal,
+                        ),
+                    ),
+                )
+
+                val result = database.messageStore.deleteMessageLocally(messageId)
+
+                assertTrue(result is com.lnight.valence.core.model.repository.MessageDeletionResult.Deleted)
+                assertEquals(0, room.attachmentDao().countForMessage(messageId.value))
+                assertTrue(!cachedFile.exists())
             }
         }
 

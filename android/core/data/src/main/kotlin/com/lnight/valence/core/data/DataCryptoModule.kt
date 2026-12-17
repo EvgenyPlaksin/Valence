@@ -2,6 +2,8 @@ package com.lnight.valence.core.data
 
 import com.lnight.valence.core.common.IdGenerator
 import com.lnight.valence.core.database.DatabasePassphraseProvider
+import com.lnight.valence.core.model.AttachmentTransferRepository
+import com.lnight.valence.core.model.VoiceMemoRepository
 import com.lnight.valence.core.model.repository.AuthRepository
 import com.lnight.valence.core.model.repository.ContactRepository
 import com.lnight.valence.core.model.repository.ConversationRepository
@@ -61,6 +63,14 @@ internal abstract class DataCryptoModule {
 
     @Binds
     abstract fun bindMessageRepository(implementation: MessageRepositoryImpl): MessageRepository
+
+    @Binds
+    abstract fun bindAttachmentTransferRepository(
+        implementation: AttachmentTransferRepositoryImpl,
+    ): AttachmentTransferRepository
+
+    @Binds
+    abstract fun bindVoiceMemoRepository(implementation: VoiceMemoRepositoryImpl): VoiceMemoRepository
 
     @Binds
     abstract fun bindMessageRequestRepository(implementation: MessageRequestRepositoryImpl): MessageRequestRepository
