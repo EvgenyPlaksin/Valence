@@ -1,16 +1,22 @@
 package com.lnight.valence.core.database
 
+import com.lnight.valence.core.model.AttachmentLocalState
 import com.lnight.valence.core.model.AttachmentReference
+import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.MessageId
+import kotlinx.coroutines.flow.Flow
 
 interface LocalAttachmentStore {
     suspend fun insertForMessage(
         messageId: MessageId,
         references: List<AttachmentReference>,
         transferState: AttachmentTransferState,
+        localStates: List<AttachmentLocalState> = emptyList(),
     )
 
     suspend fun getForMessage(messageId: MessageId): List<StoredAttachment>
+
+    fun observeForConversation(conversationId: ConversationId): Flow<List<StoredAttachment>>
 
     suspend fun getPendingDownloads(limit: Int): List<StoredAttachment>
 

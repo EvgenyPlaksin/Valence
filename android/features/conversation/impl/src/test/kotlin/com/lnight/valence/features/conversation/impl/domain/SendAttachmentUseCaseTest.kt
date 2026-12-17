@@ -2,7 +2,10 @@ package com.lnight.valence.features.conversation.impl.domain
 
 import com.lnight.valence.core.common.Clock
 import com.lnight.valence.core.common.IdGenerator
+import com.lnight.valence.core.model.AttachmentLocalState
+import com.lnight.valence.core.model.AttachmentPresentation
 import com.lnight.valence.core.model.AttachmentReference
+import com.lnight.valence.core.model.AttachmentState
 import com.lnight.valence.core.model.AttachmentTransferRepository
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ConversationId
@@ -11,6 +14,8 @@ import com.lnight.valence.core.model.MessageDirection
 import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.MessageStatus
+import com.lnight.valence.core.model.StagedAttachment
+import com.lnight.valence.core.model.UploadedAttachment
 import com.lnight.valence.core.model.repository.MessageDeletionResult
 import com.lnight.valence.core.model.repository.MessageEnqueueResult
 import com.lnight.valence.core.model.repository.MessageRepository
@@ -34,7 +39,8 @@ class SendAttachmentUseCaseTest {
                     sizeBytes = 1,
                     digest = "",
                 )
-            val transfer = FakeAttachmentTransferRepository(Result.success(attachment))
+            val transfer =
+                FakeAttachmentTransferRepository(Result.success(UploadedAttachment(attachment, "cached-file")))
             val messages = FakeMessageRepository()
             val useCase =
                 SendAttachmentUseCase(
@@ -62,6 +68,10 @@ class SendAttachmentUseCaseTest {
 
             assertTrue(result is com.lnight.valence.core.common.AppResult.Success)
             assertEquals(listOf(attachment), messages.enqueuedMessage?.attachments)
+            assertEquals(
+                listOf(AttachmentLocalState(attachment.blobId, AttachmentState.UPLOADED, "cached-file")),
+                messages.enqueuedMessage?.localAttachments,
+            )
             assertEquals(MessageKind.Attachment, messages.enqueuedMessage?.kind)
             assertEquals("private-file", transfer.uploadedPath)
         }
@@ -100,9 +110,15 @@ class SendAttachmentUseCaseTest {
         }
 
     private class FakeAttachmentTransferRepository(
-        private val uploadResult: Result<AttachmentReference>,
+        private val uploadResult: Result<UploadedAttachment>,
     ) : AttachmentTransferRepository {
         var uploadedPath: String? = null
+
+        override fun observeConversation(conversationId: ConversationId): Flow<List<AttachmentPresentation>> =
+            emptyFlow()
+
+        override suspend fun stageSource(uri: String): Result<StagedAttachment> =
+            Result.failure(UnsupportedOperationException())
 
         override suspend fun upload(
             sourcePath: String,
@@ -110,12 +126,21 @@ class SendAttachmentUseCaseTest {
             contentType: String,
             durationMs: Long?,
             waveform: List<Int>?,
-        ): Result<AttachmentReference> {
+        ): Result<UploadedAttachment> {
             uploadedPath = sourcePath
             return uploadResult
         }
 
         override suspend fun downloadPending(): Result<Unit> = Result.success(Unit)
+
+        override suspend fun copyForExternalUse(localPath: String): Result<String> =
+            Result.failure(UnsupportedOperationException())
+
+        override suspend fun deleteStagedFile(filePath: String) = Unit
+
+        override suspend fun deleteTemporarySource(filePath: String) = Unit
+
+        override suspend fun deleteCachedFile(filePath: String) = Unit
     }
 
     private class FakeMessageRepository : MessageRepository {

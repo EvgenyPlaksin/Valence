@@ -3,6 +3,9 @@ package com.lnight.valence.features.conversation.impl.presentation
 import com.lnight.valence.core.common.AppResult
 import com.lnight.valence.core.common.Clock
 import com.lnight.valence.core.common.IdGenerator
+import com.lnight.valence.core.model.AttachmentPresentation
+import com.lnight.valence.core.model.AttachmentReference
+import com.lnight.valence.core.model.AttachmentTransferRepository
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactSafetyNumberResult
@@ -20,6 +23,12 @@ import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.MessageStatus
 import com.lnight.valence.core.model.ScannedSafetyNumberVerificationResult
 import com.lnight.valence.core.model.SessionSetupResult
+import com.lnight.valence.core.model.StagedAttachment
+import com.lnight.valence.core.model.UploadedAttachment
+import com.lnight.valence.core.model.VoiceMemoPlayerState
+import com.lnight.valence.core.model.VoiceMemoRecording
+import com.lnight.valence.core.model.VoiceMemoRecordingState
+import com.lnight.valence.core.model.VoiceMemoRepository
 import com.lnight.valence.core.model.repository.ContactRepository
 import com.lnight.valence.core.model.repository.ConversationMutationResult
 import com.lnight.valence.core.model.repository.ConversationRepository
@@ -28,22 +37,31 @@ import com.lnight.valence.core.model.repository.MessageRepository
 import com.lnight.valence.core.model.repository.MessageRetryResult
 import com.lnight.valence.core.model.repository.SessionRepository
 import com.lnight.valence.features.conversation.impl.domain.AcceptChangedIdentityUseCase
+import com.lnight.valence.features.conversation.impl.domain.CopyAttachmentForExternalUseCase
 import com.lnight.valence.features.conversation.impl.domain.DeleteConversationUseCase
 import com.lnight.valence.features.conversation.impl.domain.DeleteMessageLocallyUseCase
 import com.lnight.valence.features.conversation.impl.domain.LoadSafetyNumberUseCase
 import com.lnight.valence.features.conversation.impl.domain.MarkConversationReadUseCase
+import com.lnight.valence.features.conversation.impl.domain.ObserveConversationAttachmentsUseCase
 import com.lnight.valence.features.conversation.impl.domain.ObserveConversationDetailUseCase
 import com.lnight.valence.features.conversation.impl.domain.RenameContactUseCase
 import com.lnight.valence.features.conversation.impl.domain.RetryMessageUseCase
+import com.lnight.valence.features.conversation.impl.domain.SendAttachmentFromUriUseCase
+import com.lnight.valence.features.conversation.impl.domain.SendAttachmentUseCase
 import com.lnight.valence.features.conversation.impl.domain.SendMessageUseCase
+import com.lnight.valence.features.conversation.impl.domain.SendVoiceMemoUseCase
 import com.lnight.valence.features.conversation.impl.domain.SetConversationBlockedUseCase
 import com.lnight.valence.features.conversation.impl.domain.SetConversationMutedUseCase
 import com.lnight.valence.features.conversation.impl.domain.VerifySafetyNumberUseCase
 import com.lnight.valence.features.conversation.impl.domain.VerifyScannedSafetyNumberUseCase
+import com.lnight.valence.features.conversation.impl.domain.VoiceMemoPlaybackUseCase
+import com.lnight.valence.features.conversation.impl.domain.VoiceMemoRecordingUseCase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -361,6 +379,61 @@ class ConversationViewModelTest {
 
         val observeDetail = ObserveConversationDetailUseCase(conversationRepository)
         val send = SendMessageUseCase(messageRepository, idGenerator, clock)
+        val attachmentTransfer =
+            object : AttachmentTransferRepository {
+                override fun observeConversation(conversationId: ConversationId): Flow<List<AttachmentPresentation>> =
+                    emptyFlow()
+
+                override suspend fun stageSource(uri: String): Result<StagedAttachment> =
+                    Result.failure(UnsupportedOperationException())
+
+                override suspend fun upload(
+                    sourcePath: String,
+                    fileName: String?,
+                    contentType: String,
+                    durationMs: Long?,
+                    waveform: List<Int>?,
+                ): Result<UploadedAttachment> = Result.failure(UnsupportedOperationException())
+
+                override suspend fun downloadPending(): Result<Unit> = Result.success(Unit)
+
+                override suspend fun copyForExternalUse(localPath: String): Result<String> =
+                    Result.failure(UnsupportedOperationException())
+
+                override suspend fun deleteStagedFile(filePath: String) = Unit
+
+                override suspend fun deleteTemporarySource(filePath: String) = Unit
+
+                override suspend fun deleteCachedFile(filePath: String) = Unit
+            }
+        val sendAttachment = SendAttachmentUseCase(attachmentTransfer, messageRepository, idGenerator, clock)
+        val voiceMemoRepository =
+            object : VoiceMemoRepository {
+                override val recordingState =
+                    MutableStateFlow<VoiceMemoRecordingState>(VoiceMemoRecordingState.Idle)
+                override val playerState = MutableStateFlow(VoiceMemoPlayerState())
+
+                override suspend fun startRecording(): Result<Unit> = Result.success(Unit)
+
+                override suspend fun pauseRecording(): Result<Unit> = Result.success(Unit)
+
+                override suspend fun resumeRecording(): Result<Unit> = Result.success(Unit)
+
+                override suspend fun stopRecording(): Result<VoiceMemoRecording> =
+                    Result.failure(UnsupportedOperationException())
+
+                override suspend fun cancelRecording() = Unit
+
+                override suspend fun play(filePath: String): Result<Unit> = Result.success(Unit)
+
+                override suspend fun pause() = Unit
+
+                override suspend fun seekTo(positionMs: Int) = Unit
+
+                override suspend fun cycleSpeed(): Result<Float> = Result.success(1f)
+
+                override suspend fun releasePlayer() = Unit
+            }
         val retry = RetryMessageUseCase(messageRepository)
         val loadSafety = LoadSafetyNumberUseCase(sessionRepository)
         val verifySafety = VerifySafetyNumberUseCase(contactRepository, sessionRepository)
@@ -381,6 +454,12 @@ class ConversationViewModelTest {
             DeleteConversationUseCase(conversationRepository, contactRepository),
             RenameContactUseCase(contactRepository),
             DeleteMessageLocallyUseCase(messageRepository),
+            ObserveConversationAttachmentsUseCase(attachmentTransfer),
+            SendAttachmentFromUriUseCase(attachmentTransfer, sendAttachment),
+            SendVoiceMemoUseCase(sendAttachment, attachmentTransfer),
+            VoiceMemoRecordingUseCase(voiceMemoRepository),
+            VoiceMemoPlaybackUseCase(voiceMemoRepository),
+            CopyAttachmentForExternalUseCase(attachmentTransfer),
         )
     }
 }

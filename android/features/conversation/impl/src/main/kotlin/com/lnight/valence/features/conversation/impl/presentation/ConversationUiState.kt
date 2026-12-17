@@ -1,17 +1,25 @@
 package com.lnight.valence.features.conversation.impl.presentation
 
+import com.lnight.valence.core.model.AttachmentPresentation
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageId
+import com.lnight.valence.core.model.VoiceMemoPlayerState
+import com.lnight.valence.core.model.VoiceMemoRecordingState
 
 data class ConversationUiState(
     val contactId: ContactId? = null,
     val conversationId: ConversationId? = null,
     val contact: Contact? = null,
     val messages: List<Message> = emptyList(),
+    val attachments: List<AttachmentPresentation> = emptyList(),
+    val recordingState: VoiceMemoRecordingState = VoiceMemoRecordingState.Idle,
+    val playerState: VoiceMemoPlayerState = VoiceMemoPlayerState(),
+    val isRecordingLocked: Boolean = false,
+    val fullscreenImage: AttachmentPresentation? = null,
     val hasStaleDeliveryKey: Boolean = false,
     val isMuted: Boolean = false,
     val composerText: String = "",
@@ -133,7 +141,62 @@ sealed interface ConversationUiAction {
 
     data object DismissAttachmentSheet : ConversationUiAction
 
-    data object AttachmentOptionSelected : ConversationUiAction
+    data class AttachmentOptionSelected(
+        val option: AttachmentPickerOption,
+    ) : ConversationUiAction
+
+    data class AttachmentSourceSelected(
+        val uri: String,
+        val temporarySourcePath: String? = null,
+    ) : ConversationUiAction
+
+    data object AttachmentSourceFailed : ConversationUiAction
+
+    data object StartVoiceMemoRecording : ConversationUiAction
+
+    data object RequestVoiceMemoPermission : ConversationUiAction
+
+    data class VoiceMemoPermissionChanged(
+        val granted: Boolean,
+    ) : ConversationUiAction
+
+    data object StopVoiceMemoRecording : ConversationUiAction
+
+    data object PauseVoiceMemoRecording : ConversationUiAction
+
+    data object ResumeVoiceMemoRecording : ConversationUiAction
+
+    data object CancelVoiceMemoRecording : ConversationUiAction
+
+    data object LockVoiceMemoRecording : ConversationUiAction
+
+    data class PlayVoiceMemo(
+        val filePath: String,
+    ) : ConversationUiAction
+
+    data object PauseVoiceMemo : ConversationUiAction
+
+    data class SeekVoiceMemo(
+        val positionMs: Int,
+    ) : ConversationUiAction
+
+    data object CycleVoiceMemoSpeed : ConversationUiAction
+
+    data object ReleaseVoiceMemoPlayer : ConversationUiAction
+
+    data class OpenImageViewer(
+        val blobId: String,
+    ) : ConversationUiAction
+
+    data object CloseImageViewer : ConversationUiAction
+
+    data class RequestOpenAttachment(
+        val blobId: String,
+    ) : ConversationUiAction
+
+    data class RequestShareAttachment(
+        val blobId: String,
+    ) : ConversationUiAction
 
     data object ToggleOverflowMenu : ConversationUiAction
 
@@ -215,6 +278,22 @@ sealed interface ConversationUiEvent {
 
     data object OpenAddContactInPaste : ConversationUiEvent
 
+    data class LaunchAttachmentPicker(
+        val option: AttachmentPickerOption,
+    ) : ConversationUiEvent
+
+    data object RequestVoiceMemoPermission : ConversationUiEvent
+
+    data class OpenExternalAttachment(
+        val localPath: String,
+        val contentType: String,
+    ) : ConversationUiEvent
+
+    data class ShareAttachment(
+        val localPath: String,
+        val contentType: String,
+    ) : ConversationUiEvent
+
     data class ShowSnackbar(
         val message: ConversationSnackbar,
     ) : ConversationUiEvent
@@ -232,4 +311,13 @@ enum class ConversationSnackbar {
     MessageDeleted,
     MessageDeleteFailed,
     OriginalMessageNotFound,
+    VoiceMemoTooShort,
+    AttachmentFailed,
+    VoiceMemoPermissionDenied,
+}
+
+enum class AttachmentPickerOption {
+    Gallery,
+    Camera,
+    File,
 }

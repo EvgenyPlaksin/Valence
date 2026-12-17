@@ -5,26 +5,36 @@ import androidx.lifecycle.viewModelScope
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactSafetyNumberResult
 import com.lnight.valence.core.model.ContactTrustState
+import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageStatus
+import com.lnight.valence.core.model.VoiceMemoRecordingState
 import com.lnight.valence.core.model.repository.MessageRetryResult
 import com.lnight.valence.features.conversation.impl.domain.AcceptChangedIdentityResult
 import com.lnight.valence.features.conversation.impl.domain.AcceptChangedIdentityUseCase
+import com.lnight.valence.features.conversation.impl.domain.CopyAttachmentForExternalUseCase
 import com.lnight.valence.features.conversation.impl.domain.DeleteConversationUseCase
 import com.lnight.valence.features.conversation.impl.domain.DeleteMessageLocallyUseCase
 import com.lnight.valence.features.conversation.impl.domain.LoadSafetyNumberUseCase
 import com.lnight.valence.features.conversation.impl.domain.MarkConversationReadUseCase
+import com.lnight.valence.features.conversation.impl.domain.ObserveConversationAttachmentsUseCase
 import com.lnight.valence.features.conversation.impl.domain.ObserveConversationDetailUseCase
 import com.lnight.valence.features.conversation.impl.domain.RenameContactUseCase
 import com.lnight.valence.features.conversation.impl.domain.RetryMessageUseCase
+import com.lnight.valence.features.conversation.impl.domain.SendAttachmentFromUriUseCase
 import com.lnight.valence.features.conversation.impl.domain.SendMessageUseCase
+import com.lnight.valence.features.conversation.impl.domain.SendVoiceMemoUseCase
 import com.lnight.valence.features.conversation.impl.domain.SetConversationBlockedUseCase
 import com.lnight.valence.features.conversation.impl.domain.SetConversationMutedUseCase
 import com.lnight.valence.features.conversation.impl.domain.VerifySafetyNumberResult
 import com.lnight.valence.features.conversation.impl.domain.VerifySafetyNumberUseCase
 import com.lnight.valence.features.conversation.impl.domain.VerifyScannedSafetyNumberResult
 import com.lnight.valence.features.conversation.impl.domain.VerifyScannedSafetyNumberUseCase
+import com.lnight.valence.features.conversation.impl.domain.VoiceMemoPlaybackAction
+import com.lnight.valence.features.conversation.impl.domain.VoiceMemoPlaybackUseCase
+import com.lnight.valence.features.conversation.impl.domain.VoiceMemoRecordingAction
+import com.lnight.valence.features.conversation.impl.domain.VoiceMemoRecordingUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,6 +63,12 @@ class ConversationViewModel
         private val deleteConversation: DeleteConversationUseCase,
         private val renameContact: RenameContactUseCase,
         private val deleteMessageLocally: DeleteMessageLocallyUseCase,
+        private val observeConversationAttachments: ObserveConversationAttachmentsUseCase,
+        private val sendAttachmentFromUri: SendAttachmentFromUriUseCase,
+        private val sendVoiceMemo: SendVoiceMemoUseCase,
+        private val voiceMemoRecording: VoiceMemoRecordingUseCase,
+        private val voiceMemoPlayback: VoiceMemoPlaybackUseCase,
+        private val copyAttachmentForExternalUse: CopyAttachmentForExternalUseCase,
     ) : ViewModel() {
         private val mutableUiState = MutableStateFlow(ConversationUiState())
         val uiState = mutableUiState.asStateFlow()
@@ -61,10 +77,26 @@ class ConversationViewModel
         val events = eventChannel.receiveAsFlow()
 
         private var detailJob: kotlinx.coroutines.Job? = null
+        private var attachmentJob: kotlinx.coroutines.Job? = null
+        private var observedAttachmentConversationId: ConversationId? = null
         private var safetyNumberJob: kotlinx.coroutines.Job? = null
         private var lastInvalidPayload: String? = null
         private var lastInvalidPayloadAtMillis = 0L
         private var hasQueuedOutboundMessage = false
+        private var isVoiceMemoPermissionPending = false
+
+        init {
+            viewModelScope.launch {
+                voiceMemoRecording.state.collect { recording ->
+                    mutableUiState.value = mutableUiState.value.copy(recordingState = recording)
+                }
+            }
+            viewModelScope.launch {
+                voiceMemoPlayback.state.collect { player ->
+                    mutableUiState.value = mutableUiState.value.copy(playerState = player)
+                }
+            }
+        }
 
         @Suppress("CyclomaticComplexMethod", "LongMethod")
         fun onAction(action: ConversationUiAction) {
@@ -183,13 +215,100 @@ class ConversationViewModel
                     mutableUiState.value = mutableUiState.value.copy(isAttachmentSheetVisible = false)
                 }
 
-                ConversationUiAction.AttachmentOptionSelected -> {
+                is ConversationUiAction.AttachmentOptionSelected -> {
                     mutableUiState.value = mutableUiState.value.copy(isAttachmentSheetVisible = false)
-                    emitEvent(
-                        ConversationUiEvent.ShowSnackbar(
-                            ConversationSnackbar.AttachmentPickerDeferred,
-                        ),
-                    )
+                    emitEvent(ConversationUiEvent.LaunchAttachmentPicker(action.option))
+                }
+
+                is ConversationUiAction.AttachmentSourceSelected -> {
+                    sendAttachment(action.uri, action.temporarySourcePath)
+                }
+
+                ConversationUiAction.AttachmentSourceFailed -> {
+                    mutableUiState.value =
+                        mutableUiState.value.copy(error = ConversationError.ActionFailed)
+                }
+
+                ConversationUiAction.StartVoiceMemoRecording -> {
+                    isVoiceMemoPermissionPending = false
+                    startVoiceMemoRecording()
+                }
+
+                ConversationUiAction.RequestVoiceMemoPermission -> {
+                    isVoiceMemoPermissionPending = true
+                    emitEvent(ConversationUiEvent.RequestVoiceMemoPermission)
+                }
+
+                is ConversationUiAction.VoiceMemoPermissionChanged -> {
+                    val permissionWasPending = isVoiceMemoPermissionPending
+                    isVoiceMemoPermissionPending = false
+                    if (permissionWasPending && action.granted) {
+                        startVoiceMemoRecording()
+                    } else if (permissionWasPending) {
+                        emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.VoiceMemoPermissionDenied))
+                    }
+                }
+
+                ConversationUiAction.StopVoiceMemoRecording -> {
+                    isVoiceMemoPermissionPending = false
+                    stopAndSendVoiceMemo()
+                }
+
+                ConversationUiAction.PauseVoiceMemoRecording -> {
+                    runVoiceMemoRecordingControl(VoiceMemoRecordingAction.Pause)
+                }
+
+                ConversationUiAction.ResumeVoiceMemoRecording -> {
+                    runVoiceMemoRecordingControl(VoiceMemoRecordingAction.Resume)
+                }
+
+                ConversationUiAction.CancelVoiceMemoRecording -> {
+                    isVoiceMemoPermissionPending = false
+                    viewModelScope.launch {
+                        voiceMemoRecording(VoiceMemoRecordingAction.Cancel)
+                        mutableUiState.value = mutableUiState.value.copy(isRecordingLocked = false)
+                    }
+                }
+
+                ConversationUiAction.LockVoiceMemoRecording -> {
+                    mutableUiState.value = mutableUiState.value.copy(isRecordingLocked = true)
+                }
+
+                is ConversationUiAction.PlayVoiceMemo -> {
+                    runVoiceMemoPlayback(VoiceMemoPlaybackAction.Play(action.filePath))
+                }
+
+                ConversationUiAction.PauseVoiceMemo -> {
+                    runVoiceMemoPlayback(VoiceMemoPlaybackAction.Pause)
+                }
+
+                is ConversationUiAction.SeekVoiceMemo -> {
+                    runVoiceMemoPlayback(VoiceMemoPlaybackAction.Seek(action.positionMs))
+                }
+
+                ConversationUiAction.CycleVoiceMemoSpeed -> {
+                    runVoiceMemoPlayback(VoiceMemoPlaybackAction.CycleSpeed)
+                }
+
+                ConversationUiAction.ReleaseVoiceMemoPlayer -> {
+                    runVoiceMemoPlayback(VoiceMemoPlaybackAction.Release)
+                }
+
+                is ConversationUiAction.OpenImageViewer -> {
+                    val attachment = mutableUiState.value.attachments.firstOrNull { it.blobId == action.blobId }
+                    mutableUiState.value = mutableUiState.value.copy(fullscreenImage = attachment)
+                }
+
+                ConversationUiAction.CloseImageViewer -> {
+                    mutableUiState.value = mutableUiState.value.copy(fullscreenImage = null)
+                }
+
+                is ConversationUiAction.RequestOpenAttachment -> {
+                    prepareExternalAttachment(action.blobId, false)
+                }
+
+                is ConversationUiAction.RequestShareAttachment -> {
+                    prepareExternalAttachment(action.blobId, true)
                 }
 
                 ConversationUiAction.ToggleOverflowMenu -> {
@@ -369,6 +488,8 @@ class ConversationViewModel
                 hasQueuedOutboundMessage = false
             }
             detailJob?.cancel()
+            attachmentJob?.cancel()
+            observedAttachmentConversationId = null
             mutableUiState.value = ConversationUiState(contactId = contactId, isLoading = true)
             detailJob =
                 viewModelScope.launch {
@@ -405,6 +526,7 @@ class ConversationViewModel
                                             ),
                                     )
                                 }
+                            detail?.conversation?.id?.let(::observeAttachments)
                             if (
                                 detail?.conversation?.let { conversation ->
                                     conversation.unreadCount > 0 ||
@@ -414,10 +536,126 @@ class ConversationViewModel
                                         }
                                 } == true
                             ) {
-                                detail.conversation?.id?.let { markConversationRead(it) }
+                                detail?.conversation?.id?.let { markConversationRead(it) }
                             }
                         }
                 }
+        }
+
+        private fun observeAttachments(conversationId: ConversationId) {
+            if (observedAttachmentConversationId == conversationId) return
+            observedAttachmentConversationId = conversationId
+            attachmentJob?.cancel()
+            attachmentJob =
+                viewModelScope.launch {
+                    observeConversationAttachments(conversationId)
+                        .catch {
+                            mutableUiState.value =
+                                mutableUiState.value.copy(error = ConversationError.ActionFailed)
+                        }.collect { attachments ->
+                            mutableUiState.value = mutableUiState.value.copy(attachments = attachments)
+                        }
+                }
+        }
+
+        private fun sendAttachment(
+            uri: String,
+            temporarySourcePath: String?,
+        ) {
+            val contactId = mutableUiState.value.contactId ?: return
+            mutableUiState.value = mutableUiState.value.copy(isSending = true, error = null)
+            viewModelScope.launch {
+                when (sendAttachmentFromUri(contactId, uri, temporarySourcePath)) {
+                    is com.lnight.valence.core.common.AppResult.Success -> {
+                        mutableUiState.value = mutableUiState.value.copy(isSending = false)
+                        emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.MessageQueued))
+                        hasQueuedOutboundMessage = true
+                    }
+
+                    is com.lnight.valence.core.common.AppResult.Failure -> {
+                        mutableUiState.value =
+                            mutableUiState.value.copy(isSending = false, error = ConversationError.SendFailed)
+                        emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.AttachmentFailed))
+                    }
+                }
+            }
+        }
+
+        private fun stopAndSendVoiceMemo() {
+            val contactId = mutableUiState.value.contactId ?: return
+            viewModelScope.launch {
+                val durationAtStop =
+                    (mutableUiState.value.recordingState as? VoiceMemoRecordingState.Recording)?.durationMs
+                val stopped = voiceMemoRecording(VoiceMemoRecordingAction.Stop)
+                val recording = stopped.getOrNull()
+                if (recording == null) {
+                    mutableUiState.value = mutableUiState.value.copy(isRecordingLocked = false)
+                    if (durationAtStop != null && durationAtStop < MIN_VOICE_MEMO_DURATION_MILLIS) {
+                        emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.VoiceMemoTooShort))
+                    } else {
+                        mutableUiState.value = mutableUiState.value.copy(error = ConversationError.ActionFailed)
+                    }
+                    return@launch
+                }
+                mutableUiState.value = mutableUiState.value.copy(isRecordingLocked = false, isSending = true)
+                when (sendVoiceMemo(contactId, recording)) {
+                    is com.lnight.valence.core.common.AppResult.Success -> {
+                        mutableUiState.value = mutableUiState.value.copy(isSending = false)
+                        emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.MessageQueued))
+                        hasQueuedOutboundMessage = true
+                    }
+
+                    is com.lnight.valence.core.common.AppResult.Failure -> {
+                        mutableUiState.value =
+                            mutableUiState.value.copy(isSending = false, error = ConversationError.SendFailed)
+                        emitEvent(ConversationUiEvent.ShowSnackbar(ConversationSnackbar.AttachmentFailed))
+                    }
+                }
+            }
+        }
+
+        private fun startVoiceMemoRecording() {
+            viewModelScope.launch {
+                if (voiceMemoRecording(VoiceMemoRecordingAction.Start).isFailure) {
+                    mutableUiState.value = mutableUiState.value.copy(error = ConversationError.ActionFailed)
+                }
+            }
+        }
+
+        private fun runVoiceMemoRecordingControl(action: VoiceMemoRecordingAction) {
+            viewModelScope.launch {
+                if (voiceMemoRecording(action).isFailure) {
+                    mutableUiState.value = mutableUiState.value.copy(error = ConversationError.ActionFailed)
+                }
+            }
+        }
+
+        private fun runVoiceMemoPlayback(action: VoiceMemoPlaybackAction) {
+            viewModelScope.launch {
+                if (voiceMemoPlayback(action).isFailure) {
+                    mutableUiState.value = mutableUiState.value.copy(error = ConversationError.ActionFailed)
+                }
+            }
+        }
+
+        private fun prepareExternalAttachment(
+            blobId: String,
+            share: Boolean,
+        ) {
+            val attachment = mutableUiState.value.attachments.firstOrNull { it.blobId == blobId } ?: return
+            val localPath = attachment.localPath ?: return
+            viewModelScope.launch {
+                val path =
+                    copyAttachmentForExternalUse(localPath).getOrElse {
+                        mutableUiState.value = mutableUiState.value.copy(error = ConversationError.ActionFailed)
+                        return@launch
+                    }
+                if (share) {
+                    emitEvent(ConversationUiEvent.ShareAttachment(path, attachment.contentType))
+                } else {
+                    emitEvent(ConversationUiEvent.OpenExternalAttachment(path, attachment.contentType))
+                }
+            }
         }
 
         private fun sendCurrentMessage() {
@@ -836,5 +1074,6 @@ class ConversationViewModel
         private companion object {
             const val MAX_DISPLAY_NAME_LENGTH = 64
             const val INVALID_FORMAT_COOLDOWN_MILLIS = 2000L
+            const val MIN_VOICE_MEMO_DURATION_MILLIS = 350L
         }
     }

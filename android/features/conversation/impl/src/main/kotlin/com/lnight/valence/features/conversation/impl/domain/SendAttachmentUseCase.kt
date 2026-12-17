@@ -6,12 +6,16 @@ import com.lnight.valence.core.common.AttachmentTransferFailure
 import com.lnight.valence.core.common.Clock
 import com.lnight.valence.core.common.IdGenerator
 import com.lnight.valence.core.common.PersistenceFailure
+import com.lnight.valence.core.common.ValidationFailure
+import com.lnight.valence.core.model.AttachmentLocalState
+import com.lnight.valence.core.model.AttachmentState
 import com.lnight.valence.core.model.AttachmentTransferRepository
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageDirection
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.MessageStatus
+import com.lnight.valence.core.model.UploadedAttachment
 import com.lnight.valence.core.model.repository.MessageEnqueueFailure
 import com.lnight.valence.core.model.repository.MessageEnqueueResult
 import com.lnight.valence.core.model.repository.MessageRepository
@@ -46,39 +50,58 @@ class SendAttachmentUseCase
                             AppError.AttachmentTransfer(AttachmentTransferFailure.UploadFailed),
                         )
                     }
+            return enqueueAttachment(contactId, createMessage(attachment), attachment.localPath)
+        }
+
+        private fun createMessage(attachment: UploadedAttachment): Message {
             val nowMillis = clock.nowMillis()
-            val message =
-                Message(
-                    id = idGenerator.newMessageId(),
-                    conversationId = idGenerator.newConversationId(),
-                    direction = MessageDirection.Outbound,
-                    status = MessageStatus.Pending,
-                    kind = MessageKind.Attachment,
-                    body = null,
-                    replyToId = null,
-                    sentAtMillis = nowMillis,
-                    serverSeq = null,
-                    serverTsMillis = null,
-                    receivedAtMillis = null,
-                    createdAtMillis = nowMillis,
-                    attachments = listOf(attachment),
-                )
-            return when (val result = messageRepository.enqueue(contactId, message)) {
+            return Message(
+                id = idGenerator.newMessageId(),
+                conversationId = idGenerator.newConversationId(),
+                direction = MessageDirection.Outbound,
+                status = MessageStatus.Pending,
+                kind = MessageKind.Attachment,
+                body = null,
+                replyToId = null,
+                sentAtMillis = nowMillis,
+                serverSeq = null,
+                serverTsMillis = null,
+                receivedAtMillis = null,
+                createdAtMillis = nowMillis,
+                attachments = listOf(attachment.reference),
+                localAttachments =
+                    listOf(
+                        AttachmentLocalState(
+                            blobId = attachment.reference.blobId,
+                            state = AttachmentState.UPLOADED,
+                            localPath = attachment.localPath,
+                        ),
+                    ),
+            )
+        }
+
+        private suspend fun enqueueAttachment(
+            contactId: ContactId,
+            message: Message,
+            localPath: String,
+        ): AppResult<Message> =
+            when (val result = messageRepository.enqueue(contactId, message)) {
                 is MessageEnqueueResult.Enqueued -> {
                     AppResult.Success(result.message)
                 }
 
                 is MessageEnqueueResult.Failed -> {
+                    attachmentTransferRepository.deleteCachedFile(localPath)
                     when (result.reason) {
                         MessageEnqueueFailure.UnknownContact -> {
                             AppResult.Failure(
-                                AppError.Validation(com.lnight.valence.core.common.ValidationFailure.UnknownContact),
+                                AppError.Validation(ValidationFailure.UnknownContact),
                             )
                         }
 
                         MessageEnqueueFailure.BlockedContact -> {
                             AppResult.Failure(
-                                AppError.Validation(com.lnight.valence.core.common.ValidationFailure.BlockedContact),
+                                AppError.Validation(ValidationFailure.BlockedContact),
                             )
                         }
 
@@ -88,5 +111,4 @@ class SendAttachmentUseCase
                     }
                 }
             }
-        }
     }

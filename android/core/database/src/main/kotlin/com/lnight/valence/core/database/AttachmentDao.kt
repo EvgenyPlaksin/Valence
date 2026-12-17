@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
 
 @Dao
 internal interface AttachmentDao {
@@ -12,6 +13,17 @@ internal interface AttachmentDao {
 
     @Query("SELECT * FROM message_attachment WHERE message_id = :messageId ORDER BY id")
     suspend fun getForMessage(messageId: String): List<MessageAttachmentEntity>
+
+    @Query(
+        """
+        SELECT message_attachment.*
+        FROM message_attachment
+        INNER JOIN message ON message.message_id = message_attachment.message_id
+        WHERE message.conversation_id = :conversationId
+        ORDER BY message.sent_at, message.message_id, message_attachment.id
+        """,
+    )
+    fun observeForConversation(conversationId: String): Flow<List<MessageAttachmentEntity>>
 
     @Query(
         "SELECT * FROM message_attachment WHERE transfer_state = :transferState ORDER BY id LIMIT :limit",

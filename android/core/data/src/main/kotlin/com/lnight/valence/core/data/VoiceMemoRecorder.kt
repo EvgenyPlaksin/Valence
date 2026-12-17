@@ -39,6 +39,10 @@ class VoiceMemoRecorder
         private var recorder: MediaRecorder? = null
         private var outputFile: File? = null
         private var startedAtMillis = 0L
+
+        @Volatile private var accumulatedPauseMillis = 0L
+
+        @Volatile private var pausedAtMillis: Long? = null
         private var samplingJob: Job? = null
         private var samplingFailure: Throwable? = null
         private var completedRecording: VoiceMemoRecording? = null
@@ -70,10 +74,72 @@ class VoiceMemoRecorder
                     recorder = activeRecorder
                     outputFile = file
                     startedAtMillis = SystemClock.elapsedRealtime()
+                    accumulatedPauseMillis = 0L
+                    pausedAtMillis = null
                     waveform.clear()
                     mutableState.value = VoiceMemoRecordingState.Recording(0, emptyList())
                     samplingJob = scope.launch { sample(activeRecorder) }
                     Result.success(Unit)
+                }
+            }
+
+        suspend fun pause(): Result<Unit> =
+            withContext(dispatchers.io) {
+                lock.withLock {
+                    val activeRecorder =
+                        recorder ?: return@withContext Result.failure(
+                            IllegalStateException("No voice memo is recording"),
+                        )
+                    if (pausedAtMillis != null) return@withContext Result.success(Unit)
+                    if (!hasRecordingPermission()) {
+                        outputFile?.let { cancelLocked(activeRecorder, it) }
+                        return@withContext Result.failure(SecurityException("RECORD_AUDIO permission was revoked"))
+                    }
+                    return@withContext try {
+                        activeRecorder.pause()
+                        pausedAtMillis = SystemClock.elapsedRealtime()
+                        (mutableState.value as? VoiceMemoRecordingState.Recording)?.let { recording ->
+                            mutableState.value =
+                                recording.copy(
+                                    durationMs = elapsedDuration(),
+                                    isPaused = true,
+                                )
+                        }
+                        Result.success(Unit)
+                    } catch (failure: IllegalStateException) {
+                        Result.failure(failure)
+                    }
+                }
+            }
+
+        suspend fun resume(): Result<Unit> =
+            withContext(dispatchers.io) {
+                lock.withLock {
+                    val activeRecorder =
+                        recorder ?: return@withContext Result.failure(
+                            IllegalStateException("No voice memo is recording"),
+                        )
+                    val pausedAt = pausedAtMillis ?: return@withContext Result.success(Unit)
+                    if (!hasRecordingPermission()) {
+                        outputFile?.let { cancelLocked(activeRecorder, it) }
+                        return@withContext Result.failure(SecurityException("RECORD_AUDIO permission was revoked"))
+                    }
+                    return@withContext try {
+                        activeRecorder.resume()
+                        accumulatedPauseMillis +=
+                            RecordingDuration.elapsed(pausedAt, SystemClock.elapsedRealtime())
+                        pausedAtMillis = null
+                        (mutableState.value as? VoiceMemoRecordingState.Recording)?.let { recording ->
+                            mutableState.value =
+                                recording.copy(
+                                    durationMs = elapsedDuration(),
+                                    isPaused = false,
+                                )
+                        }
+                        Result.success(Unit)
+                    } catch (failure: IllegalStateException) {
+                        Result.failure(failure)
+                    }
                 }
             }
 
@@ -103,12 +169,14 @@ class VoiceMemoRecorder
                     samplingJob = null
                     val durationMillis = elapsedDuration()
                     return@withContext try {
+                        if (pausedAtMillis != null) activeRecorder.resume()
                         activeRecorder.stop()
                         activeRecorder.release()
                         recorder = null
                         outputFile = null
+                        clearPauseState()
                         mutableState.value = VoiceMemoRecordingState.Idle
-                        if (durationMillis < MIN_DURATION_MILLIS) {
+                        if (!RecordingDuration.isLongEnough(durationMillis)) {
                             deleteRecordingFile(file)
                             Result.failure(VoiceMemoTooShortException())
                         } else {
@@ -126,6 +194,7 @@ class VoiceMemoRecorder
                         } finally {
                             recorder = null
                             outputFile = null
+                            clearPauseState()
                             try {
                                 deleteRecordingFile(file)
                             } finally {
@@ -165,6 +234,12 @@ class VoiceMemoRecorder
             if (!hasRecordingPermission()) {
                 failRecording(activeRecorder, SecurityException("RECORD_AUDIO permission was revoked"))
                 return false
+            }
+            if (pausedAtMillis != null) {
+                (mutableState.value as? VoiceMemoRecordingState.Recording)?.let { recording ->
+                    mutableState.value = recording.copy(durationMs = elapsedDuration(), isPaused = true)
+                }
+                return true
             }
             val amplitude =
                 try {
@@ -279,6 +354,7 @@ class VoiceMemoRecorder
                     } finally {
                         recorder = null
                         outputFile = null
+                        clearPauseState()
                         mutableState.value = VoiceMemoRecordingState.Idle
                     }
                 result.onSuccess { completedRecording = it }.onFailure { samplingFailure = it }
@@ -302,13 +378,25 @@ class VoiceMemoRecorder
                     } finally {
                         recorder = null
                         outputFile = null
+                        clearPauseState()
                         mutableState.value = VoiceMemoRecordingState.Idle
                     }
                 }
             }
         }
 
-        private fun elapsedDuration(): Long = RecordingDuration.elapsed(startedAtMillis, SystemClock.elapsedRealtime())
+        private fun elapsedDuration(): Long =
+            RecordingDuration.elapsed(
+                startedAtMillis,
+                SystemClock.elapsedRealtime(),
+                accumulatedPauseMillis,
+                pausedAtMillis,
+            )
+
+        private fun clearPauseState() {
+            accumulatedPauseMillis = 0L
+            pausedAtMillis = null
+        }
 
         private fun hasRecordingPermission(): Boolean =
             context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -327,11 +415,10 @@ class VoiceMemoRecorder
             const val VOICE_MEMO_SUFFIX = ".m4a"
             const val SAMPLE_INTERVAL_MILLIS = 100L
             const val MAX_DURATION_MILLIS = 600_000
-            const val MIN_DURATION_MILLIS = 1_000L
         }
     }
 
-class VoiceMemoTooShortException : IOException("Voice memo must be at least one second long")
+class VoiceMemoTooShortException : IOException("Voice memo is too short")
 
 internal class WaveformAccumulator {
     private val samples = ArrayList<Int>(MAX_WAVEFORM_SAMPLES)
@@ -367,8 +454,22 @@ internal class WaveformAccumulator {
 }
 
 internal object RecordingDuration {
+    fun isLongEnough(durationMillis: Long): Boolean = durationMillis >= MIN_DURATION_MILLIS
+
     fun elapsed(
         startedAtMillis: Long,
-        finishedAtMillis: Long,
-    ): Long = (finishedAtMillis - startedAtMillis).coerceAtLeast(0)
+        nowMillis: Long,
+        accumulatedPauseMillis: Long = 0L,
+        pausedAtMillis: Long? = null,
+    ): Long {
+        val currentPauseMillis =
+            pausedAtMillis?.let { (nowMillis - it).coerceAtLeast(0L) } ?: 0L
+        return (
+            (nowMillis - startedAtMillis).coerceAtLeast(0L) -
+                accumulatedPauseMillis.coerceAtLeast(0L) -
+                currentPauseMillis
+        ).coerceAtLeast(0L)
+    }
+
+    private const val MIN_DURATION_MILLIS = 350L
 }

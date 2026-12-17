@@ -1,7 +1,12 @@
 package com.lnight.valence.core.database
 
+import com.lnight.valence.core.model.AttachmentLocalState
 import com.lnight.valence.core.model.AttachmentReference
+import com.lnight.valence.core.model.AttachmentState
+import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.MessageId
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import java.io.File
 import java.util.Base64
 import java.util.UUID
@@ -14,9 +19,17 @@ internal class AttachmentStoreImpl(
         messageId: MessageId,
         references: List<AttachmentReference>,
         transferState: AttachmentTransferState,
+        localStates: List<AttachmentLocalState>,
     ) {
         if (references.isNotEmpty()) {
-            val entities = references.map { toEntity(messageId.value, it, transferState) }
+            val entities =
+                references.map { reference ->
+                    val localState = localStates.firstOrNull { it.blobId == reference.blobId }
+                    toEntity(messageId.value, reference, transferState).copy(
+                        localPath = localState?.localPath,
+                        transferState = localState?.state?.toDatabaseState()?.ordinal ?: transferState.ordinal,
+                    )
+                }
             try {
                 dao.insertAttachments(entities)
             } finally {
@@ -27,6 +40,11 @@ internal class AttachmentStoreImpl(
 
     override suspend fun getForMessage(messageId: MessageId): List<StoredAttachment> =
         dao.getForMessage(messageId.value).map(::toStoredAttachment)
+
+    override fun observeForConversation(conversationId: ConversationId): Flow<List<StoredAttachment>> =
+        dao.observeForConversation(conversationId.value).map { entities ->
+            entities.map(::toStoredAttachment)
+        }
 
     override suspend fun getPendingDownloads(limit: Int): List<StoredAttachment> {
         require(limit > 0)
@@ -99,7 +117,7 @@ internal class AttachmentStoreImpl(
         }
     }
 
-    private fun toStoredAttachment(entity: MessageAttachmentEntity): StoredAttachment =
+    internal fun toStoredAttachment(entity: MessageAttachmentEntity): StoredAttachment =
         StoredAttachment(
             id = entity.id,
             messageId = MessageId(entity.messageId),
@@ -107,6 +125,31 @@ internal class AttachmentStoreImpl(
             transferState = AttachmentTransferState.entries[entity.transferState],
             localPath = entity.localPath,
         )
+
+    internal fun toLocalState(attachment: StoredAttachment): AttachmentLocalState =
+        AttachmentLocalState(
+            blobId = attachment.reference.blobId,
+            state = attachment.transferState.toModelState(),
+            localPath = attachment.localPath,
+        )
+
+    private fun AttachmentState.toDatabaseState(): AttachmentTransferState =
+        when (this) {
+            AttachmentState.PENDING_UPLOAD -> AttachmentTransferState.PENDING_UPLOAD
+            AttachmentState.UPLOADED -> AttachmentTransferState.UPLOADED
+            AttachmentState.PENDING_DOWNLOAD -> AttachmentTransferState.PENDING_DOWNLOAD
+            AttachmentState.DOWNLOADED -> AttachmentTransferState.DOWNLOADED
+            AttachmentState.FAILED -> AttachmentTransferState.FAILED
+        }
+
+    private fun AttachmentTransferState.toModelState(): AttachmentState =
+        when (this) {
+            AttachmentTransferState.PENDING_UPLOAD -> AttachmentState.PENDING_UPLOAD
+            AttachmentTransferState.UPLOADED -> AttachmentState.UPLOADED
+            AttachmentTransferState.PENDING_DOWNLOAD -> AttachmentState.PENDING_DOWNLOAD
+            AttachmentTransferState.DOWNLOADED -> AttachmentState.DOWNLOADED
+            AttachmentTransferState.FAILED -> AttachmentState.FAILED
+        }
 
     private fun decodeKeyMaterial(key: String): ByteArray {
         require(!key.contains('='))

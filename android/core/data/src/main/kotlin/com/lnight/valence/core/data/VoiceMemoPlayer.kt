@@ -50,9 +50,23 @@ class VoiceMemoPlayer
                     try {
                         createdPlayer.setDataSource(file.absolutePath)
                         createdPlayer.prepare()
-                        createdPlayer.setOnCompletionListener {
+                        createdPlayer.setOnCompletionListener { completedPlayer ->
                             scope.launch {
-                                lock.withLock { releaseLocked() }
+                                lock.withLock {
+                                    if (player === completedPlayer) {
+                                        val completedPath = currentFilePath
+                                        val completedDuration = completedPlayer.duration.coerceAtLeast(0)
+                                        releaseLocked()
+                                        if (completedPath != null) {
+                                            mutableState.value =
+                                                VoiceMemoPlayerState(
+                                                    currentPositionMs = completedDuration,
+                                                    durationMs = completedDuration,
+                                                    filePath = completedPath,
+                                                )
+                                        }
+                                    }
+                                }
                             }
                         }
                         createdPlayer.setOnErrorListener { _, _, _ ->
@@ -71,6 +85,7 @@ class VoiceMemoPlayer
                                 currentPositionMs = 0,
                                 durationMs = createdPlayer.duration.coerceAtLeast(0),
                                 playbackSpeed = SPEEDS[speedIndex],
+                                filePath = file.absolutePath,
                             )
                         progressJob = scope.launch { updateProgress(createdPlayer) }
                         Result.success(Unit)
@@ -165,7 +180,6 @@ class VoiceMemoPlayer
                     mutableState.value =
                         mutableState.value.copy(
                             currentPositionMs = activePlayer.currentPosition.coerceAtLeast(0),
-                            isPlaying = activePlayer.isPlaying,
                         )
                 } catch (failure: IllegalStateException) {
                     scope.launch {

@@ -7,20 +7,34 @@
 package com.lnight.valence.features.conversation.impl.ui
 
 import android.content.ClipData
+import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,20 +42,27 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -68,6 +89,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,45 +101,62 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lnight.valence.core.model.AttachmentPresentation
+import com.lnight.valence.core.model.AttachmentState
 import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageDirection
 import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.MessageStatus
+import com.lnight.valence.core.model.VoiceMemoRecordingState
 import com.lnight.valence.core.uitheme.components.ValenceContactEmblem
 import com.lnight.valence.core.uitheme.components.valenceAvatarStyle
 import com.lnight.valence.features.conversation.impl.R
+import com.lnight.valence.features.conversation.impl.presentation.AttachmentPickerOption
 import com.lnight.valence.features.conversation.impl.presentation.ConversationError
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Date
+import kotlin.math.abs
 
 @Composable
 @Suppress("LongMethod")
@@ -129,6 +169,7 @@ fun ConversationScreen(
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val currentHighlightedMessageId by rememberUpdatedState(state.highlightedMessageId)
     val currentOnAction by rememberUpdatedState(onAction)
+    VoiceMemoAutoAdvanceEffect(state, onAction)
     Box(
         modifier
             .fillMaxSize()
@@ -168,7 +209,7 @@ fun ConversationScreen(
             if (contact?.blocked == true) {
                 BlockedConversationBar(contact.displayName, onAction)
             } else {
-                Composer(state, onAction, imeVisible)
+                Composer(state, onAction)
             }
         }
         AnimatedVisibility(
@@ -228,7 +269,7 @@ fun ConversationScreen(
                 )
             }
         }
-        androidx.compose.animation.AnimatedVisibility(
+        AnimatedVisibility(
             visible = state.isOverflowMenuVisible,
             enter = fadeIn() + slideInVertically { -it },
             exit = fadeOut() + slideOutVertically { -it },
@@ -319,6 +360,395 @@ fun ConversationScreen(
         }
         ConversationActionDialogs(state, onAction)
         MessageActionOverlays(state, onAction)
+        state.fullscreenImage?.let { image ->
+            FullscreenImageViewer(image, state, onAction)
+        }
+    }
+}
+
+@Composable
+@Suppress("LongMethod")
+private fun VoiceMemoRecordingBar(
+    recording: VoiceMemoRecordingState.Recording,
+    isLocked: Boolean,
+    cancelGesture: Boolean,
+    dragX: Float,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    val cancelProgress = (-dragX / RECORDING_CANCEL_DISTANCE_DP).coerceIn(0f, 1f)
+    val cancelOffset by
+        animateDpAsState(
+            targetValue = (dragX * RECORDING_CANCEL_FACTOR).dp,
+            animationSpec = tween(RECORDING_DRAG_MILLIS),
+            label = "recordCancelOffset",
+        )
+    val cancelAlpha by
+        animateFloatAsState(
+            targetValue = 1f - cancelProgress * RECORDING_CANCEL_FADE_FACTOR,
+            animationSpec = tween(RECORDING_DRAG_MILLIS),
+            label = "recordCancelAlpha",
+        )
+    Row(
+        Modifier
+            .fillMaxSize()
+            .padding(start = if (isLocked) 6.dp else 16.dp, end = 62.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        AnimatedVisibility(
+            visible = isLocked,
+            enter = fadeIn(tween(100)) + scaleIn(spring(dampingRatio = 0.42f, stiffness = 520f)),
+            exit = fadeOut(tween(100)) + scaleOut(spring(dampingRatio = 0.58f, stiffness = 520f)),
+        ) {
+            RecordingDiscardButton(onClick = { onAction(ConversationUiAction.CancelVoiceMemoRecording) })
+        }
+        PulsingRecordDot()
+        Text(
+            text =
+                stringResource(
+                    R.string.conversation_recording_timer,
+                    recording.durationMs / MILLIS_PER_MINUTE,
+                    (recording.durationMs / MILLIS_PER_SECOND) % SECONDS_PER_MINUTE,
+                ),
+            modifier = Modifier.widthIn(min = RECORDING_TIMER_MIN_WIDTH.dp),
+            fontSize = RECORDING_TIMER_TEXT_SIZE.sp,
+            fontWeight = FontWeight(RECORDING_TIMER_TEXT_WEIGHT),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        MiniWaveform(recording.waveform, Modifier.weight(1f))
+        if (!isLocked) {
+            val transition = rememberInfiniteTransition(label = "recordCancelNudge")
+            val nudgeProgress by
+                transition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec =
+                        infiniteRepeatable(
+                            animation = tween(RECORD_CANCEL_NUDGE_MILLIS),
+                            repeatMode = RepeatMode.Reverse,
+                        ),
+                    label = "recordCancelOffset",
+                )
+            Row(
+                modifier = Modifier.offset(x = cancelOffset).alpha(cancelAlpha),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                ConversationIcon(
+                    ConversationIcon.ArrowBack,
+                    MaterialTheme.colorScheme.onSurfaceVariant,
+                    Modifier
+                        .size(18.dp)
+                        .offset(x = (-RECORD_CANCEL_NUDGE_DP * nudgeProgress).dp)
+                        .alpha(1f - nudgeProgress * RECORD_CANCEL_NUDGE_ALPHA),
+                )
+                Text(
+                    text = stringResource(R.string.conversation_slide_to_cancel),
+                    fontSize = RECORDING_CANCEL_TEXT_SIZE.sp,
+                    color =
+                        if (cancelGesture || cancelProgress > RECORDING_CANCEL_ERROR_PROGRESS) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecordingDiscardButton(onClick: () -> Unit) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by
+        animateFloatAsState(
+            targetValue = if (pressed) RECORDING_DISCARD_PRESSED_SCALE else 1f,
+            animationSpec = spring(dampingRatio = 0.48f, stiffness = 520f),
+            label = "recordDiscardScale",
+        )
+    val description = stringResource(R.string.conversation_discard_recording)
+    Box(
+        Modifier
+            .size(40.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }.clip(CircleShape)
+            .background(MaterialTheme.colorScheme.errorContainer)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ).semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        ConversationIcon(
+            ConversationIcon.Delete,
+            MaterialTheme.colorScheme.onErrorContainer,
+            Modifier.size(20.dp),
+        )
+    }
+}
+
+@Composable
+private fun PulsingRecordDot() {
+    val transition = rememberInfiniteTransition(label = "recordDot")
+    val alpha by
+        transition.animateFloat(
+            initialValue = 1f,
+            targetValue = RECORD_DOT_MIN_ALPHA,
+            animationSpec =
+                infiniteRepeatable(
+                    animation = tween(RECORD_DOT_PULSE_MILLIS / 2),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+            label = "recordDotAlpha",
+        )
+    val scale by
+        transition.animateFloat(
+            initialValue = 1f,
+            targetValue = RECORD_DOT_MIN_SCALE,
+            animationSpec =
+                infiniteRepeatable(
+                    animation = tween(RECORD_DOT_PULSE_MILLIS / 2),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+            label = "recordDotScale",
+        )
+    Box(
+        Modifier
+            .size(8.dp)
+            .graphicsLayer {
+                this.alpha = alpha
+                scaleX = scale
+                scaleY = scale
+            }.clip(CircleShape)
+            .background(MaterialTheme.colorScheme.error),
+    )
+}
+
+@Composable
+private fun MiniWaveform(
+    samples: List<Int>,
+    modifier: Modifier = Modifier,
+) {
+    val liveLevel = (samples.lastOrNull() ?: RECORDING_WAVEFORM_IDLE_LEVEL).coerceIn(0, WAVEFORM_SCALE) / 100f
+    Box(
+        modifier = modifier.height(RECORDING_WAVEFORM_HEIGHT.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(RECORDING_WAVEFORM_GAP.dp)) {
+            repeat(MAX_MINI_WAVEFORM_BARS) { index ->
+                val center = 1f - abs(index - (MAX_MINI_WAVEFORM_BARS - 1) / 2f) / MAX_MINI_WAVEFORM_BARS
+                val variation = ((index * 7 + samples.size * 3) % 10) / 10f
+                val targetScale =
+                    (
+                        liveLevel * (RECORDING_WAVEFORM_CENTER_BASE + RECORDING_WAVEFORM_CENTER_FACTOR * center) *
+                            (RECORDING_WAVEFORM_VARIATION_BASE + variation * RECORDING_WAVEFORM_VARIATION_RANGE)
+                    ).coerceIn(RECORDING_WAVEFORM_MIN_SCALE, 1f)
+                val barScale by
+                    animateFloatAsState(
+                        targetValue = targetScale,
+                        animationSpec = tween(RECORDING_WAVEFORM_ANIMATION_MILLIS, easing = LinearOutSlowInEasing),
+                        label = "liveWaveformBar$index",
+                    )
+                Box(
+                    Modifier
+                        .width(RECORDING_WAVEFORM_BAR_WIDTH.dp)
+                        .height(RECORDING_WAVEFORM_BAR_HEIGHT.dp)
+                        .graphicsLayer { scaleY = barScale }
+                        .clip(RoundedCornerShape(RECORDING_WAVEFORM_BAR_RADIUS.dp))
+                        .background(MaterialTheme.colorScheme.primary),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecordingLockHint(
+    dragY: Float,
+    lockThresholdDp: Float,
+) {
+    val isArmed = -dragY / lockThresholdDp > RECORDING_LOCK_ARM_PROGRESS
+    val background by
+        androidx.compose.animation.animateColorAsState(
+            targetValue =
+                if (isArmed) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+            animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+            label = "recordLockHintColor",
+        )
+    val tint =
+        if (isArmed) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
+    val lockIcon = if (isArmed) ConversationIcon.Lock else ConversationIcon.LockOpen
+    val lockHintShape = RoundedCornerShape(percent = 50)
+    Column(
+        Modifier
+            .width(36.dp)
+            .offset(y = (dragY * RECORDING_LOCK_DRAG_FACTOR).dp)
+            .shadow(6.dp, lockHintShape, clip = true)
+            .background(background, lockHintShape)
+            .testTag(
+                if (isArmed) {
+                    "conversation-recording-lock-hint-armed"
+                } else {
+                    "conversation-recording-lock-hint-open"
+                },
+            ).padding(top = RECORDING_LOCK_HINT_TOP_PADDING_DP.dp, bottom = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        ConversationIcon(lockIcon, tint, Modifier.size(18.dp))
+        PulsingLockHintArrow(tint)
+    }
+}
+
+@Composable
+private fun PulsingLockHintArrow(tint: Color) {
+    val transition = rememberInfiniteTransition(label = "recordLockHint")
+    val lift by
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = -RECORDING_LOCK_ARROW_LIFT_DP,
+            animationSpec =
+                infiniteRepeatable(
+                    animation = tween(RECORDING_LOCK_ARROW_CYCLE_MILLIS),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+            label = "recordLockHintLift",
+        )
+    val alpha by
+        transition.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.5f,
+            animationSpec =
+                infiniteRepeatable(
+                    animation = tween(RECORDING_LOCK_ARROW_CYCLE_MILLIS),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+            label = "recordLockHintLiftAlpha",
+        )
+    ConversationIcon(
+        ConversationIcon.ChevronRight,
+        tint,
+        Modifier
+            .size(18.dp)
+            .graphicsLayer {
+                rotationZ = -90f
+                translationY = lift.dp.toPx()
+                this.alpha = alpha
+            },
+    )
+}
+
+@Composable
+@Suppress("LongMethod")
+private fun FullscreenImageViewer(
+    attachment: AttachmentPresentation,
+    state: ConversationUiState,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    val message = state.messages.firstOrNull { it.id == attachment.messageId }
+    val sender =
+        if (message?.direction == MessageDirection.Outbound) {
+            stringResource(R.string.conversation_you)
+        } else {
+            state.contact?.displayName.orEmpty()
+        }
+    val context = LocalContext.current
+    val title =
+        stringResource(
+            R.string.conversation_image_viewer_title,
+            sender,
+            formatTime(context, message?.sentAtMillis ?: 0L),
+        )
+    var zoom by remember(attachment.id) { mutableFloatStateOf(1f) }
+    var pan by remember(attachment.id) { mutableStateOf(Offset.Zero) }
+    val preview =
+        remember(attachment.previewBytes) {
+            attachment.previewBytes?.let { bytes ->
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            }
+        }
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = Color(IMAGE_VIEWER_BACKGROUND),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val closeDescription = stringResource(R.string.conversation_close_image_viewer)
+                IconButton(
+                    onClick = { onAction(ConversationUiAction.CloseImageViewer) },
+                    modifier = Modifier.semantics { contentDescription = closeDescription },
+                ) {
+                    ConversationIcon(ConversationIcon.ArrowBack, Color.White, Modifier.size(24.dp))
+                }
+                Text(
+                    text = title,
+                    modifier = Modifier.weight(1f),
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val shareDescription = stringResource(R.string.conversation_share_attachment)
+                IconButton(
+                    onClick = { onAction(ConversationUiAction.RequestShareAttachment(attachment.blobId)) },
+                    modifier = Modifier.semantics { contentDescription = shareDescription },
+                ) {
+                    ConversationIcon(ConversationIcon.Share, Color.White, Modifier.size(24.dp))
+                }
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(attachment.id) {
+                        detectTransformGestures { _, panChange, zoomChange, _ ->
+                            zoom = (zoom * zoomChange).coerceIn(MIN_IMAGE_ZOOM, MAX_IMAGE_ZOOM)
+                            pan += panChange
+                        }
+                    }.pointerInput(attachment.id) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                zoom = 1f
+                                pan = Offset.Zero
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (preview != null) {
+                    Image(
+                        bitmap = preview,
+                        contentDescription = stringResource(R.string.conversation_image_attachment_description),
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = zoom
+                                    scaleY = zoom
+                                    translationX = pan.x
+                                    translationY = pan.y
+                                },
+                        contentScale = ContentScale.Fit,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1000,7 +1430,13 @@ private fun MessageBubble(
                             DeletedQuotedReply(onAction)
                         }
                         if (message.kind == MessageKind.Attachment) {
-                            AttachmentCard(message)
+                            AttachmentCard(
+                                message,
+                                state,
+                                contentColor,
+                                message.direction == MessageDirection.Outbound,
+                                onAction,
+                            )
                         } else {
                             Text(
                                 text = message.body.orEmpty(),
@@ -1155,39 +1591,526 @@ private fun DeletedQuotedReply(onAction: (ConversationUiAction) -> Unit) {
 }
 
 @Composable
-private fun AttachmentCard(message: Message) {
+private fun AttachmentCard(
+    message: Message,
+    state: ConversationUiState,
+    contentColor: Color,
+    outgoing: Boolean,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        message.attachments.forEach { reference ->
+            val attachment = state.attachments.firstOrNull { it.blobId == reference.blobId }
+            when {
+                reference.contentType.startsWith(IMAGE_CONTENT_TYPE) -> {
+                    if (attachment?.previewBytes != null) {
+                        ImageAttachmentBubble(attachment, message.body, onAction)
+                    } else {
+                        FileAttachmentBubble(attachment, reference, contentColor, outgoing, onAction)
+                    }
+                }
+
+                reference.contentType.startsWith(AUDIO_CONTENT_TYPE) -> {
+                    if (attachment != null) {
+                        VoiceMemoBubble(attachment, state.playerState, contentColor, outgoing, onAction)
+                    } else {
+                        FileAttachmentBubble(null, reference, contentColor, outgoing, onAction)
+                    }
+                }
+
+                else -> {
+                    FileAttachmentBubble(attachment, reference, contentColor, outgoing, onAction)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImageAttachmentBubble(
+    attachment: AttachmentPresentation,
+    caption: String?,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    val preview =
+        remember(attachment.previewBytes) {
+            attachment.previewBytes?.let { bytes ->
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            }
+        }
+    Column(Modifier.fillMaxWidth()) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(IMAGE_BUBBLE_HEIGHT.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .clickableNoIndication {
+                    onAction(ConversationUiAction.OpenImageViewer(attachment.blobId))
+                },
+        ) {
+            if (preview != null) {
+                Image(
+                    bitmap = preview,
+                    contentDescription = stringResource(R.string.conversation_image_attachment_description),
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+            Surface(
+                modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                color = Color.Black.copy(alpha = IMAGE_CHIP_ALPHA),
+                shape = RoundedCornerShape(50),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    ConversationIcon(ConversationIcon.Lock, Color.White, Modifier.size(14.dp))
+                    Text(
+                        text =
+                            stringResource(
+                                R.string.conversation_image_attachment_size,
+                                attachmentSize(attachment.sizeBytes),
+                            ),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+        }
+        caption?.takeIf(String::isNotBlank)?.let {
+            Text(
+                text = it,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
+@Composable
+@Suppress("LongMethod")
+private fun FileAttachmentBubble(
+    attachment: AttachmentPresentation?,
+    reference: com.lnight.valence.core.model.AttachmentReference,
+    contentColor: Color,
+    outgoing: Boolean,
+    onAction: (ConversationUiAction) -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
+    val subtitleColor =
+        if (outgoing) {
+            contentColor.copy(alpha = 0.75f)
+        } else {
+            scheme.onSurfaceVariant
+        }
+    val isAvailable = attachment?.localPath != null
+    val state = attachment?.state
+    val title = attachment?.fileName ?: reference.fileName ?: stringResource(R.string.conversation_unknown_file_type)
+    val subtype =
+        reference.contentType
+            .substringAfter('/', "")
+            .substringBefore(';')
+            .uppercase()
+            .ifBlank { stringResource(R.string.conversation_unknown_file_type) }
+    val subtitle =
+        stringResource(
+            R.string.conversation_file_subtitle,
+            attachmentSize(reference.sizeBytes),
+            subtype,
+        )
+    val fileInteraction = remember { MutableInteractionSource() }
+    val filePressed by fileInteraction.collectIsPressedAsState()
+    val fileScale by
+        animateFloatAsState(
+            targetValue = if (filePressed) FILE_BUBBLE_PRESSED_SCALE else 1f,
+            animationSpec = spring(dampingRatio = 0.48f, stiffness = 520f),
+            label = "fileBubblePressScale",
+        )
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth(FILE_BUBBLE_WIDTH)
+                .padding(vertical = 6.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .graphicsLayer {
+                    scaleX = fileScale
+                    scaleY = fileScale
+                }.clickable(
+                    interactionSource = fileInteraction,
+                    indication = null,
+                    enabled = isAvailable,
+                    role = Role.Button,
+                ) {
+                    onAction(ConversationUiAction.RequestOpenAttachment(reference.blobId))
+                }.padding(vertical = 4.dp)
+                .testTag("conversation-file-attachment-${reference.blobId}"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Surface(
             modifier = Modifier.size(44.dp),
             shape = RoundedCornerShape(14.dp),
-            color = scheme.onPrimaryContainer.copy(alpha = 0.14f),
+            color =
+                if (outgoing) {
+                    contentColor.copy(alpha = 0.16f)
+                } else {
+                    scheme.surfaceContainerHighest
+                },
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    stringResource(R.string.conversation_file_type_pdf),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                )
+                ConversationIcon(ConversationIcon.File, contentColor, Modifier.size(22.dp))
             }
         }
-        Column {
+        Column(Modifier.weight(1f)) {
             Text(
-                text = message.body ?: stringResource(R.string.conversation_icon_attachment),
+                text = title,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = stringResource(R.string.conversation_file_size),
+                text =
+                    when (state) {
+                        AttachmentState.PENDING_DOWNLOAD -> stringResource(R.string.conversation_attachment_downloading)
+                        AttachmentState.FAILED -> stringResource(R.string.conversation_attachment_failed_state)
+                        else -> subtitle
+                    },
                 style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
+                color = subtitleColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (state == AttachmentState.PENDING_DOWNLOAD) {
+            androidx.compose.material3.CircularProgressIndicator(
+                modifier = Modifier.size(22.dp),
+                strokeWidth = 2.dp,
+                color = if (outgoing) contentColor else scheme.primary,
+            )
+        } else if (isAvailable) {
+            ConversationIcon(
+                ConversationIcon.OpenInNew,
+                if (outgoing) contentColor else scheme.onSurfaceVariant,
+                Modifier.size(20.dp),
             )
         }
     }
+}
+
+@Composable
+@Suppress("CyclomaticComplexMethod", "LongMethod")
+private fun VoiceMemoBubble(
+    attachment: AttachmentPresentation,
+    playerState: com.lnight.valence.core.model.VoiceMemoPlayerState,
+    contentColor: Color,
+    outgoing: Boolean,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    val path = attachment.localPath
+    val active = path != null && playerState.filePath == path
+    val isPlaying = active && playerState.isPlaying
+    var pendingStartPosition by remember(path) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(active, isPlaying, pendingStartPosition) {
+        if (active && isPlaying) {
+            pendingStartPosition?.let { position ->
+                onAction(ConversationUiAction.SeekVoiceMemo(position))
+                pendingStartPosition = null
+            }
+        }
+    }
+    val progress by animateFloatAsState(
+        targetValue =
+            if (active && playerState.durationMs > 0) {
+                playerState.currentPositionMs.toFloat() / playerState.durationMs
+            } else {
+                0f
+            },
+        animationSpec = tween(110),
+        label = "voiceMemoPlaybackProgress",
+    )
+    val playDescription =
+        stringResource(if (isPlaying) R.string.conversation_pause_voice_memo else R.string.conversation_play_voice_memo)
+    val playInteraction = remember { MutableInteractionSource() }
+    val playPressed by playInteraction.collectIsPressedAsState()
+    val playScale by
+        animateFloatAsState(
+            targetValue = if (playPressed) PLAY_BUTTON_PRESSED_SCALE else 1f,
+            animationSpec = spring(dampingRatio = 0.48f, stiffness = 520f),
+            label = "voiceMemoPlayButtonScale",
+        )
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        IconButton(
+            onClick = {
+                if (path != null) {
+                    onAction(
+                        if (isPlaying) {
+                            ConversationUiAction.PauseVoiceMemo
+                        } else {
+                            ConversationUiAction.PlayVoiceMemo(
+                                path,
+                            )
+                        },
+                    )
+                }
+            },
+            enabled = path != null,
+            interactionSource = playInteraction,
+            modifier =
+                Modifier
+                    .size(44.dp)
+                    .graphicsLayer {
+                        scaleX = playScale
+                        scaleY = playScale
+                    }.clip(CircleShape)
+                    .background(
+                        if (outgoing) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                    ).semantics { contentDescription = playDescription },
+        ) {
+            ConversationIcon(
+                if (isPlaying) ConversationIcon.Pause else ConversationIcon.Play,
+                if (outgoing) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onPrimary
+                },
+                Modifier.size(25.dp),
+            )
+        }
+        Column(Modifier.weight(1f)) {
+            VoiceMemoWaveform(
+                samples = attachment.waveform.orEmpty(),
+                progress = progress,
+                enabled = path != null,
+                outgoing = outgoing,
+                testTag = "voice-memo-waveform-${attachment.blobId}",
+                onSeek = { fraction ->
+                    val duration =
+                        if (active) {
+                            playerState.durationMs
+                        } else {
+                            attachment.durationMs?.toInt() ?: 0
+                        }
+                    val position = (duration * fraction).toInt()
+                    if (active && isPlaying) {
+                        onAction(ConversationUiAction.SeekVoiceMemo(position))
+                    } else if (path != null) {
+                        val shouldStartPlayback = pendingStartPosition == null
+                        pendingStartPosition = position
+                        if (shouldStartPlayback) {
+                            onAction(ConversationUiAction.PlayVoiceMemo(path))
+                        }
+                    }
+                },
+            )
+            Text(
+                text =
+                    stringResource(
+                        R.string.conversation_voice_memo_position,
+                        formatMediaDuration(if (active) playerState.currentPositionMs.toLong() else 0L),
+                        formatMediaDuration(
+                            if (active) playerState.durationMs.toLong() else attachment.durationMs ?: 0L,
+                        ),
+                    ),
+                style = MaterialTheme.typography.labelSmall,
+                color = contentColor.copy(alpha = 0.72f),
+            )
+        }
+        val speed = if (active) playerState.playbackSpeed else DEFAULT_PLAYBACK_SPEED
+        val speedLabel = stringResource(playbackSpeedResource(speed))
+        val speedDescription = stringResource(R.string.conversation_voice_memo_speed, speedLabel)
+        val speedScale = remember { Animatable(1f) }
+        var previousSpeed by remember { mutableFloatStateOf(speed) }
+        LaunchedEffect(speed) {
+            if (previousSpeed != speed) {
+                speedScale.snapTo(SPEED_CHIP_POP_START)
+                speedScale.animateTo(1f, spring(dampingRatio = 0.46f, stiffness = 480f))
+                previousSpeed = speed
+            }
+        }
+        Box(
+            Modifier
+                .graphicsLayer {
+                    scaleX = speedScale.value
+                    scaleY = speedScale.value
+                }.clip(CircleShape)
+                .background(
+                    if (outgoing) {
+                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.16f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    },
+                ).clickable(
+                    enabled = active,
+                    role = Role.Button,
+                ) {
+                    onAction(ConversationUiAction.CycleVoiceMemoSpeed)
+                }.semantics { contentDescription = speedDescription }
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(speedLabel, color = contentColor, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+@Composable
+private fun VoiceMemoAutoAdvanceEffect(
+    state: ConversationUiState,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    val latestMessages = rememberUpdatedState(state.messages)
+    val latestAttachments = rememberUpdatedState(state.attachments)
+    val latestOnAction = rememberUpdatedState(onAction)
+    val previousPlayerState = remember(state.conversationId) { mutableStateOf(state.playerState) }
+    LaunchedEffect(state.playerState) {
+        val previous = previousPlayerState.value
+        val current = state.playerState
+        previousPlayerState.value = current
+        val completedPath =
+            previous.filePath?.takeIf {
+                previous.isPlaying &&
+                    !current.isPlaying &&
+                    current.filePath == it &&
+                    current.durationMs > 0 &&
+                    current.currentPositionMs >= current.durationMs
+            } ?: return@LaunchedEffect
+        nextVoiceMemoPath(latestMessages.value, latestAttachments.value, completedPath)?.let { nextPath ->
+            latestOnAction.value(ConversationUiAction.PlayVoiceMemo(nextPath))
+        }
+    }
+}
+
+@Suppress("ReturnCount")
+internal fun nextVoiceMemoPath(
+    messages: List<Message>,
+    attachments: List<AttachmentPresentation>,
+    currentPath: String,
+): String? {
+    val currentAttachment = attachments.firstOrNull { it.localPath == currentPath } ?: return null
+    val currentMessageIndex = messages.indexOfFirst { it.id == currentAttachment.messageId }
+    if (currentMessageIndex < 0) return null
+    val currentMessage = messages[currentMessageIndex]
+    val currentReference =
+        currentMessage.attachments.firstOrNull {
+            it.blobId == currentAttachment.blobId && it.contentType.startsWith(AUDIO_CONTENT_TYPE)
+        } ?: return null
+    val attachmentByBlobId = attachments.associateBy(AttachmentPresentation::blobId)
+    var foundCurrent = false
+    for (message in messages.drop(currentMessageIndex)) {
+        if (message.direction != currentMessage.direction) return null
+        val voiceReferences = message.attachments.filter { it.contentType.startsWith(AUDIO_CONTENT_TYPE) }
+        if (voiceReferences.isEmpty()) return null
+        for (reference in voiceReferences) {
+            if (!foundCurrent) {
+                if (reference.blobId == currentReference.blobId) foundCurrent = true
+                continue
+            }
+            return attachmentByBlobId[reference.blobId]?.localPath
+        }
+        if (!foundCurrent) return null
+    }
+    return null
+}
+
+@Composable
+private fun VoiceMemoWaveform(
+    samples: List<Int>,
+    progress: Float,
+    enabled: Boolean,
+    outgoing: Boolean,
+    testTag: String,
+    onSeek: (Float) -> Unit,
+) {
+    val visible = normalizedVoiceMemoWaveform(samples)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(34.dp)
+            .testTag(testTag)
+            .pointerInput(enabled, visible) {
+                detectTapGestures { point ->
+                    if (enabled && size.width > 0) onSeek((point.x / size.width).coerceIn(0f, 1f))
+                }
+            }.pointerInput(enabled, visible) {
+                detectDragGestures(
+                    onDragStart = { point ->
+                        if (enabled && size.width > 0) onSeek((point.x / size.width).coerceIn(0f, 1f))
+                    },
+                    onDrag = { change, _ ->
+                        if (enabled && size.width > 0) onSeek((change.position.x / size.width).coerceIn(0f, 1f))
+                    },
+                )
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Row(
+            Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            visible.forEachIndexed { index, sample ->
+                Box(
+                    Modifier
+                        .width(WAVEFORM_BAR_WIDTH.dp)
+                        .height((4 + sample.coerceIn(0, WAVEFORM_SCALE) * WAVEFORM_BAR_HEIGHT_FACTOR).dp)
+                        .clip(CircleShape)
+                        .testTag("voice-memo-waveform-bar")
+                        .background(
+                            if (index.toFloat() / visible.size <= progress) {
+                                if (outgoing) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                }
+                            } else if (outgoing) {
+                                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.35f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            },
+                        ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun attachmentSize(sizeBytes: Long): String =
+    if (sizeBytes >= BYTES_PER_MEGABYTE) {
+        stringResource(R.string.conversation_size_megabytes, sizeBytes / BYTES_PER_MEGABYTE_FLOAT)
+    } else {
+        stringResource(R.string.conversation_size_kilobytes, sizeBytes / BYTES_PER_KILOBYTE_FLOAT)
+    }
+
+@Composable
+private fun playbackSpeedResource(speed: Float): Int =
+    when (speed) {
+        1.5f -> R.string.conversation_voice_memo_speed_one_and_half
+        2.0f -> R.string.conversation_voice_memo_speed_two
+        else -> R.string.conversation_voice_memo_speed_one
+    }
+
+@Composable
+private fun formatMediaDuration(durationMillis: Long): String {
+    val seconds = durationMillis.coerceAtLeast(0L) / MILLIS_PER_SECOND
+    return stringResource(
+        R.string.conversation_media_duration,
+        seconds / SECONDS_PER_MINUTE,
+        seconds % SECONDS_PER_MINUTE,
+    )
 }
 
 @Composable
@@ -1229,11 +2152,10 @@ private fun StatusIcon(status: MessageStatus) {
 }
 
 @Composable
-@Suppress("LongMethod")
+@Suppress("CyclomaticComplexMethod", "LongMethod")
 private fun Composer(
     state: ConversationUiState,
     onAction: (ConversationUiAction) -> Unit,
-    imeVisible: Boolean,
 ) {
     val textState = rememberTextFieldState(state.composerText)
     LaunchedEffect(state.composerText) {
@@ -1247,10 +2169,85 @@ private fun Composer(
     }
     val composerDescription = stringResource(R.string.conversation_compose_message)
     val replyBarEnterOffsetPx = with(LocalDensity.current) { 24.dp.roundToPx() }
+    val cancelGestureState = remember { mutableStateOf(false) }
+    var cancelGesture by cancelGestureState
+    var shortTapVisible by remember { mutableStateOf(false) }
+    var shortTapGeneration by remember { mutableStateOf(0) }
+    val hapticFeedback = LocalHapticFeedback.current
+    val composerScope = rememberCoroutineScope()
+    val shortTapScale = remember { Animatable(1f) }
+    val shortTapAuraAlpha = remember { Animatable(0f) }
+    val gestureOffset = remember { mutableStateOf(Offset.Zero) }
+    val latestRecordingState = rememberUpdatedState(state.recordingState)
+    val latestRecordingLocked = rememberUpdatedState(state.isRecordingLocked)
+    val latestMicrophoneMode = rememberUpdatedState(state.composerText.isBlank())
+    val latestOnAction = rememberUpdatedState(onAction)
+    val density = LocalDensity.current
+    val cancelThreshold = with(density) { RECORDING_CANCEL_DISTANCE_DP.dp.toPx() }
+    val lockThreshold = with(density) { RECORDING_LOCK_DISTANCE_DP.dp.toPx() }
+    val recording = state.recordingState as? VoiceMemoRecordingState.Recording
+    val isRecording = recording != null
+    val isRecordingLocked = isRecording && state.isRecordingLocked
+    val contentAlpha by
+        animateFloatAsState(
+            targetValue = if (isRecording) 0f else 1f,
+            animationSpec = tween(RECORDING_CONTENT_FADE_MILLIS),
+            label = "composerContentAlpha",
+        )
+    val contentOffset by
+        animateDpAsState(
+            targetValue = if (isRecording) (-RECORDING_CONTENT_OFFSET_DP).dp else 0.dp,
+            animationSpec = tween(RECORDING_CONTENT_MOVE_MILLIS, easing = RECORDING_EMPHASIS_EASING),
+            label = "composerContentOffset",
+        )
+    val dragX =
+        with(density) {
+            gestureOffset.value.x
+                .toDp()
+                .value
+        }
+    val dragY =
+        with(density) {
+            gestureOffset.value.y
+                .toDp()
+                .value
+        }
+    LaunchedEffect(shortTapGeneration) {
+        if (shortTapGeneration > 0) {
+            shortTapVisible = true
+            delay(SHORT_TAP_FEEDBACK_MILLIS)
+            shortTapVisible = false
+        }
+    }
+    LaunchedEffect(isRecording, isRecordingLocked) {
+        if (!isRecording || isRecordingLocked) {
+            gestureOffset.value = Offset.Zero
+            cancelGesture = false
+        }
+    }
+
+    fun showShortTapFeedback() {
+        shortTapGeneration++
+        shortTapVisible = true
+        hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        composerScope.launch {
+            launch {
+                shortTapScale.snapTo(1f)
+                shortTapScale.animateTo(SHORT_TAP_BUTTON_SCALE, spring(dampingRatio = 0.46f, stiffness = 520f))
+                shortTapScale.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 620f))
+            }
+            launch {
+                shortTapAuraAlpha.snapTo(0f)
+                shortTapAuraAlpha.animateTo(SHORT_TAP_AURA_ALPHA, tween(SHORT_TAP_AURA_ENTER_MILLIS))
+                shortTapAuraAlpha.animateTo(0f, tween(SHORT_TAP_AURA_EXIT_MILLIS))
+            }
+        }
+    }
     Column(
         Modifier
             .fillMaxWidth()
-            .then(if (imeVisible) Modifier else Modifier.navigationBarsPadding())
+            .imePadding()
+            .navigationBarsPadding()
             .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         AnimatedVisibility(
@@ -1392,77 +2389,474 @@ private fun Composer(
                 }
             }
         }
-        Surface(
-            modifier = Modifier.fillMaxWidth().height(60.dp).testTag("conversation-composer"),
-            shape = RoundedCornerShape(50),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        AnimatedVisibility(
+            visible = shortTapVisible,
+            enter = fadeIn(tween(100)) + slideInVertically(tween(180)) { it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { it / 3 },
+            modifier = Modifier.align(Alignment.End).padding(end = 14.dp, bottom = 6.dp),
         ) {
-            Row(
-                Modifier.fillMaxSize().padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
             ) {
-                val addAttachmentDescription = stringResource(R.string.conversation_add_attachment)
-                IconButton(
-                    onClick = { onAction(ConversationUiAction.ToggleAttachmentSheet) },
+                Text(
+                    text = stringResource(R.string.conversation_voice_memo_too_short),
                     modifier =
                         Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                            .semantics { contentDescription = addAttachmentDescription },
-                ) {
-                    ConversationIcon(
-                        icon = ConversationIcon.Add,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-                BasicTextField(
-                    state = textState,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .padding(start = 12.dp, end = 4.dp)
-                            .semantics { contentDescription = composerDescription },
-                    enabled = !state.isMessagingPaused,
-                    textStyle =
-                        androidx.compose.ui.text.TextStyle(
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 16.sp,
-                        ),
-                    decorator = { innerTextField ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (textState.text.isEmpty()) {
-                                Text(
-                                    text = stringResource(R.string.conversation_encrypted_message),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            .testTag("conversation-voice-short-tap-feedback")
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        var displayedRecording by remember { mutableStateOf<VoiceMemoRecordingState.Recording?>(null) }
+        androidx.compose.runtime.SideEffect {
+            if (recording != null) displayedRecording = recording
+        }
+        val buttonDescription =
+            stringResource(
+                when {
+                    isRecordingLocked -> R.string.conversation_send_voice_memo
+                    state.composerText.isBlank() -> R.string.conversation_record_voice_memo
+                    else -> R.string.conversation_send
+                },
+            )
+        val buttonScale by
+            animateFloatAsState(
+                targetValue =
+                    if (isRecording && !isRecordingLocked) {
+                        RECORDING_BUTTON_HOLD_SCALE
+                    } else {
+                        1f
+                    },
+                animationSpec = spring(dampingRatio = 0.42f, stiffness = 420f),
+                label = "recordButtonScale",
+            )
+        val buttonOffsetX by
+            animateDpAsState(
+                targetValue =
+                    if (isRecording && !isRecordingLocked) {
+                        (dragX * RECORDING_BUTTON_DRAG_X_FACTOR).dp
+                    } else {
+                        0.dp
+                    },
+                animationSpec = tween(RECORDING_DRAG_MILLIS),
+                label = "recordButtonOffsetX",
+            )
+        val buttonOffsetY by
+            animateDpAsState(
+                targetValue =
+                    if (isRecording && !isRecordingLocked) {
+                        (dragY * RECORDING_BUTTON_DRAG_Y_FACTOR).dp
+                    } else {
+                        0.dp
+                    },
+                animationSpec = tween(RECORDING_DRAG_MILLIS),
+                label = "recordButtonOffsetY",
+            )
+        val buttonIcon =
+            if (state.composerText.isBlank() && !isRecordingLocked) {
+                ConversationIcon.Mic
+            } else {
+                ConversationIcon.Send
+            }
+        val iconRotation = remember { Animatable(0f) }
+        var previousButtonIcon by remember { mutableStateOf(buttonIcon) }
+        LaunchedEffect(buttonIcon) {
+            if (previousButtonIcon != buttonIcon) {
+                previousButtonIcon = buttonIcon
+                iconRotation.snapTo(RECORDING_ICON_ENTER_ROTATION)
+                iconRotation.animateTo(0f, tween(RECORDING_ICON_MORPH_MILLIS))
+            }
+        }
+        val auraColor = MaterialTheme.colorScheme.primary
+        Box(Modifier.fillMaxWidth()) {
+            Surface(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(60.dp)
+                        .testTag("conversation-composer"),
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Box(Modifier.fillMaxSize()) {
+                    Row(
+                        Modifier.fillMaxSize().padding(start = 6.dp, end = 60.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val addAttachmentDescription = stringResource(R.string.conversation_add_attachment)
+                        IconButton(
+                            onClick = { onAction(ConversationUiAction.ToggleAttachmentSheet) },
+                            enabled = !isRecording,
+                            modifier =
+                                Modifier
+                                    .size(44.dp)
+                                    .offset(x = contentOffset)
+                                    .alpha(contentAlpha)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                    .semantics { contentDescription = addAttachmentDescription },
+                        ) {
+                            ConversationIcon(
+                                icon = ConversationIcon.Add,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                        BasicTextField(
+                            state = textState,
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .padding(start = 12.dp, end = 4.dp)
+                                    .offset(x = contentOffset)
+                                    .alpha(contentAlpha)
+                                    .semantics { contentDescription = composerDescription },
+                            enabled = !state.isMessagingPaused && !isRecording,
+                            textStyle =
+                                androidx.compose.ui.text.TextStyle(
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     fontSize = 16.sp,
-                                )
+                                ),
+                            decorator = { innerTextField ->
+                                Box(contentAlignment = Alignment.CenterStart) {
+                                    if (textState.text.isEmpty()) {
+                                        Text(
+                                            text = stringResource(R.string.conversation_encrypted_message),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 16.sp,
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            },
+                        )
+                    }
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = isRecording,
+                    modifier = Modifier.fillMaxSize(),
+                    enter =
+                        fadeIn(tween(RECORDING_BAR_FADE_MILLIS)) +
+                            slideInHorizontally(
+                                animationSpec = spring(dampingRatio = 0.42f, stiffness = 420f),
+                            ) { with(density) { RECORDING_BAR_ENTER_OFFSET_DP.dp.roundToPx() } },
+                    exit =
+                        fadeOut(tween(RECORDING_BAR_EXIT_MILLIS)) +
+                            slideOutHorizontally(
+                                animationSpec = tween(RECORDING_BAR_EXIT_MILLIS, easing = RECORDING_EMPHASIS_EASING),
+                            ) { with(density) { -RECORDING_BAR_EXIT_OFFSET_DP.dp.roundToPx() } },
+                ) {
+                    displayedRecording?.let { activeRecording ->
+                        VoiceMemoRecordingBar(
+                            recording = activeRecording,
+                            isLocked = isRecordingLocked,
+                            cancelGesture = cancelGesture,
+                            dragX = dragX,
+                            onAction = onAction,
+                        )
+                    }
+                }
+            }
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 6.dp)
+                    .size(48.dp)
+                    .voiceMemoGestureHandler(
+                        cancelThreshold = cancelThreshold,
+                        lockThreshold = lockThreshold,
+                        hapticFeedback = hapticFeedback,
+                        microphoneMode = latestMicrophoneMode,
+                        recordingState = latestRecordingState,
+                        recordingLocked = latestRecordingLocked,
+                        cancelGesture = cancelGestureState,
+                        gestureOffset = gestureOffset,
+                        onAction = latestOnAction,
+                        onShortTap = ::showShortTapFeedback,
+                    ).offset(x = buttonOffsetX, y = buttonOffsetY)
+                    .graphicsLayer {
+                        scaleX = buttonScale * shortTapScale.value
+                        scaleY = buttonScale * shortTapScale.value
+                    }.drawBehind {
+                        val auraAlpha =
+                            if (isRecording && !isRecordingLocked) {
+                                RECORDING_BUTTON_GLOW_ALPHA
+                            } else {
+                                shortTapAuraAlpha.value
                             }
-                            innerTextField()
+                        if (auraAlpha > 0f) {
+                            drawCircle(
+                                color = auraColor.copy(alpha = auraAlpha),
+                                radius = size.minDimension / 2f + RECORDING_BUTTON_GLOW_RADIUS_DP.dp.toPx(),
+                            )
+                        }
+                    }.semantics {
+                        contentDescription = buttonDescription
+                        onClick(label = buttonDescription) {
+                            when {
+                                latestRecordingLocked.value ||
+                                    latestRecordingState.value is VoiceMemoRecordingState.Recording -> {
+                                    latestOnAction.value(ConversationUiAction.StopVoiceMemoRecording)
+                                }
+
+                                latestMicrophoneMode.value -> {
+                                    latestOnAction.value(ConversationUiAction.RequestVoiceMemoPermission)
+                                }
+
+                                else -> {
+                                    latestOnAction.value(ConversationUiAction.SendMessage)
+                                }
+                            }
+                            true
                         }
                     },
-                )
-                val sendDescription = stringResource(R.string.conversation_send)
-                IconButton(
-                    onClick = { onAction(ConversationUiAction.SendMessage) },
-                    modifier =
-                        Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
-                            .semantics { contentDescription = sendDescription },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    ConversationIcon(
-                        icon = ConversationIcon.Send,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(24.dp),
-                    )
+                    AnimatedContent(
+                        targetState = buttonIcon,
+                        transitionSpec = {
+                            (
+                                scaleIn(
+                                    initialScale = RECORDING_ICON_ENTER_SCALE,
+                                    animationSpec = tween(RECORDING_ICON_MORPH_MILLIS),
+                                ) + fadeIn(tween(RECORDING_ICON_MORPH_MILLIS))
+                            ) togetherWith (
+                                scaleOut(
+                                    targetScale = RECORDING_ICON_EXIT_SCALE,
+                                    animationSpec = tween(RECORDING_ICON_MORPH_MILLIS),
+                                ) + fadeOut(tween(RECORDING_ICON_MORPH_MILLIS))
+                            )
+                        },
+                        label = "composerSendIcon",
+                    ) { icon ->
+                        ConversationIcon(
+                            icon = icon,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier =
+                                Modifier
+                                    .size(22.dp)
+                                    .graphicsLayer { rotationZ = iconRotation.value },
+                        )
+                    }
                 }
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isRecording && !isRecordingLocked,
+                modifier =
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = (-RECORDING_LOCK_HINT_END_DP).dp, y = (-RECORDING_LOCK_HINT_OFFSET_DP).dp),
+                enter =
+                    fadeIn(tween(RECORDING_LOCK_HINT_FADE_MILLIS)) +
+                        scaleIn(
+                            initialScale = RECORDING_LOCK_HINT_INITIAL_SCALE,
+                            animationSpec = spring(dampingRatio = 0.44f, stiffness = 420f),
+                        ) +
+                        slideInVertically(tween(RECORDING_LOCK_HINT_MOVE_MILLIS)) { it / 3 },
+                exit =
+                    fadeOut(tween(RECORDING_LOCK_HINT_FADE_MILLIS)) +
+                        scaleOut(
+                            targetScale = RECORDING_LOCK_HINT_INITIAL_SCALE,
+                            animationSpec = spring(dampingRatio = 0.6f, stiffness = 420f),
+                        ),
+            ) {
+                RecordingLockHint(dragY, RECORDING_LOCK_DISTANCE_DP)
             }
         }
     }
 }
+
+private fun Modifier.voiceMemoGestureHandler(
+    cancelThreshold: Float,
+    lockThreshold: Float,
+    hapticFeedback: androidx.compose.ui.hapticfeedback.HapticFeedback,
+    microphoneMode: State<Boolean>,
+    recordingState: State<VoiceMemoRecordingState>,
+    recordingLocked: State<Boolean>,
+    cancelGesture: MutableState<Boolean>,
+    gestureOffset: MutableState<Offset>,
+    onAction: State<(ConversationUiAction) -> Unit>,
+    onShortTap: () -> Unit,
+): Modifier =
+    pointerInput(cancelThreshold, lockThreshold) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            try {
+                cancelGesture.value = false
+                gestureOffset.value = Offset.Zero
+                if (recordingLocked.value || recordingState.value is VoiceMemoRecordingState.Recording) {
+                    val released = awaitVoiceMemoPointerRelease(down)
+                    if (released && recordingState.value is VoiceMemoRecordingState.Recording) {
+                        onAction.value(ConversationUiAction.StopVoiceMemoRecording)
+                    }
+                    return@awaitEachGesture
+                }
+                if (!microphoneMode.value) {
+                    if (awaitVoiceMemoPointerRelease(down)) {
+                        onAction.value(ConversationUiAction.SendMessage)
+                    }
+                    return@awaitEachGesture
+                }
+                val longPress = awaitLongPressOrCancellation(down.id)
+                if (longPress == null) {
+                    onShortTap()
+                    return@awaitEachGesture
+                }
+                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                onAction.value(ConversationUiAction.RequestVoiceMemoPermission)
+                val outcome =
+                    trackVoiceMemoGesture(
+                        down = down,
+                        longPress = longPress,
+                        cancelThreshold = cancelThreshold,
+                        lockThreshold = lockThreshold,
+                        hapticFeedback = hapticFeedback,
+                        recordingState = recordingState,
+                        cancelGesture = cancelGesture,
+                        gestureOffset = gestureOffset,
+                        onAction = onAction,
+                    )
+                if (!outcome.locked && !outcome.canceled) {
+                    val hasRecording = recordingState.value is VoiceMemoRecordingState.Recording
+                    if (!outcome.releasedNormally || !hasRecording) {
+                        onAction.value(ConversationUiAction.CancelVoiceMemoRecording)
+                        if (outcome.releasedNormally) onShortTap()
+                    } else if (outcome.recordedMillis < MIN_VOICE_MEMO_HOLD_MILLIS) {
+                        onAction.value(ConversationUiAction.CancelVoiceMemoRecording)
+                        onShortTap()
+                    } else {
+                        onAction.value(ConversationUiAction.StopVoiceMemoRecording)
+                    }
+                }
+            } finally {
+                cancelGesture.value = false
+                gestureOffset.value = Offset.Zero
+            }
+        }
+    }
+
+private suspend fun AwaitPointerEventScope.awaitVoiceMemoPointerRelease(down: PointerInputChange): Boolean {
+    var tracking = true
+    var releasedNormally = false
+    while (tracking) {
+        val event = awaitPointerEvent()
+        val change = event.changes.firstOrNull { it.id == down.id }
+        if (change == null) {
+            tracking = false
+        } else {
+            change.consume()
+            if (!change.pressed) {
+                releasedNormally = event.type == PointerEventType.Release
+                tracking = false
+            }
+        }
+    }
+    return releasedNormally
+}
+
+@Suppress("NestedBlockDepth")
+private suspend fun AwaitPointerEventScope.trackVoiceMemoGesture(
+    down: PointerInputChange,
+    longPress: PointerInputChange,
+    cancelThreshold: Float,
+    lockThreshold: Float,
+    hapticFeedback: androidx.compose.ui.hapticfeedback.HapticFeedback,
+    recordingState: State<VoiceMemoRecordingState>,
+    cancelGesture: MutableState<Boolean>,
+    gestureOffset: MutableState<Offset>,
+    onAction: State<(ConversationUiAction) -> Unit>,
+): VoiceMemoGestureOutcome {
+    var locked = false
+    var canceled = false
+    var releasedNormally = false
+    var tracking = true
+    var latestUptimeMillis = longPress.uptimeMillis
+    try {
+        while (tracking) {
+            val event = awaitPointerEvent()
+            val change = event.changes.firstOrNull { it.id == down.id }
+            if (change == null) {
+                tracking = false
+            } else {
+                latestUptimeMillis = change.uptimeMillis
+                if (!locked && !canceled) {
+                    val dx = change.position.x - down.position.x
+                    val dy = change.position.y - down.position.y
+                    when {
+                        dx <= -cancelThreshold -> {
+                            canceled = true
+                            cancelGesture.value = true
+                            gestureOffset.value = Offset.Zero
+                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onAction.value(ConversationUiAction.CancelVoiceMemoRecording)
+                        }
+
+                        dy <= -lockThreshold -> {
+                            locked = true
+                            gestureOffset.value = Offset.Zero
+                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onAction.value(ConversationUiAction.LockVoiceMemoRecording)
+                        }
+
+                        else -> {
+                            gestureOffset.value = Offset(dx, dy)
+                            cancelGesture.value = -dx / cancelThreshold > RECORDING_CANCEL_ERROR_PROGRESS
+                        }
+                    }
+                }
+                change.consume()
+                if (!change.pressed) {
+                    releasedNormally = event.type == PointerEventType.Release
+                    tracking = false
+                }
+            }
+        }
+    } catch (cancellation: CancellationException) {
+        if (!locked && !canceled) {
+            onAction.value(ConversationUiAction.CancelVoiceMemoRecording)
+        }
+        throw cancellation
+    }
+    return VoiceMemoGestureOutcome(
+        locked = locked,
+        canceled = canceled,
+        releasedNormally = releasedNormally,
+        recordedMillis = latestUptimeMillis - longPress.uptimeMillis,
+    )
+}
+
+private fun normalizedVoiceMemoWaveform(samples: List<Int>): List<Int> =
+    if (samples.isEmpty()) {
+        DEFAULT_VOICE_WAVEFORM
+    } else {
+        List(VOICE_WAVEFORM_BAR_COUNT) { index ->
+            val sourcePosition = index.toFloat() * samples.lastIndex / (VOICE_WAVEFORM_BAR_COUNT - 1)
+            val startIndex = sourcePosition.toInt()
+            val endIndex = (startIndex + 1).coerceAtMost(samples.lastIndex)
+            val fraction = sourcePosition - startIndex
+            (
+                samples[startIndex] +
+                    (samples[endIndex] - samples[startIndex]) * fraction
+            ).toInt().coerceIn(0, WAVEFORM_SCALE)
+        }
+    }
+
+private data class VoiceMemoGestureOutcome(
+    val locked: Boolean,
+    val canceled: Boolean,
+    val releasedNormally: Boolean,
+    val recordedMillis: Long,
+)
 
 @Composable
 private fun OverflowMenuItem(
@@ -1671,9 +3065,24 @@ private fun AttachmentSheet(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                AttachmentTile(ConversationIcon.Gallery, R.string.conversation_gallery, onAction)
-                AttachmentTile(ConversationIcon.Camera, R.string.conversation_camera, onAction)
-                AttachmentTile(ConversationIcon.File, R.string.conversation_file, onAction)
+                AttachmentTile(
+                    ConversationIcon.Gallery,
+                    R.string.conversation_gallery,
+                    AttachmentPickerOption.Gallery,
+                    onAction,
+                )
+                AttachmentTile(
+                    ConversationIcon.Camera,
+                    R.string.conversation_camera,
+                    AttachmentPickerOption.Camera,
+                    onAction,
+                )
+                AttachmentTile(
+                    ConversationIcon.File,
+                    R.string.conversation_file,
+                    AttachmentPickerOption.File,
+                    onAction,
+                )
             }
             Text(
                 text = stringResource(R.string.conversation_attachment_note),
@@ -1689,6 +3098,7 @@ private fun AttachmentSheet(
 private fun RowScope.AttachmentTile(
     icon: ConversationIcon,
     labelResource: Int,
+    option: AttachmentPickerOption,
     onAction: (ConversationUiAction) -> Unit,
 ) {
     Column(
@@ -1698,7 +3108,7 @@ private fun RowScope.AttachmentTile(
                 .clip(RoundedCornerShape(24.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .clickableNoIndication {
-                    onAction(ConversationUiAction.AttachmentOptionSelected)
+                    onAction(ConversationUiAction.AttachmentOptionSelected(option))
                 }.padding(vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1734,3 +3144,93 @@ private fun Modifier.clickableNoIndication(onClick: () -> Unit): Modifier =
         indication = null,
         onClick = onClick,
     )
+
+private const val RECORDING_CANCEL_DISTANCE_DP = 170f
+private const val RECORDING_LOCK_DISTANCE_DP = 60f
+private const val RECORDING_CANCEL_FACTOR = 0.6f
+private const val RECORDING_CANCEL_FADE_FACTOR = 0.85f
+private const val RECORDING_CANCEL_ERROR_PROGRESS = 0.7f
+private const val RECORDING_CANCEL_TEXT_SIZE = 13
+private const val RECORDING_DRAG_MILLIS = 110
+private const val RECORDING_TIMER_MIN_WIDTH = 38
+private const val RECORDING_TIMER_TEXT_SIZE = 14
+private const val RECORDING_DISCARD_PRESSED_SCALE = 0.86f
+private const val RECORDING_CONTENT_FADE_MILLIS = 200
+private const val RECORDING_CONTENT_MOVE_MILLIS = 350
+private const val RECORDING_CONTENT_OFFSET_DP = 24
+private const val RECORDING_BUTTON_HOLD_SCALE = 1.28f
+private const val RECORDING_BUTTON_DRAG_X_FACTOR = 0.6f
+private const val RECORDING_BUTTON_DRAG_Y_FACTOR = 0.7f
+private const val RECORDING_BUTTON_GLOW_ALPHA = 0.22f
+private const val RECORDING_BUTTON_GLOW_RADIUS_DP = 8f
+private const val RECORDING_ICON_ENTER_SCALE = 0.3f
+private const val RECORDING_ICON_EXIT_SCALE = 0.3f
+private const val RECORDING_ICON_ENTER_ROTATION = -60f
+private const val RECORDING_ICON_MORPH_MILLIS = 380
+private const val RECORDING_BAR_FADE_MILLIS = 200
+private const val RECORDING_BAR_ENTER_MILLIS = 450
+private const val RECORDING_BAR_ENTER_OFFSET_DP = 30
+private const val RECORDING_BAR_EXIT_MILLIS = 280
+private const val RECORDING_BAR_EXIT_OFFSET_DP = 48
+private const val RECORDING_LOCK_HINT_OFFSET_DP = 72
+private const val RECORDING_LOCK_HINT_END_DP = 8
+private const val RECORDING_LOCK_HINT_TOP_PADDING_DP = 12
+private const val RECORDING_LOCK_HINT_FADE_MILLIS = 200
+private const val RECORDING_LOCK_HINT_MOVE_MILLIS = 450
+private const val RECORDING_LOCK_HINT_INITIAL_SCALE = 0.8f
+private const val RECORDING_LOCK_ARM_PROGRESS = 0.85f
+private const val RECORDING_LOCK_DRAG_FACTOR = 0.45f
+private const val RECORDING_LOCK_ARROW_LIFT_DP = 3f
+private const val RECORDING_LOCK_ARROW_CYCLE_MILLIS = 1_200
+private const val RECORDING_TIMER_TEXT_WEIGHT = 650
+private const val RECORD_DOT_MIN_ALPHA = 0.25f
+private const val RECORD_DOT_MIN_SCALE = 0.7f
+private const val RECORD_DOT_PULSE_MILLIS = 1_100
+private const val MAX_MINI_WAVEFORM_BARS = 14
+private const val IMAGE_CONTENT_TYPE = "image/"
+private const val AUDIO_CONTENT_TYPE = "audio/"
+private const val WAVEFORM_SCALE = 100
+private const val WAVEFORM_MIN_ALPHA = 0.45f
+private const val WAVEFORM_BAR_WIDTH = 2
+private const val WAVEFORM_BAR_HEIGHT_FACTOR = 0.18f
+private const val WAVEFORM_BAR_MIN_HEIGHT = 4f
+private const val RECORDING_WAVEFORM_IDLE_LEVEL = 30
+private const val RECORDING_WAVEFORM_HEIGHT = 28
+private const val RECORDING_WAVEFORM_BAR_WIDTH = 3
+private const val RECORDING_WAVEFORM_BAR_HEIGHT = 26
+private const val RECORDING_WAVEFORM_BAR_RADIUS = 3
+private const val RECORDING_WAVEFORM_GAP = 3
+private const val RECORDING_WAVEFORM_MIN_SCALE = 0.12f
+private const val RECORDING_WAVEFORM_CENTER_BASE = 0.5f
+private const val RECORDING_WAVEFORM_CENTER_FACTOR = 0.7f
+private const val RECORDING_WAVEFORM_VARIATION_BASE = 0.7f
+private const val RECORDING_WAVEFORM_VARIATION_RANGE = 0.9f
+private const val RECORDING_WAVEFORM_ANIMATION_MILLIS = 110
+private const val RECORD_CANCEL_NUDGE_ALPHA = 0.5f
+private const val RECORD_CANCEL_NUDGE_DP = 4f
+private const val RECORD_CANCEL_NUDGE_MILLIS = 1_200
+private const val MIN_VOICE_MEMO_HOLD_MILLIS = 350L
+private const val SHORT_TAP_FEEDBACK_MILLIS = 1_500L
+private const val SHORT_TAP_BUTTON_SCALE = 1.12f
+private const val SHORT_TAP_AURA_ALPHA = 0.22f
+private const val SHORT_TAP_AURA_ENTER_MILLIS = 80
+private const val SHORT_TAP_AURA_EXIT_MILLIS = 320
+private const val FILE_BUBBLE_WIDTH = 0.78f
+private const val FILE_BUBBLE_PRESSED_SCALE = 0.96f
+private const val PLAY_BUTTON_PRESSED_SCALE = 0.86f
+private const val SPEED_CHIP_POP_START = 0.75f
+private const val VOICE_WAVEFORM_BAR_COUNT = 34
+private const val IMAGE_BUBBLE_HEIGHT = 200
+private const val IMAGE_CHIP_ALPHA = 0.55f
+private const val IMAGE_VIEWER_BACKGROUND = 0xFF0B0B14L
+private const val MIN_IMAGE_ZOOM = 1f
+private const val MAX_IMAGE_ZOOM = 5f
+private const val MILLIS_PER_SECOND = 1000L
+private const val MILLIS_PER_MINUTE = 60_000L
+private const val SECONDS_PER_MINUTE = 60L
+private const val BYTES_PER_MEGABYTE = 1_048_576L
+private const val BYTES_PER_KILOBYTE_FLOAT = 1024f
+private const val BYTES_PER_MEGABYTE_FLOAT = 1_048_576f
+private const val DEFAULT_PLAYBACK_SPEED = 1.0f
+private val RECORDING_EMPHASIS_EASING = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+private val DEFAULT_VOICE_WAVEFORM = List(VOICE_WAVEFORM_BAR_COUNT) { index -> 20 + index * 37 % 70 }

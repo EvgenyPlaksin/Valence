@@ -12,6 +12,7 @@ sealed interface VoiceMemoRecordingState {
     data class Recording(
         val durationMs: Long,
         val waveform: List<Int>,
+        val isPaused: Boolean = false,
     ) : VoiceMemoRecordingState
 }
 
@@ -20,6 +21,7 @@ data class VoiceMemoPlayerState(
     val currentPositionMs: Int = 0,
     val durationMs: Int = 0,
     val playbackSpeed: Float = 1.0f,
+    val filePath: String? = null,
 )
 
 interface VoiceMemoRepository {
@@ -28,6 +30,10 @@ interface VoiceMemoRepository {
     val playerState: kotlinx.coroutines.flow.StateFlow<VoiceMemoPlayerState>
 
     suspend fun startRecording(): Result<Unit>
+
+    suspend fun pauseRecording(): Result<Unit>
+
+    suspend fun resumeRecording(): Result<Unit>
 
     suspend fun stopRecording(): Result<VoiceMemoRecording>
 

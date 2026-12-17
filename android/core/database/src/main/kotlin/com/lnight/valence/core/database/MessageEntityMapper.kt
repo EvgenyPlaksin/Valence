@@ -1,5 +1,6 @@
 package com.lnight.valence.core.database
 
+import com.lnight.valence.core.model.AttachmentLocalState
 import com.lnight.valence.core.model.AttachmentReference
 import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.Message
@@ -15,6 +16,7 @@ internal class MessageEntityMapper
         fun toDomain(
             entity: MessageEntity,
             attachments: List<AttachmentReference> = emptyList(),
+            localAttachments: List<AttachmentLocalState> = emptyList(),
         ): Message =
             Message(
                 id = MessageId(entity.messageId),
@@ -30,6 +32,7 @@ internal class MessageEntityMapper
                 receivedAtMillis = entity.receivedAtMillis,
                 createdAtMillis = entity.createdAtMillis,
                 attachments = attachments,
+                localAttachments = localAttachments,
             )
 
         fun toEntity(domain: Message): MessageEntity {

@@ -21,6 +21,10 @@ internal class VoiceMemoRepositoryImpl
 
         override suspend fun startRecording(): Result<Unit> = recorder.start()
 
+        override suspend fun pauseRecording(): Result<Unit> = recorder.pause()
+
+        override suspend fun resumeRecording(): Result<Unit> = recorder.resume()
+
         override suspend fun stopRecording(): Result<VoiceMemoRecording> = recorder.stop()
 
         override suspend fun cancelRecording() = recorder.cancel()
