@@ -8,6 +8,7 @@ import com.lnight.valence.server.crypto.JwtAccessTokenVerifier
 import com.lnight.valence.server.crypto.LibsignalPublicKeyVerifier
 import com.lnight.valence.server.crypto.LibsignalSenderCertificateIssuer
 import com.lnight.valence.server.crypto.SecureRandomBytes
+import com.lnight.valence.server.domain.BlobPurger
 import com.lnight.valence.server.domain.ChallengeService
 import com.lnight.valence.server.domain.DeliveryKeyAuthenticator
 import com.lnight.valence.server.domain.InboxPurger
@@ -36,6 +37,7 @@ import com.lnight.valence.server.routes.UploadOneTimeKyberPreKeysRequestMapper
 import com.lnight.valence.server.routes.UploadOneTimePreKeysRequestMapper
 import com.lnight.valence.server.routes.accessToken
 import com.lnight.valence.server.routes.authRoutes
+import com.lnight.valence.server.routes.blobRoutes
 import com.lnight.valence.server.routes.ipRateLimiting
 import com.lnight.valence.server.routes.keyRoutes
 import com.lnight.valence.server.routes.loginRoutes
@@ -46,6 +48,7 @@ import com.lnight.valence.server.routes.preKeyRoutes
 import com.lnight.valence.server.routes.registrationRoutes
 import com.lnight.valence.server.routes.senderCertificateRoutes
 import com.lnight.valence.server.routes.socketRoutes
+import com.lnight.valence.server.store.FileBlobStore
 import com.lnight.valence.server.store.PostgresDatabase
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
@@ -104,6 +107,11 @@ private fun createServices(database: PostgresDatabase): ServerServices {
             attachDatabasePoolMetrics(database.poolMetrics)
         }
     val crossNodeNotifier = RedisFanout(ServerConfig.redisConfiguration(), subscriptions, inbox, metrics)
+    val blobStore =
+        FileBlobStore(
+            ServerConfig.blobStoragePath(),
+            database.blobRecordStore,
+        )
     val authenticator = DeliveryKeyAuthenticator(store)
     val tokenKey = ServerConfig.tokenKey()
     val tokens = JwtAccessTokenIssuer(clock, tokenKey)
@@ -124,9 +132,12 @@ private fun createServices(database: PostgresDatabase): ServerServices {
         rateLimits = policies,
         trustProxyHeaders = ServerConfig.trustProxyHeaders(),
         purger = InboxPurger(inbox, clock),
+        blobPurger = BlobPurger(blobStore::purgeExpired, clock),
+        blobs = blobStore,
         inbox = inbox,
         metrics = metrics,
         metricsToken = ServerConfig.metricsToken(),
+        clock = clock,
         databaseReady = database::isReady,
         crossNodeNotifier = crossNodeNotifier,
     )
@@ -146,6 +157,7 @@ internal fun Application.module(
     installServerPlugins(services)
     installShutdownLifecycle(services, draining, shutdownDrainMillis)
     schedulePurge(services.purger, PURGE_INTERVAL_MINUTES.minutes, services.metrics)
+    scheduleBlobPurge(services.blobPurger, PURGE_INTERVAL_MINUTES.minutes)
     installServerRoutes(services, draining)
 }
 
@@ -231,6 +243,7 @@ private fun Application.installServerRoutes(
             services.metrics,
         )
         senderCertificateRoutes(services.certificates)
+        blobRoutes(services.blobs, services.clock)
         metricsRoutes(services.metrics, services.metricsToken) {
             mapOf(
                 MetricNames.QUEUE_DEPTH to services.inbox.queueDepth().toLong(),

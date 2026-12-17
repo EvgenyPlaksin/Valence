@@ -20,6 +20,7 @@ class PostgresDatabase private constructor(
 ) : Closeable {
     val mailboxStore = PostgresMailboxStore(dataSource, dispatcher)
     val inboxStore = PostgresInboxStore(dataSource, dispatcher)
+    val blobRecordStore = PostgresBlobRecordStore(dataSource, dispatcher)
 
     suspend fun isReady(): Boolean =
         try {

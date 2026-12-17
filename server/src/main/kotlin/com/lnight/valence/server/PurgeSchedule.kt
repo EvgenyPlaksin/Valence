@@ -1,5 +1,6 @@
 package com.lnight.valence.server
 
+import com.lnight.valence.server.domain.BlobPurger
 import com.lnight.valence.server.domain.InboxPurger
 import com.lnight.valence.server.routes.MetricNames
 import com.lnight.valence.server.routes.ServerMetrics
@@ -19,6 +20,18 @@ fun Application.schedulePurge(
             delay(interval)
             val purged = purger.purge()
             if (purged > 0) metrics.increment(MetricNames.MESSAGES_PURGED, by = purged.toLong())
+        }
+    }
+}
+
+fun Application.scheduleBlobPurge(
+    purger: BlobPurger,
+    interval: Duration,
+) {
+    launch {
+        while (isActive) {
+            delay(interval)
+            purger.purge()
         }
     }
 }
