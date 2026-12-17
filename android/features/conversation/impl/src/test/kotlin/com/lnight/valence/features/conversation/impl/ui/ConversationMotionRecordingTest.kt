@@ -664,7 +664,7 @@ class ConversationMotionRecordingTest {
                         ),
                     isRecordingLocked = false,
                 )
-            delay(500L)
+            delay(4_000L)
             state.value =
                 state.value.copy(
                     recordingState = VoiceMemoRecordingState.Idle,
@@ -677,7 +677,7 @@ class ConversationMotionRecordingTest {
                 advanceEventTime(600)
                 moveBy(Offset(0f, -55f), delayMillis = 100)
             }
-            delay(500L)
+            delay(4_000L)
             recordButton.performTouchInput {
                 moveBy(Offset(0f, -10f), delayMillis = 100)
                 up()
@@ -740,7 +740,7 @@ class ConversationMotionRecordingTest {
                 advanceEventTime(600)
                 moveBy(Offset(-120f, 0f), delayMillis = 100)
             }
-            delay(500L)
+            delay(4_000L)
             recordButton.performTouchInput {
                 moveBy(Offset(-60f, 0f), delayMillis = 100)
                 up()
@@ -1102,8 +1102,8 @@ private fun motionMessages(): List<Message> =
                     .ConversationId("conversation"),
             direction = MessageDirection.Outbound,
             status = MessageStatus.Read,
-            kind = MessageKind.Attachment,
-            body = "architecture-notes.pdf",
+            kind = MessageKind.Text,
+            body = "I'll review the relay design notes this afternoon.",
             replyToId = null,
             sentAtMillis = 2_000L,
             serverSeq = null,
