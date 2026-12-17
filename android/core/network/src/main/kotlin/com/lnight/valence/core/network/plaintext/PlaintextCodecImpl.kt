@@ -50,10 +50,6 @@ class PlaintextCodecImpl
                     PlaintextCodecResult.Failure(PlaintextCodecFailure.InvalidPayload)
                 }
 
-                payload.attachments.isNotEmpty() -> {
-                    PlaintextCodecResult.Failure(PlaintextCodecFailure.UnsupportedAttachments)
-                }
-
                 else -> {
                     mapper
                         .toDecodedPlaintext(payload)

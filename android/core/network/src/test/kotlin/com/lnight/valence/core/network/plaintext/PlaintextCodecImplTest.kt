@@ -118,7 +118,7 @@ class PlaintextCodecImplTest {
     }
 
     @Test
-    fun `rejects unsupported attachment references without losing them`() {
+    fun `encodes and decodes extended attachment references`() {
         val payload =
             PlaintextPayload(
                 kind = "attachment",
@@ -130,14 +130,22 @@ class PlaintextCodecImplTest {
                         AttachmentRef(
                             blobId = "blob",
                             key = "key",
-                            contentType = "image/png",
-                            sizeBytes = 1,
+                            contentType = "audio/ogg",
+                            sizeBytes = 1_024,
+                            fileName = "memo.ogg",
+                            digest = "A".repeat(43),
+                            durationMs = 10_000,
+                            waveform = listOf(0, 50, 100),
                         ),
                     ),
             )
         val bytes = ProtocolJson.json.encodeToString(PlaintextPayload.serializer(), payload).encodeToByteArray()
 
-        assertFailure(PlaintextCodecFailure.UnsupportedAttachments, codec.decode(bytes))
+        val decoded = assertMessage(codec.decode(bytes))
+        assertEquals(payload.attachments.map { it.blobId }, decoded.attachments.map { it.blobId })
+        assertEquals(payload.attachments.single().digest, decoded.attachments.single().digest)
+        assertEquals(payload.attachments.single().durationMs, decoded.attachments.single().durationMs)
+        assertEquals(payload.attachments.single().waveform, decoded.attachments.single().waveform)
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.lnight.valence.core.network.plaintext
 
+import com.lnight.valence.core.model.AttachmentReference
 import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.DecodedPlaintext
 import com.lnight.valence.core.model.MessageId
@@ -8,6 +9,7 @@ import com.lnight.valence.core.model.Plaintext
 import com.lnight.valence.core.model.PlaintextControl
 import com.lnight.valence.protocol.plaintext.PlaintextPayload
 import javax.inject.Inject
+import com.lnight.valence.protocol.plaintext.AttachmentRef as ProtocolAttachmentRef
 import com.lnight.valence.protocol.plaintext.DeliveryKeyRotationControl as ProtocolDeliveryKeyRotation
 import com.lnight.valence.protocol.plaintext.DeliveryReceiptControl as ProtocolDeliveryReceipt
 import com.lnight.valence.protocol.plaintext.PlaintextControl as ProtocolPlaintextControl
@@ -24,6 +26,19 @@ class PlaintextPayloadMapper
                 conversationId = plaintext.conversationId.value,
                 body = plaintext.body,
                 replyTo = plaintext.replyToId?.value,
+                attachments =
+                    plaintext.attachments.map { attachment ->
+                        ProtocolAttachmentRef(
+                            blobId = attachment.blobId,
+                            key = attachment.key,
+                            contentType = attachment.contentType,
+                            sizeBytes = attachment.sizeBytes,
+                            fileName = attachment.fileName,
+                            digest = attachment.digest,
+                            durationMs = attachment.durationMs,
+                            waveform = attachment.waveform,
+                        )
+                    },
                 senderProfile =
                     plaintext.senderProfile?.let { profile ->
                         ProtocolSenderProfile(
@@ -84,6 +99,19 @@ class PlaintextPayloadMapper
                                                 displayName = profile.displayName,
                                                 deliveryKey = profile.deliveryKey,
                                                 deliveryKeyGeneration = profile.deliveryKeyGeneration,
+                                            )
+                                        },
+                                    attachments =
+                                        payload.attachments.map { attachment ->
+                                            AttachmentReference(
+                                                blobId = attachment.blobId,
+                                                key = attachment.key,
+                                                contentType = attachment.contentType,
+                                                sizeBytes = attachment.sizeBytes,
+                                                fileName = attachment.fileName,
+                                                digest = attachment.digest,
+                                                durationMs = attachment.durationMs,
+                                                waveform = attachment.waveform,
                                             )
                                         },
                                 ),

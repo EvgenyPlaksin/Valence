@@ -23,4 +23,6 @@ enum class CryptoFailure {
     DuplicateMessage,
     CryptographicOperation,
     StorageFailure,
+    IntegrityCheckFailed,
+    PayloadTooLarge,
 }
