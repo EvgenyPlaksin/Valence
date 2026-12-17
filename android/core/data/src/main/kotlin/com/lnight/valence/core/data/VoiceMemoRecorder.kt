@@ -176,7 +176,7 @@ class VoiceMemoRecorder
                         outputFile = null
                         clearPauseState()
                         mutableState.value = VoiceMemoRecordingState.Idle
-                        if (durationMillis < MIN_DURATION_MILLIS) {
+                        if (!RecordingDuration.isLongEnough(durationMillis)) {
                             deleteRecordingFile(file)
                             Result.failure(VoiceMemoTooShortException())
                         } else {
@@ -415,11 +415,10 @@ class VoiceMemoRecorder
             const val VOICE_MEMO_SUFFIX = ".m4a"
             const val SAMPLE_INTERVAL_MILLIS = 100L
             const val MAX_DURATION_MILLIS = 600_000
-            const val MIN_DURATION_MILLIS = 1_000L
         }
     }
 
-class VoiceMemoTooShortException : IOException("Voice memo must be at least one second long")
+class VoiceMemoTooShortException : IOException("Voice memo is too short")
 
 internal class WaveformAccumulator {
     private val samples = ArrayList<Int>(MAX_WAVEFORM_SAMPLES)
@@ -455,6 +454,8 @@ internal class WaveformAccumulator {
 }
 
 internal object RecordingDuration {
+    fun isLongEnough(durationMillis: Long): Boolean = durationMillis >= MIN_DURATION_MILLIS
+
     fun elapsed(
         startedAtMillis: Long,
         nowMillis: Long,
@@ -469,4 +470,6 @@ internal object RecordingDuration {
                 currentPauseMillis
         ).coerceAtLeast(0L)
     }
+
+    private const val MIN_DURATION_MILLIS = 350L
 }

@@ -77,7 +77,7 @@ class ConversationMediaInteractionTest {
         composeRule.mainClock.advanceTimeBy(120)
         composeRule.waitForIdle()
 
-        assertTrue(actions.contains(ConversationUiAction.CancelVoiceMemoRecording))
+        assertTrue(actions.none { it == ConversationUiAction.CancelVoiceMemoRecording })
         assertTrue(actions.none { it == ConversationUiAction.RequestVoiceMemoPermission })
         assertTrue(actions.none { it == ConversationUiAction.StopVoiceMemoRecording })
         composeRule.onNodeWithText("Hold to record a voice memo").assertExists()
@@ -108,6 +108,39 @@ class ConversationMediaInteractionTest {
     }
 
     @Test
+    fun recordsAndSendsAfterPlatformHoldDelayAndMinimumClip() {
+        val actions = mutableListOf<ConversationUiAction>()
+        val state = mutableStateOf(mediaState())
+        composeRule.setContent {
+            MediaTestTheme {
+                ConversationScreen(
+                    state.value,
+                    { action ->
+                        actions += action
+                        if (action == ConversationUiAction.RequestVoiceMemoPermission) {
+                            state.value =
+                                state.value.copy(
+                                    recordingState = VoiceMemoRecordingState.Recording(350, listOf(10, 80)),
+                                )
+                        }
+                    },
+                    Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Record voice memo").performTouchInput {
+            down(center)
+            advanceEventTime(900)
+            up()
+        }
+
+        assertTrue(actions.contains(ConversationUiAction.RequestVoiceMemoPermission))
+        assertTrue(actions.contains(ConversationUiAction.StopVoiceMemoRecording))
+        assertTrue(actions.none { it == ConversationUiAction.CancelVoiceMemoRecording })
+    }
+
+    @Test
     fun draggingLeftAfterHoldCancelsRecording() {
         val actions = mutableListOf<ConversationUiAction>()
         composeRule.setContent {
@@ -123,7 +156,7 @@ class ConversationMediaInteractionTest {
         composeRule.onNodeWithContentDescription("Record voice memo").performTouchInput {
             down(center)
             advanceEventTime(600)
-            moveBy(Offset(-80f, 0f), delayMillis = 50)
+            moveBy(Offset(-180f, 0f), delayMillis = 50)
             up()
         }
 
@@ -177,59 +210,23 @@ class ConversationMediaInteractionTest {
     }
 
     @Test
-    fun lockedRecordingCanPauseAndResume() {
-        val actions = mutableListOf<ConversationUiAction>()
-        val state =
-            mutableStateOf(
-                mediaState().copy(
-                    recordingState = VoiceMemoRecordingState.Recording(2_000, listOf(10, 80)),
-                    isRecordingLocked = true,
-                ),
-            )
+    fun lockedRecordingUsesPinnedPrototypeControls() {
         composeRule.setContent {
             MediaTestTheme {
                 ConversationScreen(
-                    state.value,
-                    { action ->
-                        actions += action
-                        val recording = state.value.recordingState as? VoiceMemoRecordingState.Recording
-                        when (action) {
-                            ConversationUiAction.PauseVoiceMemoRecording -> {
-                                if (recording != null) {
-                                    state.value =
-                                        state.value.copy(
-                                            recordingState = recording.copy(isPaused = true),
-                                        )
-                                }
-                            }
-
-                            ConversationUiAction.ResumeVoiceMemoRecording -> {
-                                if (recording != null) {
-                                    state.value =
-                                        state.value.copy(
-                                            recordingState = recording.copy(isPaused = false),
-                                        )
-                                }
-                            }
-
-                            else -> {
-                                Unit
-                            }
-                        }
-                    },
+                    mediaState().copy(
+                        recordingState = VoiceMemoRecordingState.Recording(2_000, listOf(10, 80)),
+                        isRecordingLocked = true,
+                    ),
+                    {},
                     Modifier.fillMaxSize(),
                 )
             }
         }
 
-        composeRule.onNodeWithContentDescription("Pause voice memo recording").performClick()
-
-        assertTrue(actions.contains(ConversationUiAction.PauseVoiceMemoRecording))
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithContentDescription("Resume voice memo recording").performClick()
-
-        assertTrue(actions.contains(ConversationUiAction.ResumeVoiceMemoRecording))
+        composeRule.onNodeWithContentDescription("Discard recording").assertExists()
+        composeRule.onNodeWithContentDescription("Send voice memo").assertExists()
+        composeRule.onNodeWithContentDescription("Pause voice memo recording").assertDoesNotExist()
     }
 
     @Test

@@ -126,8 +126,8 @@
     <string name="conversation_record_voice_memo">Record voice memo</string>
     <string name="conversation_discard_recording">Discard recording</string>
     <string name="conversation_send_voice_memo">Send voice memo</string>
-    <string name="conversation_slide_to_cancel">Slide to cancel &lt;</string>
-    <string name="conversation_recording_timer">%1$02d:%2$02d</string>
+    <string name="conversation_slide_to_cancel">Slide to cancel</string>
+    <string name="conversation_recording_timer">%1$d:%2$02d</string>
     <string name="conversation_voice_memo_too_short">Hold to record a voice memo</string>
     <string name="conversation_pause_recording">Pause voice memo recording</string>
     <string name="conversation_resume_recording">Resume voice memo recording</string>

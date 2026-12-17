@@ -1074,6 +1074,6 @@ class ConversationViewModel
         private companion object {
             const val MAX_DISPLAY_NAME_LENGTH = 64
             const val INVALID_FORMAT_COOLDOWN_MILLIS = 2000L
-            const val MIN_VOICE_MEMO_DURATION_MILLIS = 1000L
+            const val MIN_VOICE_MEMO_DURATION_MILLIS = 350L
         }
     }

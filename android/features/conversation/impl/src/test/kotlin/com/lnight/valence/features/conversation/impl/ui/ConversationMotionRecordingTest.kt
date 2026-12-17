@@ -717,6 +717,97 @@ class ConversationMotionRecordingTest {
     }
 
     @Test
+    @Suppress("LongMethod")
+    fun recordsVoiceMemoQueueAutoAdvanceGifWhenOptedIn() {
+        assumeTrue(java.lang.Boolean.getBoolean("valence.animation.record"))
+        val (baseMessage, baseAttachment) = motionVoiceMemoAttachment()
+        val entries =
+            (0..2).map { index ->
+                val messageId = MessageId("queue-message-$index")
+                val blobId = "queue-blob-$index"
+                val path = "/private/attachments/queue-$index.m4a"
+                val reference =
+                    baseMessage.attachments.single().copy(
+                        blobId = blobId,
+                        fileName = "voice-$index.m4a",
+                    )
+                val message =
+                    baseMessage.copy(
+                        id = messageId,
+                        sentAtMillis = 30_000L + index * 1_000L,
+                        createdAtMillis = 30_000L + index * 1_000L,
+                        attachments = listOf(reference),
+                    )
+                val attachment =
+                    baseAttachment.copy(
+                        id = "queue-attachment-$index",
+                        messageId = messageId,
+                        blobId = blobId,
+                        fileName = reference.fileName,
+                        localPath = path,
+                    )
+                Triple(message, attachment, path)
+            }
+        val state =
+            mutableStateOf(
+                motionRestingState().copy(
+                    messages = entries.map { it.first },
+                    attachments = entries.map { it.second },
+                    playerState =
+                        VoiceMemoPlayerState(
+                            isPlaying = true,
+                            durationMs = 3_000,
+                            filePath = entries.first().third,
+                        ),
+                ),
+            )
+        val output = prepareMotionGif("conversation_voice_memo_queue.gif")
+        composeRule.setContent {
+            ConversationMotionTheme {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = { action ->
+                        if (action is ConversationUiAction.PlayVoiceMemo) {
+                            state.value =
+                                state.value.copy(
+                                    playerState =
+                                        VoiceMemoPlayerState(
+                                            isPlaying = true,
+                                            durationMs = 3_000,
+                                            filePath = action.filePath,
+                                        ),
+                                )
+                        }
+                    },
+                    modifier = Modifier,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onRoot().recordRoboVideo(
+            composeRule = composeRule,
+            filePath = output,
+            videoOptions = RoboVideoOptions(fps = 20, settleTimeoutMillis = 0),
+        ) {
+            entries.forEach { (_, _, path) ->
+                delay(300L)
+                state.value =
+                    state.value.copy(
+                        playerState =
+                            VoiceMemoPlayerState(
+                                currentPositionMs = 3_000,
+                                durationMs = 3_000,
+                                filePath = path,
+                            ),
+                    )
+                delay(700L)
+            }
+        }
+        assertTrue(Files.size(Paths.get(output)) > 0L)
+    }
+
+    @Test
     fun recordsVoiceShortTapFeedbackGifWhenOptedIn() {
         assumeTrue(java.lang.Boolean.getBoolean("valence.animation.record"))
         val output = prepareMotionGif("conversation_voice_short_tap.gif")
