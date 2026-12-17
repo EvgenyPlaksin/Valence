@@ -596,7 +596,6 @@ private fun RecordingLockHint(
     Column(
         Modifier
             .width(36.dp)
-            .padding(top = 8.dp, bottom = 6.dp)
             .offset(y = (dragY * RECORDING_LOCK_DRAG_FACTOR).dp)
             .shadow(6.dp, lockHintShape, clip = true)
             .background(background, lockHintShape)
@@ -606,7 +605,7 @@ private fun RecordingLockHint(
                 } else {
                     "conversation-recording-lock-hint-open"
                 },
-            ),
+            ).padding(top = RECORDING_LOCK_HINT_TOP_PADDING_DP.dp, bottom = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         ConversationIcon(lockIcon, tint, Modifier.size(18.dp))
@@ -2415,6 +2414,63 @@ private fun Composer(
         androidx.compose.runtime.SideEffect {
             if (recording != null) displayedRecording = recording
         }
+        val buttonDescription =
+            stringResource(
+                when {
+                    isRecordingLocked -> R.string.conversation_send_voice_memo
+                    state.composerText.isBlank() -> R.string.conversation_record_voice_memo
+                    else -> R.string.conversation_send
+                },
+            )
+        val buttonScale by
+            animateFloatAsState(
+                targetValue =
+                    if (isRecording && !isRecordingLocked) {
+                        RECORDING_BUTTON_HOLD_SCALE
+                    } else {
+                        1f
+                    },
+                animationSpec = spring(dampingRatio = 0.42f, stiffness = 420f),
+                label = "recordButtonScale",
+            )
+        val buttonOffsetX by
+            animateDpAsState(
+                targetValue =
+                    if (isRecording && !isRecordingLocked) {
+                        (dragX * RECORDING_BUTTON_DRAG_X_FACTOR).dp
+                    } else {
+                        0.dp
+                    },
+                animationSpec = tween(RECORDING_DRAG_MILLIS),
+                label = "recordButtonOffsetX",
+            )
+        val buttonOffsetY by
+            animateDpAsState(
+                targetValue =
+                    if (isRecording && !isRecordingLocked) {
+                        (dragY * RECORDING_BUTTON_DRAG_Y_FACTOR).dp
+                    } else {
+                        0.dp
+                    },
+                animationSpec = tween(RECORDING_DRAG_MILLIS),
+                label = "recordButtonOffsetY",
+            )
+        val buttonIcon =
+            if (state.composerText.isBlank() && !isRecordingLocked) {
+                ConversationIcon.Mic
+            } else {
+                ConversationIcon.Send
+            }
+        val iconRotation = remember { Animatable(0f) }
+        var previousButtonIcon by remember { mutableStateOf(buttonIcon) }
+        LaunchedEffect(buttonIcon) {
+            if (previousButtonIcon != buttonIcon) {
+                previousButtonIcon = buttonIcon
+                iconRotation.snapTo(RECORDING_ICON_ENTER_ROTATION)
+                iconRotation.animateTo(0f, tween(RECORDING_ICON_MORPH_MILLIS))
+            }
+        }
+        val auraColor = MaterialTheme.colorScheme.primary
         Box(Modifier.fillMaxWidth()) {
             Surface(
                 modifier =
@@ -2427,7 +2483,7 @@ private fun Composer(
             ) {
                 Box(Modifier.fillMaxSize()) {
                     Row(
-                        Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                        Modifier.fillMaxSize().padding(start = 6.dp, end = 60.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         val addAttachmentDescription = stringResource(R.string.conversation_add_attachment)
@@ -2477,153 +2533,6 @@ private fun Composer(
                                 }
                             },
                         )
-                        val buttonDescription =
-                            stringResource(
-                                when {
-                                    isRecordingLocked -> R.string.conversation_send_voice_memo
-                                    state.composerText.isBlank() -> R.string.conversation_record_voice_memo
-                                    else -> R.string.conversation_send
-                                },
-                            )
-                        val buttonScale by
-                            animateFloatAsState(
-                                targetValue =
-                                    if (isRecording &&
-                                        !isRecordingLocked
-                                    ) {
-                                        RECORDING_BUTTON_HOLD_SCALE
-                                    } else {
-                                        1f
-                                    },
-                                animationSpec = spring(dampingRatio = 0.42f, stiffness = 420f),
-                                label = "recordButtonScale",
-                            )
-                        val buttonOffsetX by
-                            animateDpAsState(
-                                targetValue =
-                                    if (isRecording && !isRecordingLocked) {
-                                        (dragX * RECORDING_BUTTON_DRAG_X_FACTOR).dp
-                                    } else {
-                                        0.dp
-                                    },
-                                animationSpec = tween(RECORDING_DRAG_MILLIS),
-                                label = "recordButtonOffsetX",
-                            )
-                        val buttonOffsetY by
-                            animateDpAsState(
-                                targetValue =
-                                    if (isRecording && !isRecordingLocked) {
-                                        (dragY * RECORDING_BUTTON_DRAG_Y_FACTOR).dp
-                                    } else {
-                                        0.dp
-                                    },
-                                animationSpec = tween(RECORDING_DRAG_MILLIS),
-                                label = "recordButtonOffsetY",
-                            )
-                        val buttonIcon =
-                            if (state.composerText.isBlank() && !isRecordingLocked) {
-                                ConversationIcon.Mic
-                            } else {
-                                ConversationIcon.Send
-                            }
-                        val iconRotation = remember { Animatable(0f) }
-                        var previousButtonIcon by remember { mutableStateOf(buttonIcon) }
-                        LaunchedEffect(buttonIcon) {
-                            if (previousButtonIcon != buttonIcon) {
-                                previousButtonIcon = buttonIcon
-                                iconRotation.snapTo(RECORDING_ICON_ENTER_ROTATION)
-                                iconRotation.animateTo(0f, tween(RECORDING_ICON_MORPH_MILLIS))
-                            }
-                        }
-                        val auraColor = MaterialTheme.colorScheme.primary
-                        Box(
-                            Modifier
-                                .size(48.dp)
-                                .voiceMemoGestureHandler(
-                                    cancelThreshold = cancelThreshold,
-                                    lockThreshold = lockThreshold,
-                                    hapticFeedback = hapticFeedback,
-                                    microphoneMode = latestMicrophoneMode,
-                                    recordingState = latestRecordingState,
-                                    recordingLocked = latestRecordingLocked,
-                                    cancelGesture = cancelGestureState,
-                                    gestureOffset = gestureOffset,
-                                    onAction = latestOnAction,
-                                    onShortTap = ::showShortTapFeedback,
-                                ).offset(x = buttonOffsetX, y = buttonOffsetY)
-                                .graphicsLayer {
-                                    scaleX = buttonScale * shortTapScale.value
-                                    scaleY = buttonScale * shortTapScale.value
-                                }.drawBehind {
-                                    val auraAlpha =
-                                        if (isRecording && !isRecordingLocked) {
-                                            RECORDING_BUTTON_GLOW_ALPHA
-                                        } else {
-                                            shortTapAuraAlpha.value
-                                        }
-                                    if (auraAlpha > 0f) {
-                                        drawCircle(
-                                            color = auraColor.copy(alpha = auraAlpha),
-                                            radius = size.minDimension / 2f + RECORDING_BUTTON_GLOW_RADIUS_DP.dp.toPx(),
-                                        )
-                                    }
-                                }.semantics {
-                                    contentDescription = buttonDescription
-                                    onClick(label = buttonDescription) {
-                                        when {
-                                            latestRecordingLocked.value ||
-                                                latestRecordingState.value is VoiceMemoRecordingState.Recording -> {
-                                                latestOnAction.value(ConversationUiAction.StopVoiceMemoRecording)
-                                            }
-
-                                            latestMicrophoneMode.value -> {
-                                                latestOnAction.value(ConversationUiAction.RequestVoiceMemoPermission)
-                                            }
-
-                                            else -> {
-                                                latestOnAction.value(ConversationUiAction.SendMessage)
-                                            }
-                                        }
-                                        true
-                                    }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                AnimatedContent(
-                                    targetState = buttonIcon,
-                                    transitionSpec = {
-                                        (
-                                            scaleIn(
-                                                initialScale = RECORDING_ICON_ENTER_SCALE,
-                                                animationSpec = tween(RECORDING_ICON_MORPH_MILLIS),
-                                            ) + fadeIn(tween(RECORDING_ICON_MORPH_MILLIS))
-                                        ) togetherWith (
-                                            scaleOut(
-                                                targetScale = RECORDING_ICON_EXIT_SCALE,
-                                                animationSpec = tween(RECORDING_ICON_MORPH_MILLIS),
-                                            ) + fadeOut(tween(RECORDING_ICON_MORPH_MILLIS))
-                                        )
-                                    },
-                                    label = "composerSendIcon",
-                                ) { icon ->
-                                    ConversationIcon(
-                                        icon = icon,
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                        modifier =
-                                            Modifier
-                                                .size(22.dp)
-                                                .graphicsLayer { rotationZ = iconRotation.value },
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
                 androidx.compose.animation.AnimatedVisibility(
@@ -2647,6 +2556,96 @@ private fun Composer(
                             cancelGesture = cancelGesture,
                             dragX = dragX,
                             onAction = onAction,
+                        )
+                    }
+                }
+            }
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 6.dp)
+                    .size(48.dp)
+                    .voiceMemoGestureHandler(
+                        cancelThreshold = cancelThreshold,
+                        lockThreshold = lockThreshold,
+                        hapticFeedback = hapticFeedback,
+                        microphoneMode = latestMicrophoneMode,
+                        recordingState = latestRecordingState,
+                        recordingLocked = latestRecordingLocked,
+                        cancelGesture = cancelGestureState,
+                        gestureOffset = gestureOffset,
+                        onAction = latestOnAction,
+                        onShortTap = ::showShortTapFeedback,
+                    ).offset(x = buttonOffsetX, y = buttonOffsetY)
+                    .graphicsLayer {
+                        scaleX = buttonScale * shortTapScale.value
+                        scaleY = buttonScale * shortTapScale.value
+                    }.drawBehind {
+                        val auraAlpha =
+                            if (isRecording && !isRecordingLocked) {
+                                RECORDING_BUTTON_GLOW_ALPHA
+                            } else {
+                                shortTapAuraAlpha.value
+                            }
+                        if (auraAlpha > 0f) {
+                            drawCircle(
+                                color = auraColor.copy(alpha = auraAlpha),
+                                radius = size.minDimension / 2f + RECORDING_BUTTON_GLOW_RADIUS_DP.dp.toPx(),
+                            )
+                        }
+                    }.semantics {
+                        contentDescription = buttonDescription
+                        onClick(label = buttonDescription) {
+                            when {
+                                latestRecordingLocked.value ||
+                                    latestRecordingState.value is VoiceMemoRecordingState.Recording -> {
+                                    latestOnAction.value(ConversationUiAction.StopVoiceMemoRecording)
+                                }
+
+                                latestMicrophoneMode.value -> {
+                                    latestOnAction.value(ConversationUiAction.RequestVoiceMemoPermission)
+                                }
+
+                                else -> {
+                                    latestOnAction.value(ConversationUiAction.SendMessage)
+                                }
+                            }
+                            true
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AnimatedContent(
+                        targetState = buttonIcon,
+                        transitionSpec = {
+                            (
+                                scaleIn(
+                                    initialScale = RECORDING_ICON_ENTER_SCALE,
+                                    animationSpec = tween(RECORDING_ICON_MORPH_MILLIS),
+                                ) + fadeIn(tween(RECORDING_ICON_MORPH_MILLIS))
+                            ) togetherWith (
+                                scaleOut(
+                                    targetScale = RECORDING_ICON_EXIT_SCALE,
+                                    animationSpec = tween(RECORDING_ICON_MORPH_MILLIS),
+                                ) + fadeOut(tween(RECORDING_ICON_MORPH_MILLIS))
+                            )
+                        },
+                        label = "composerSendIcon",
+                    ) { icon ->
+                        ConversationIcon(
+                            icon = icon,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier =
+                                Modifier
+                                    .size(22.dp)
+                                    .graphicsLayer { rotationZ = iconRotation.value },
                         )
                     }
                 }
@@ -3175,6 +3174,7 @@ private const val RECORDING_BAR_EXIT_MILLIS = 280
 private const val RECORDING_BAR_EXIT_OFFSET_DP = 48
 private const val RECORDING_LOCK_HINT_OFFSET_DP = 72
 private const val RECORDING_LOCK_HINT_END_DP = 16
+private const val RECORDING_LOCK_HINT_TOP_PADDING_DP = 12
 private const val RECORDING_LOCK_HINT_FADE_MILLIS = 200
 private const val RECORDING_LOCK_HINT_MOVE_MILLIS = 450
 private const val RECORDING_LOCK_HINT_INITIAL_SCALE = 0.8f
