@@ -1,5 +1,6 @@
 package com.lnight.valence.core.network.plaintext
 
+import com.lnight.valence.core.model.AttachmentReference
 import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.DecodedPlaintext
 import com.lnight.valence.core.model.MessageId
@@ -7,6 +8,7 @@ import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.Plaintext
 import com.lnight.valence.core.model.PlaintextControl
 import com.lnight.valence.core.model.SenderProfile
+import com.lnight.valence.protocol.plaintext.AttachmentRef
 import com.lnight.valence.protocol.plaintext.DeliveryReceiptControl
 import com.lnight.valence.protocol.plaintext.PlaintextPayload
 import org.junit.Assert.assertEquals
@@ -65,6 +67,51 @@ class PlaintextPayloadMapperTest {
             mapper.toDecodedPlaintext(mapper.toPayload(plaintext))?.let {
                 (it as DecodedPlaintext.Message).plaintext.senderProfile
             },
+        )
+    }
+
+    @Test
+    fun `maps all attachment metadata fields into and out of message payloads`() {
+        val attachment =
+            AttachmentReference(
+                blobId = "A".repeat(43),
+                key = "encrypted-key-material",
+                contentType = "audio/ogg",
+                sizeBytes = 1_024,
+                fileName = "memo.ogg",
+                digest = "A".repeat(43),
+                durationMs = 12_500,
+                waveform = listOf(0, 40, 100, 25),
+            )
+        val plaintext =
+            Plaintext(
+                kind = MessageKind.Attachment,
+                messageId = MessageId("message-attachment"),
+                sentAt = 1_760_000_000_000L,
+                conversationId = ConversationId("conversation-attachment"),
+                body = null,
+                replyToId = null,
+                attachments = listOf(attachment),
+            )
+
+        assertEquals(
+            AttachmentRef(
+                blobId = attachment.blobId,
+                key = attachment.key,
+                contentType = attachment.contentType,
+                sizeBytes = attachment.sizeBytes,
+                fileName = attachment.fileName,
+                digest = attachment.digest,
+                durationMs = attachment.durationMs,
+                waveform = attachment.waveform,
+            ),
+            mapper.toPayload(plaintext).attachments.single(),
+        )
+        assertEquals(
+            attachment,
+            (mapper.toDecodedPlaintext(mapper.toPayload(plaintext)) as DecodedPlaintext.Message)
+                .plaintext.attachments
+                .single(),
         )
     }
 

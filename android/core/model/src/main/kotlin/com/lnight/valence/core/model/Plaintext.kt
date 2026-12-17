@@ -8,4 +8,16 @@ data class Plaintext(
     val body: String?,
     val replyToId: MessageId?,
     val senderProfile: SenderProfile? = null,
+    val attachments: List<AttachmentReference> = emptyList(),
+)
+
+data class AttachmentReference(
+    val blobId: String,
+    val key: String,
+    val contentType: String,
+    val sizeBytes: Long,
+    val fileName: String? = null,
+    val digest: String? = null,
+    val durationMs: Long? = null,
+    val waveform: List<Int>? = null,
 )

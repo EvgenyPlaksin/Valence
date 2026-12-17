@@ -7,6 +7,7 @@ dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:common"))
     implementation(libs.libsignal.android)
+    implementation(libs.androidx.exifinterface)
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     testImplementation(libs.libsignal.client)
     testImplementation(libs.junit)

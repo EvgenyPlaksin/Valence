@@ -16,6 +16,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -47,6 +48,63 @@ class HttpCredentialSeparationTest {
                 assertEquals(RawHttpResult.RejectedAuthorization, result)
                 assertEquals(0, server.requestCount)
             }
+
+            @Test
+            fun `blob upload and download use anonymous streaming requests and surface payload limits`() =
+                runBlocking {
+                    MockWebServer().use { server ->
+                        server.start()
+                        val blobId = "A".repeat(43)
+                        server.enqueue(response(201, """{"v":2,"blobId":"$blobId"}"""))
+                        server.enqueue(response(200, "encrypted blob"))
+                        server.enqueue(response(413))
+                        val clients = clients(server)
+                        val api = BlobApiImpl(clients, AnonymousRequestExecutor(clients, dispatchers))
+                        val uploadFile = Files.createTempFile("valence-blob-upload-", ".bin").toFile()
+                        val rejectedFile = Files.createTempFile("valence-blob-rejected-", ".bin").toFile()
+                        val outputDirectory = Files.createTempDirectory("valence-blob-download-").toFile()
+                        val targetFile = outputDirectory.resolve("download.bin")
+                        try {
+                            uploadFile.writeText("encrypted blob")
+                            val uploaded = api.uploadBlob(uploadFile)
+                            val downloaded = api.downloadBlob(blobId, targetFile)
+                            val oversized = api.uploadBlob(rejectedFile)
+
+                            assertEquals(blobId, uploaded.getOrThrow())
+                            downloaded.getOrThrow()
+                            assertEquals("encrypted blob", targetFile.readText())
+                            assertTrue(oversized.exceptionOrNull() is BlobApiException)
+                            assertEquals(
+                                BlobApiFailure.PayloadTooLarge,
+                                (oversized.exceptionOrNull() as BlobApiException).failure,
+                            )
+                            assertEquals(
+                                413,
+                                (oversized.exceptionOrNull() as BlobApiException).statusCode,
+                            )
+
+                            val uploadRequest = server.takeRequest()
+                            assertEquals("POST", uploadRequest.method)
+                            assertEquals("application/octet-stream", uploadRequest.headers["Content-Type"])
+                            assertEquals("encrypted blob", uploadRequest.body?.utf8())
+                            assertNull(uploadRequest.headers["Authorization"])
+
+                            val downloadRequest = server.takeRequest()
+                            assertEquals("GET", downloadRequest.method)
+                            assertEquals("/v1/blobs/$blobId", downloadRequest.url.encodedPath)
+                            assertNull(downloadRequest.headers["Authorization"])
+
+                            val rejectedRequest = server.takeRequest()
+                            assertEquals("POST", rejectedRequest.method)
+                            assertNull(rejectedRequest.headers["Authorization"])
+                        } finally {
+                            uploadFile.delete()
+                            rejectedFile.delete()
+                            targetFile.delete()
+                            outputDirectory.delete()
+                        }
+                    }
+                }
         }
 
     @Test
