@@ -32,19 +32,25 @@ import com.lnight.valence.server.crypto.verifyPreKeySignature
 import com.lnight.valence.server.domain.RateLimitPolicies
 import com.lnight.valence.server.domain.RateLimitPolicy
 import io.ktor.server.application.ApplicationStopPreparing
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.net.http.WebSocket
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.sql.DriverManager
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
@@ -53,12 +59,17 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @Suppress("LargeClass", "LongMethod", "MagicNumber", "TooManyFunctions")
 class ServerFullStackIntegrationTest {
     private val activeNodes = mutableListOf<ServerFullStackNode>()
+
+    @TempDir
+    lateinit var blobStorageDirectory: Path
 
     @BeforeEach
     fun resetDatabase() {
@@ -183,6 +194,145 @@ class ServerFullStackIntegrationTest {
             assertContentEquals(liveEnvelope, Base64Url.decode(live.envelope))
         } finally {
             socket.closeNormally()
+        }
+
+        @Test
+        fun anonymousBlobRelaySharesOpaqueFilesAcrossNodesAndEnforcesSizeAndCapabilityRules() {
+            val metricsToken = "blob-integration-metrics-0001"
+            val nodeA = node(metricsToken = metricsToken)
+            val nodeB = node()
+            val ciphertext = ByteArray(4_096) { (it % 251).toByte() }
+
+            val upload =
+                callBytes(
+                    nodeA,
+                    "POST",
+                    "/v1/blobs",
+                    ciphertext,
+                    headers = mapOf("Content-Type" to "application/octet-stream"),
+                )
+            assertEquals(HttpResponseStatus.CREATED, upload.statusCode())
+            val responseJson = ProtocolJson.json.parseToJsonElement(upload.body().decodeToString()).jsonObject
+            assertEquals("2", responseJson.getValue("v").jsonPrimitive.content)
+            val blobId = responseJson.getValue("blobId").jsonPrimitive.content
+            assertEquals(43, blobId.length)
+            assertTrue(
+                com.lnight.valence.server.domain.BlobIdFormat
+                    .isCanonical(blobId),
+            )
+
+            val download =
+                callBytes(
+                    nodeB,
+                    "GET",
+                    "/v1/blobs/$blobId",
+                    headers = emptyMap(),
+                )
+            assertEquals(HttpResponseStatus.OK, download.statusCode())
+            assertContentEquals(ciphertext, download.body())
+            assertEquals("application/octet-stream", download.headers().firstValue("Content-Type").orElse(""))
+            assertEquals("no-store, private", download.headers().firstValue("Cache-Control").orElse(""))
+
+            val credentialedUpload =
+                callBytes(
+                    nodeA,
+                    "POST",
+                    "/v1/blobs",
+                    byteArrayOf(1),
+                    headers =
+                        mapOf(
+                            "Content-Type" to "application/octet-stream",
+                            "Authorization" to "Bearer account-credential",
+                        ),
+                )
+            assertEquals(HttpResponseStatus.BAD_REQUEST, credentialedUpload.statusCode())
+
+            val missingId = Base64Url.encode(ByteArray(32) { 9 })
+            assertEquals(HttpResponseStatus.NOT_FOUND, call(nodeA, "GET", "/v1/blobs/$missingId").statusCode())
+            assertEquals(
+                HttpResponseStatus.PAYLOAD_TOO_LARGE,
+                callBytes(
+                    nodeA,
+                    "POST",
+                    "/v1/blobs",
+                    ByteArray((26_214_400L + 1).toInt()),
+                    headers = mapOf("Content-Type" to "application/octet-stream"),
+                ).statusCode(),
+            )
+
+            val metrics =
+                call(nodeA, "GET", "/metrics", token = metricsToken)
+                    .body()
+            assertTrue(metrics.contains("scope=\"blobs\""))
+            assertFalse(metrics.contains(blobId))
+        }
+
+        @Test
+        fun blobExpiryPurgeUsesSingleWinnerPostgresAdvisoryLock() {
+            val nodeA = node()
+            val nodeB = node()
+            val upload =
+                callBytes(
+                    nodeA,
+                    "POST",
+                    "/v1/blobs",
+                    byteArrayOf(4, 5, 6),
+                    headers = mapOf("Content-Type" to "application/octet-stream"),
+                )
+            assertEquals(HttpResponseStatus.CREATED, upload.statusCode())
+            val blobId =
+                ProtocolJson.json
+                    .parseToJsonElement(upload.body().decodeToString())
+                    .jsonObject
+                    .getValue("blobId")
+                    .jsonPrimitive
+                    .content
+
+            val configuration = ServerFullStackContainers.databaseConfiguration()
+            DriverManager
+                .getConnection(configuration.url, configuration.username, configuration.password)
+                .use { connection ->
+                    connection
+                        .prepareStatement("UPDATE blob_record SET expires_at = ? WHERE blob_id = ?")
+                        .use { statement ->
+                            statement.setTimestamp(1, java.sql.Timestamp.from(Instant.now().minusSeconds(1)))
+                            statement.setString(2, blobId)
+                            assertEquals(1, statement.executeUpdate())
+                        }
+                }
+
+            val lockConnection =
+                DriverManager.getConnection(configuration.url, configuration.username, configuration.password)
+            lockConnection.autoCommit = false
+            try {
+                lockConnection
+                    .prepareStatement(
+                        "SELECT pg_try_advisory_xact_lock(" +
+                            "${com.lnight.valence.server.store.PostgresBlobRecordStore.BLOB_PURGE_LOCK_ID})",
+                    ).use { statement ->
+                        statement.executeQuery().use { result ->
+                            assertTrue(result.next())
+                            assertTrue(result.getBoolean(1))
+                        }
+                    }
+                val purgeAt = Instant.now().toEpochMilli()
+                assertEquals(0, runBlocking { nodeA.blobStore.purgeExpired(purgeAt) })
+                assertEquals(0, runBlocking { nodeB.blobStore.purgeExpired(purgeAt) })
+            } finally {
+                lockConnection.rollback()
+                lockConnection.close()
+            }
+
+            val firstPurge =
+                CompletableFuture.supplyAsync {
+                    runBlocking { nodeA.blobStore.purgeExpired(Instant.now().toEpochMilli()) }
+                }
+            val secondPurge =
+                CompletableFuture.supplyAsync {
+                    runBlocking { nodeB.blobStore.purgeExpired(Instant.now().toEpochMilli()) }
+                }
+            assertEquals(1, firstPurge.get(10, TimeUnit.SECONDS) + secondPurge.get(10, TimeUnit.SECONDS))
+            assertNull(runBlocking { nodeA.blobStore.download(blobId, Instant.now().toEpochMilli()) })
         }
     }
 
@@ -692,6 +842,7 @@ class ServerFullStackIntegrationTest {
             metricsToken = metricsToken,
             certificateFixtures = certificates,
             tokenSigningKey = tokenKey,
+            blobStoragePath = blobStorageDirectory,
         ).also {
             activeNodes += it
             it.start()
@@ -854,6 +1005,22 @@ class ServerFullStackIntegrationTest {
         return httpClient.send(builder.method(method, publisher).build(), HttpResponse.BodyHandlers.ofString())
     }
 
+    private fun callBytes(
+        node: ServerFullStackNode,
+        method: String,
+        path: String,
+        body: ByteArray? = null,
+        headers: Map<String, String> = emptyMap(),
+    ): HttpResponse<ByteArray> {
+        val builder =
+            HttpRequest
+                .newBuilder(URI.create("${node.baseUrl}$path"))
+                .timeout(Duration.ofSeconds(30))
+        headers.forEach { (name, value) -> builder.header(name, value) }
+        val publisher = body?.let { HttpRequest.BodyPublishers.ofByteArray(it) } ?: HttpRequest.BodyPublishers.noBody()
+        return httpClient.send(builder.method(method, publisher).build(), HttpResponse.BodyHandlers.ofByteArray())
+    }
+
     private fun <T> json(
         value: T,
         serializer: KSerializer<T>,
@@ -905,6 +1072,7 @@ private object HttpResponseStatus {
     const val NO_CONTENT = 204
     const val BAD_REQUEST = 400
     const val UNAUTHORIZED = 401
+    const val NOT_FOUND = 404
     const val CONFLICT = 409
     const val PAYLOAD_TOO_LARGE = 413
     const val TOO_MANY_REQUESTS = 429

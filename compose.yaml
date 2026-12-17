@@ -35,6 +35,7 @@ services:
       - .env
     environment:
       PORT: 8081
+      VALENCE_BLOB_STORAGE_PATH: /var/lib/valence/blobs
       VALENCE_DATABASE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-valence}
       VALENCE_DATABASE_USER: ${POSTGRES_USER:-valence}
       VALENCE_DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
@@ -47,6 +48,9 @@ services:
         condition: service_started
     ports:
       - "${PORT:-8081}:8081"
+    volumes:
+      - blob-data:/var/lib/valence/blobs
 
 volumes:
   postgres-data:
+  blob-data:

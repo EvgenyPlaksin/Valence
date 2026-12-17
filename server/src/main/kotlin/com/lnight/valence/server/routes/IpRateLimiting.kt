@@ -13,6 +13,7 @@ import io.ktor.server.request.path
 private const val HEALTH_PATH = "/health"
 private const val MESSAGES_PREFIX = "/v1/messages/"
 private const val PREKEYS_PREFIX = "/v1/prekeys/"
+private const val BLOBS_PATH = "/v1/blobs"
 
 class IpRateLimitConfig {
     lateinit var limiter: RateLimiter
@@ -62,7 +63,18 @@ private fun classify(
             "send" to policies.sendPerAddress
         }
 
+        isBlobRequest(method, path) -> {
+            "blobs" to policies.blobsPerAddress
+        }
+
         else -> {
             "other" to policies.otherPerAddress
         }
     }
+
+private fun isBlobRequest(
+    method: HttpMethod,
+    path: String,
+): Boolean =
+    (method == HttpMethod.Post && path == BLOBS_PATH) ||
+        (method == HttpMethod.Get && path.startsWith("$BLOBS_PATH/"))

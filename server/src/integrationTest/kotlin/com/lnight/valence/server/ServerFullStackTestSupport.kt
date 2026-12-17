@@ -5,6 +5,7 @@ import com.lnight.valence.server.crypto.JwtAccessTokenIssuer
 import com.lnight.valence.server.crypto.JwtAccessTokenVerifier
 import com.lnight.valence.server.crypto.LibsignalPublicKeyVerifier
 import com.lnight.valence.server.crypto.SecureRandomBytes
+import com.lnight.valence.server.domain.BlobPurger
 import com.lnight.valence.server.domain.ChallengeService
 import com.lnight.valence.server.domain.DeliveryKeyAuthenticator
 import com.lnight.valence.server.domain.InboxPurger
@@ -19,6 +20,7 @@ import com.lnight.valence.server.domain.SendMessageService
 import com.lnight.valence.server.domain.SenderCertificateService
 import com.lnight.valence.server.domain.TokenBucketRateLimiter
 import com.lnight.valence.server.routes.ServerMetrics
+import com.lnight.valence.server.store.FileBlobStore
 import com.lnight.valence.server.store.PostgresDatabase
 import io.ktor.server.application.Application
 import io.ktor.server.engine.embeddedServer
@@ -27,6 +29,7 @@ import kotlinx.coroutines.runBlocking
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.PostgreSQLContainer
 import java.net.ServerSocket
+import java.nio.file.Path
 import java.security.SecureRandom
 import java.sql.DriverManager
 import java.sql.Timestamp
@@ -88,7 +91,7 @@ internal object ServerFullStackContainers {
                 connection.createStatement().use { statement ->
                     statement.execute(
                         """
-                        TRUNCATE TABLE inbox_message, one_time_kyber_prekey, one_time_prekey,
+                        TRUNCATE TABLE blob_record, inbox_message, one_time_kyber_prekey, one_time_prekey,
                             mailbox RESTART IDENTITY CASCADE
                         """.trimIndent(),
                     )
@@ -135,6 +138,7 @@ internal class ServerFullStackNode(
     metricsToken: String? = null,
     certificateFixtures: FullStackCertificateFixtures = FullStackCertificateFixtures(),
     private val tokenSigningKey: ByteArray = ByteArray(32).also(SecureRandom()::nextBytes),
+    blobStoragePath: Path,
 ) : AutoCloseable {
     private val database = PostgresDatabase.open(databaseConfiguration)
     val mailboxStore = database.mailboxStore
@@ -144,6 +148,7 @@ internal class ServerFullStackNode(
     val metrics = ServerMetrics()
     private val port = ServerSocket(0).use { it.localPort }
     val crossNodeNotifier = RedisFanout(redisConfiguration, subscriptions, database.inboxStore, metrics)
+    val blobStore = FileBlobStore(blobStoragePath, database.blobRecordStore)
     private val limiter = TokenBucketRateLimiter(clock)
     private val issuer = JwtAccessTokenIssuer(clock, tokenSigningKey)
     val trustRootPublicKey = certificateFixtures.trustRootPublicKey
@@ -307,9 +312,12 @@ internal class ServerFullStackNode(
             trustProxyHeaders = true,
             purger = InboxPurger(inbox, clock),
             inbox = inbox,
+            blobPurger = BlobPurger(blobStore::purgeExpired, clock),
+            blobs = blobStore,
             crossNodeNotifier = crossNodeNotifier,
             metrics = metrics,
             metricsToken = metricsToken,
+            clock = clock,
             databaseReady = database::isReady,
         )
     }

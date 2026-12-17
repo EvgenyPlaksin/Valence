@@ -1,6 +1,7 @@
 package com.lnight.valence.server
 
 import com.lnight.valence.protocol.Base64Url
+import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -159,6 +160,18 @@ class ServerConfigTest {
         assertEquals(false, ServerConfig.trustProxyHeaders(emptyMap()))
         assertEquals(false, ServerConfig.trustProxyHeaders(mapOf(ServerConfig.TRUST_PROXY_HEADERS_VARIABLE to "yes")))
         assertEquals(true, ServerConfig.trustProxyHeaders(mapOf(ServerConfig.TRUST_PROXY_HEADERS_VARIABLE to "true")))
+    }
+
+    @Test
+    fun `blob storage path defaults to the persistent volume and accepts configuration`() {
+        assertEquals(
+            Path.of("/var/lib/valence/blobs").toAbsolutePath().normalize(),
+            ServerConfig.blobStoragePath(emptyMap()),
+        )
+        assertEquals(
+            Path.of("custom", "blob-dir").toAbsolutePath().normalize(),
+            ServerConfig.blobStoragePath(mapOf(ServerConfig.BLOB_STORAGE_PATH_VARIABLE to "custom/blob-dir")),
+        )
     }
 
     @Test

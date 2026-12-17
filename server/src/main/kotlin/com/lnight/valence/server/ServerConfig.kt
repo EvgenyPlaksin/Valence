@@ -2,6 +2,7 @@ package com.lnight.valence.server
 
 import com.lnight.valence.protocol.Base64Url
 import java.net.URI
+import java.nio.file.Path
 
 object ServerConfig {
     const val CHALLENGE_KEY_VARIABLE = "VALENCE_CHALLENGE_KEY"
@@ -17,6 +18,7 @@ object ServerConfig {
     const val REDIS_CHANNEL_PREFIX_VARIABLE = "VALENCE_REDIS_CHANNEL_PREFIX"
     const val TRUST_PROXY_HEADERS_VARIABLE = "VALENCE_TRUST_PROXY_HEADERS"
     const val METRICS_TOKEN_VARIABLE = "VALENCE_METRICS_TOKEN"
+    const val BLOB_STORAGE_PATH_VARIABLE = "VALENCE_BLOB_STORAGE_PATH"
     internal const val SHUTDOWN_DRAIN_MS_VARIABLE = "VALENCE_SHUTDOWN_DRAIN_MS"
     private const val MINIMUM_METRICS_TOKEN_LENGTH = 16
     private const val DEFAULT_DATABASE_MAX_CONNECTIONS = 10
@@ -42,6 +44,11 @@ object ServerConfig {
                 "$METRICS_TOKEN_VARIABLE needs at least $MINIMUM_METRICS_TOKEN_LENGTH characters"
             }
         }
+
+    fun blobStoragePath(environment: Map<String, String> = System.getenv()): Path {
+        val configured = environment[BLOB_STORAGE_PATH_VARIABLE]?.takeIf { it.isNotBlank() }
+        return Path.of(configured ?: "/var/lib/valence/blobs").toAbsolutePath().normalize()
+    }
 
     fun challengeKey(environment: Map<String, String> = System.getenv()): ByteArray =
         decode(environment, CHALLENGE_KEY_VARIABLE)

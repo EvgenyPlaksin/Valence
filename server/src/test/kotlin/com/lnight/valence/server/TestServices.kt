@@ -2,6 +2,9 @@ package com.lnight.valence.server
 
 import com.lnight.valence.protocol.Base64Url
 import com.lnight.valence.server.domain.AccessTokenVerifier
+import com.lnight.valence.server.domain.BlobDownload
+import com.lnight.valence.server.domain.BlobStore
+import com.lnight.valence.server.domain.BlobUploadResult
 import com.lnight.valence.server.domain.DeliveryKeyAuthenticator
 import com.lnight.valence.server.domain.InboxPurger
 import com.lnight.valence.server.domain.InboxStore
@@ -20,6 +23,7 @@ import com.lnight.valence.server.routes.ServerMetrics
 import com.lnight.valence.server.store.InMemoryInboxStore
 import com.lnight.valence.server.store.InMemoryMailboxStore
 import kotlinx.coroutines.runBlocking
+import java.io.InputStream
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -55,6 +59,7 @@ internal object TestServices {
         clock: TestClock = TestClock(atMillis),
         metrics: ServerMetrics = ServerMetrics(),
         metricsToken: String? = null,
+        blobs: BlobStore = UnusedBlobStore,
     ): ServerServices {
         val subscriptions = MailboxSubscriptions()
         val limiter = TokenBucketRateLimiter(clock)
@@ -77,6 +82,26 @@ internal object TestServices {
             inbox = inbox,
             metrics = metrics,
             metricsToken = metricsToken,
+            blobPurger =
+                com.lnight.valence.server.domain
+                    .BlobPurger(blobs::purgeExpired, clock),
+            blobs = blobs,
+            clock = clock,
         )
     }
+}
+
+private object UnusedBlobStore : BlobStore {
+    override suspend fun upload(
+        body: InputStream,
+        contentLength: Long?,
+        nowMillis: Long,
+    ): BlobUploadResult = error("Blob routes require an explicitly configured store")
+
+    override suspend fun download(
+        blobId: String,
+        nowMillis: Long,
+    ): BlobDownload? = error("Blob routes require an explicitly configured store")
+
+    override suspend fun purgeExpired(nowMillis: Long): Int = 0
 }

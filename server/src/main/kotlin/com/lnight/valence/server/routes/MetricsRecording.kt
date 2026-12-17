@@ -11,6 +11,7 @@ private const val READY_PATH = "/ready"
 private const val MESSAGES_PREFIX = "/v1/messages/"
 private const val PREKEYS_PREFIX = "/v1/prekeys/"
 private const val KEYS_PREFIX = "/v1/keys/"
+private const val BLOBS_PATH = "/v1/blobs"
 
 class MetricsRecordingConfig {
     lateinit var metrics: ServerMetrics
@@ -33,6 +34,7 @@ internal fun scopeOf(path: String): String =
         path == ProtocolRoutes.AUTH_TOKEN -> "login"
         path.startsWith(PREKEYS_PREFIX) -> "bundle"
         path.startsWith(MESSAGES_PREFIX) -> "send"
+        isBlobPath(path) -> "blobs"
         path.startsWith(KEYS_PREFIX) -> "keys"
         path == ProtocolRoutes.SENDER_CERTIFICATE -> "certificate"
         path == ProtocolRoutes.SOCKET -> "socket"
@@ -40,3 +42,5 @@ internal fun scopeOf(path: String): String =
         path == HEALTH_PATH || path == READY_PATH -> "health"
         else -> "other"
     }
+
+private fun isBlobPath(path: String): Boolean = path == BLOBS_PATH || path.startsWith("$BLOBS_PATH/")
