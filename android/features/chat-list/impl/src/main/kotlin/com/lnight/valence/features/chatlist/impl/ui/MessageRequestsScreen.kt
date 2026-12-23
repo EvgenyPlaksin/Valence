@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -101,12 +103,14 @@ internal fun MessageRequestsScreen(
             )
             if (selectedRequest == null) {
                 MessageRequestsList(
+                    modifier = Modifier.weight(1f),
                     requests = state.messageRequests,
                     onSelect = { onAction(ChatListUiAction.SelectMessageRequest(it)) },
                     onDeclineAll = { showDeclineAllConfirmation = true },
                 )
             } else {
                 MessageRequestDetail(
+                    modifier = Modifier.weight(1f),
                     request = selectedRequest,
                     result = state.messageRequestResult,
                     onAction = onAction,
@@ -182,13 +186,14 @@ private fun MessageRequestsTopBar(
 @Composable
 @Suppress("LongMethod")
 private fun MessageRequestsList(
+    modifier: Modifier,
     requests: List<MessageRequestSummary>,
     onSelect: (MailboxId) -> Unit,
     onDeclineAll: () -> Unit,
 ) {
     if (requests.isEmpty()) {
         Box(
-            modifier = Modifier.fillMaxSize(),
+            modifier = modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
         ) {
             Column(
@@ -219,7 +224,7 @@ private fun MessageRequestsList(
         }
     } else {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = modifier.fillMaxSize().testTag("message-request-list-scroll"),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item(key = "privacy-header") {
@@ -415,6 +420,7 @@ private fun MessageRequestRow(
 @Composable
 @Suppress("LongMethod")
 private fun MessageRequestDetail(
+    modifier: Modifier,
     request: MessageRequestSummary,
     result: MessageRequestUiResult?,
     onAction: (ChatListUiAction) -> Unit,
@@ -425,51 +431,43 @@ private fun MessageRequestDetail(
     var requestedName by remember(request.senderMailboxId) { mutableStateOf("") }
     val clipboard = LocalClipboard.current
     val coroutineScope = rememberCoroutineScope()
-    Column(Modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier.weight(1f).testTag("message-request-detail-scroll"),
+    Column(modifier.fillMaxSize()) {
+        Column(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .testTag("message-request-detail-scroll")
+                    .padding(vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item(key = "sender") {
-                SenderDetails(
-                    request = request,
-                    onCopyMailboxId = {
-                        coroutineScope.launch {
-                            clipboard.setClipEntry(
-                                ClipEntry(ClipData.newPlainText(null, request.senderMailboxId.value)),
-                            )
-                        }
-                    },
-                )
-            }
-            item(key = "preview-header") {
-                PreviewHeading()
-            }
-            item(key = "preview") {
-                MessageRequestPreviewContent(
-                    request = request,
-                    todayLabel = stringResource(R.string.message_requests_today),
-                    yesterdayLabel = stringResource(R.string.message_requests_yesterday),
-                )
-            }
-            item(key = "privacy") {
-                RequestDetailPrivacyNotice(
-                    modifier = Modifier.padding(horizontal = 20.dp),
-                )
-            }
+            SenderDetails(
+                request = request,
+                onCopyMailboxId = {
+                    coroutineScope.launch {
+                        clipboard.setClipEntry(
+                            ClipEntry(ClipData.newPlainText(null, request.senderMailboxId.value)),
+                        )
+                    }
+                },
+            )
+            PreviewHeading()
+            MessageRequestPreviewContent(
+                request = request,
+                todayLabel = stringResource(R.string.message_requests_today),
+                yesterdayLabel = stringResource(R.string.message_requests_yesterday),
+            )
+            RequestDetailPrivacyNotice(
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
             if (result != null) {
-                item(key = "request-result") {
-                    MessageRequestResultNotice(result)
-                }
+                MessageRequestResultNotice(result)
             }
             if (result == MessageRequestUiResult.RequiresInvite) {
-                item(key = "invite-required") {
-                    InviteRequired(onAction)
-                }
+                InviteRequired(onAction)
             }
-            item(key = "bottom-space") {
-                Spacer(Modifier.height(8.dp))
-            }
+            Spacer(Modifier.height(8.dp))
         }
         RequestActionFooter(
             onAccept = {
@@ -730,8 +728,16 @@ private fun MessageRequestPreviewContent(
     todayLabel: String,
     yesterdayLabel: String,
 ) {
+    val orderedMessages =
+        remember(request.messages) {
+            request.messages.sortedWith(
+                compareBy<MessageRequestPreview> {
+                    it.sentAtMillis.takeIf { sentAtMillis -> sentAtMillis > 0L } ?: it.receivedAtMillis
+                }.thenBy(MessageRequestPreview::messageId),
+            )
+        }
     val lastMessageAt =
-        request.messages.lastOrNull()?.let { message ->
+        orderedMessages.lastOrNull()?.let { message ->
             message.sentAtMillis.takeIf { it > 0L } ?: message.receivedAtMillis
         } ?: request.receivedAtMillis
     Surface(
@@ -743,35 +749,13 @@ private fun MessageRequestPreviewContent(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Surface(
+            RequestPreviewDateChip(
                 modifier = Modifier.align(Alignment.CenterHorizontally),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        painter = painterResource(ThemeR.drawable.ic_symbol_lock),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Text(
-                        text =
-                            stringResource(
-                                R.string.message_requests_encrypted_day_chip,
-                                formatDate(lastMessageAt, todayLabel, yesterdayLabel),
-                                formatTime(lastMessageAt),
-                            ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            if (request.messages.isEmpty()) {
+                timestamp = lastMessageAt,
+                todayLabel = todayLabel,
+                yesterdayLabel = yesterdayLabel,
+            )
+            if (orderedMessages.isEmpty()) {
                 Text(
                     text = stringResource(R.string.message_requests_no_preview),
                     modifier = Modifier.padding(horizontal = 4.dp),
@@ -779,10 +763,47 @@ private fun MessageRequestPreviewContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                request.messages.forEach { message ->
+                orderedMessages.forEach { message ->
                     RequestMessageBubble(message)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RequestPreviewDateChip(
+    modifier: Modifier,
+    timestamp: Long,
+    todayLabel: String,
+    yesterdayLabel: String,
+) {
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painter = painterResource(ThemeR.drawable.ic_symbol_lock),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text =
+                    stringResource(
+                        R.string.message_requests_encrypted_day_chip,
+                        formatDate(timestamp, todayLabel, yesterdayLabel),
+                        formatTime(timestamp),
+                    ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -800,20 +821,31 @@ private fun RequestMessageBubble(message: MessageRequestPreview) {
         horizontalAlignment = Alignment.Start,
     ) {
         Surface(
-            shape = RoundedCornerShape(topStart = 8.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = 20.dp),
+            shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth(0.9f).padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth(0.9f)
+                        .padding(start = 14.dp, top = 9.dp, end = 14.dp, bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                if (body.isBlank()) {
-                    Text(
-                        text = stringResource(R.string.message_requests_empty_message),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                } else {
-                    DisabledLinkMessage(body)
+                when {
+                    message.kind == MessageKind.Attachment -> {
+                        RequestAttachmentPreview()
+                    }
+
+                    body.isBlank() -> {
+                        Text(
+                            text = stringResource(R.string.message_requests_empty_message),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+
+                    else -> {
+                        DisabledLinkMessage(body)
+                    }
                 }
                 Text(
                     text = formatTime(message.sentAtMillis.takeIf { it > 0L } ?: message.receivedAtMillis),
@@ -879,6 +911,53 @@ private fun DisabledLink(url: String) {
                     text = url,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RequestAttachmentPreview() {
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag("message-request-locked-attachment"),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            Icon(
+                painter = painterResource(ThemeR.drawable.ic_symbol_description),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(10.dp).size(20.dp),
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.message_requests_attachment_preview),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    painter = painterResource(ThemeR.drawable.ic_symbol_lock),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(12.dp),
+                )
+                Text(
+                    text = stringResource(R.string.message_requests_attachment_access_notice),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

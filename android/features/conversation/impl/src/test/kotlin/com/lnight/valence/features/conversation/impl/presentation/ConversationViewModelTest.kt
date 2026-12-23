@@ -1,5 +1,6 @@
 package com.lnight.valence.features.conversation.impl.presentation
 
+import androidx.lifecycle.SavedStateHandle
 import com.lnight.valence.core.common.AppResult
 import com.lnight.valence.core.common.Clock
 import com.lnight.valence.core.common.IdGenerator
@@ -15,6 +16,7 @@ import com.lnight.valence.core.model.ConversationDetail
 import com.lnight.valence.core.model.ConversationId
 import com.lnight.valence.core.model.IdentityChangeConfirmation
 import com.lnight.valence.core.model.IdentityChangeConfirmationResult
+import com.lnight.valence.core.model.ImageSendMode
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageDirection
@@ -40,18 +42,22 @@ import com.lnight.valence.features.conversation.impl.domain.AcceptChangedIdentit
 import com.lnight.valence.features.conversation.impl.domain.CopyAttachmentForExternalUseCase
 import com.lnight.valence.features.conversation.impl.domain.DeleteConversationUseCase
 import com.lnight.valence.features.conversation.impl.domain.DeleteMessageLocallyUseCase
+import com.lnight.valence.features.conversation.impl.domain.DeleteStagedAttachmentUseCase
+import com.lnight.valence.features.conversation.impl.domain.DeleteTemporarySourceUseCase
+import com.lnight.valence.features.conversation.impl.domain.LoadImageForViewerUseCase
 import com.lnight.valence.features.conversation.impl.domain.LoadSafetyNumberUseCase
 import com.lnight.valence.features.conversation.impl.domain.MarkConversationReadUseCase
 import com.lnight.valence.features.conversation.impl.domain.ObserveConversationAttachmentsUseCase
 import com.lnight.valence.features.conversation.impl.domain.ObserveConversationDetailUseCase
 import com.lnight.valence.features.conversation.impl.domain.RenameContactUseCase
 import com.lnight.valence.features.conversation.impl.domain.RetryMessageUseCase
-import com.lnight.valence.features.conversation.impl.domain.SendAttachmentFromUriUseCase
 import com.lnight.valence.features.conversation.impl.domain.SendAttachmentUseCase
+import com.lnight.valence.features.conversation.impl.domain.SendImagesUseCase
 import com.lnight.valence.features.conversation.impl.domain.SendMessageUseCase
 import com.lnight.valence.features.conversation.impl.domain.SendVoiceMemoUseCase
 import com.lnight.valence.features.conversation.impl.domain.SetConversationBlockedUseCase
 import com.lnight.valence.features.conversation.impl.domain.SetConversationMutedUseCase
+import com.lnight.valence.features.conversation.impl.domain.StageAttachmentSourceUseCase
 import com.lnight.valence.features.conversation.impl.domain.VerifySafetyNumberUseCase
 import com.lnight.valence.features.conversation.impl.domain.VerifyScannedSafetyNumberUseCase
 import com.lnight.valence.features.conversation.impl.domain.VoiceMemoPlaybackUseCase
@@ -213,6 +219,278 @@ class ConversationViewModelTest {
         }
 
     @Test
+    fun firstQueuedSnackbarIsSuppressedWhenAnInboundMessageAlreadyExists() =
+        runTest {
+            val inboundMessage =
+                Message(
+                    id = MessageId("inbound-message"),
+                    conversationId = ConversationId("conversation-1"),
+                    direction = MessageDirection.Inbound,
+                    status = MessageStatus.Delivered,
+                    kind = MessageKind.Text,
+                    body = "Earlier incoming message",
+                    replyToId = null,
+                    sentAtMillis = 1L,
+                    serverSeq = 1L,
+                    serverTsMillis = 1L,
+                    receivedAtMillis = 1L,
+                    createdAtMillis = 1L,
+                )
+            val viewModel = viewModel(messages = listOf(inboundMessage))
+            val events = mutableListOf<ConversationUiEvent>()
+            backgroundScope.launch { viewModel.events.collect(events::add) }
+            viewModel.onAction(ConversationUiAction.Load(ContactId("contact-1")))
+            advanceUntilIdle()
+
+            viewModel.onAction(ConversationUiAction.UpdateComposerText("Reply"))
+            viewModel.onAction(ConversationUiAction.SendMessage)
+            advanceUntilIdle()
+
+            assertFalse(
+                events.any {
+                    it == ConversationUiEvent.ShowSnackbar(ConversationSnackbar.MessageQueued)
+                },
+            )
+        }
+
+    @Test
+    fun firstQueuedSnackbarIsShownForAnAttachmentSend() =
+        runTest {
+            val transferData = attachmentTransferResult("document-blob", "application/pdf")
+            val viewModel =
+                viewModel(
+                    stagedAttachmentResult = Result.success(StagedAttachment("staged", "notes.pdf", "application/pdf")),
+                    uploadedAttachmentResult = Result.success(transferData),
+                )
+            val events = mutableListOf<ConversationUiEvent>()
+            backgroundScope.launch { viewModel.events.collect(events::add) }
+            viewModel.onAction(ConversationUiAction.Load(ContactId("contact-1")))
+            advanceUntilIdle()
+
+            viewModel.onAction(ConversationUiAction.AttachmentSourceSelected("content://document"))
+            advanceUntilIdle()
+
+            assertEquals(
+                "events=$events state=${viewModel.uiState.value}",
+                1,
+                events.count { it == ConversationUiEvent.ShowSnackbar(ConversationSnackbar.MessageQueued) },
+            )
+        }
+
+    @Test
+    fun imagePreviewSendsItsCaptionAndSelectedImageMode() =
+        runTest {
+            val uploaded = attachmentTransferResult("image-blob", "image/jpeg")
+            val imageModes = mutableListOf<ImageSendMode>()
+            val enqueuedMessages = mutableListOf<Message>()
+            val viewModel =
+                viewModel(
+                    stagedAttachmentResult =
+                        Result.success(
+                            StagedAttachment(
+                                "staged-image",
+                                "photo.jpg",
+                                "image/jpeg",
+                                previewBytes = byteArrayOf(1),
+                            ),
+                        ),
+                    uploadedAttachmentResult = Result.success(uploaded),
+                    onAttachmentUpload = imageModes::add,
+                    onAttachmentEnqueue = enqueuedMessages::add,
+                )
+            viewModel.onAction(ConversationUiAction.Load(ContactId("contact-1")))
+            advanceUntilIdle()
+
+            viewModel.onAction(ConversationUiAction.AttachmentSourceSelected("content://image"))
+            advanceUntilIdle()
+            viewModel.onAction(ConversationUiAction.SetImageSendMode(ImageSendMode.HighDefinition))
+            viewModel.onAction(ConversationUiAction.UpdateImageCaption("Whiteboard notes"))
+            viewModel.onAction(ConversationUiAction.SendPendingImage)
+            advanceUntilIdle()
+
+            assertEquals(listOf(ImageSendMode.HighDefinition), imageModes)
+            assertEquals("Whiteboard notes", enqueuedMessages.single().body)
+            assertEquals(null, viewModel.uiState.value.pendingImage)
+        }
+
+    @Test
+    fun cameraCaptureAppendsToPendingImagesAndSelectsTheNewImage() =
+        runTest {
+            val viewModel =
+                viewModel(
+                    stagedAttachmentResult =
+                        Result.success(
+                            StagedAttachment(
+                                "staged-camera-image",
+                                "camera.jpg",
+                                "image/jpeg",
+                                previewBytes = byteArrayOf(2),
+                            ),
+                        ),
+                )
+            viewModel.onAction(ConversationUiAction.Load(ContactId("contact-1")))
+            advanceUntilIdle()
+            viewModel.onAction(
+                ConversationUiAction.AttachmentSourcesSelected(
+                    listOf("content://gallery-1", "content://gallery-2"),
+                ),
+            )
+            advanceUntilIdle()
+            viewModel.onAction(ConversationUiAction.SetImageSendMode(ImageSendMode.HighDefinition))
+            viewModel.onAction(ConversationUiAction.UpdateImageCaption("Camera caption"))
+
+            viewModel.onAction(
+                ConversationUiAction.AttachmentSourceSelected(
+                    uri = "content://camera-capture",
+                    temporarySourcePath = "/cache/captured-image.jpg",
+                ),
+            )
+            advanceUntilIdle()
+
+            val pending = requireNotNull(viewModel.uiState.value.pendingImage)
+            assertEquals(3, pending.attachments.size)
+            assertEquals("staged-camera-image", pending.attachments.last().filePath)
+            assertEquals(2, pending.selectedIndex)
+            assertEquals("Camera caption", pending.caption)
+            assertEquals(ImageSendMode.HighDefinition, pending.imageSendMode)
+        }
+
+    @Test
+    fun selectedImageDraftAndPendingCameraCaptureSurviveViewModelRestoration() =
+        runTest {
+            val savedStateHandle = SavedStateHandle()
+            val viewModel =
+                viewModel(
+                    stagedAttachmentResult =
+                        Result.success(
+                            StagedAttachment(
+                                "staged-image",
+                                "photo.jpg",
+                                "image/jpeg",
+                                previewBytes = byteArrayOf(1),
+                            ),
+                        ),
+                    savedStateHandle = savedStateHandle,
+                )
+            viewModel.onAction(ConversationUiAction.Load(ContactId("contact-1")))
+            advanceUntilIdle()
+            viewModel.onAction(
+                ConversationUiAction.AttachmentSourcesSelected(
+                    listOf("content://gallery-1", "content://gallery-2"),
+                ),
+            )
+            advanceUntilIdle()
+            viewModel.onAction(ConversationUiAction.SelectPendingImage(1))
+            viewModel.onAction(ConversationUiAction.SetImageSendMode(ImageSendMode.HighDefinition))
+            viewModel.onAction(ConversationUiAction.UpdateImageCaption("Saved caption"))
+            viewModel.onAction(
+                ConversationUiAction.CameraCaptureStarted(
+                    uri = "content://camera/capture",
+                    temporarySourcePath = "/cache/captured-image.jpg",
+                ),
+            )
+
+            val restoredViewModel = viewModel(savedStateHandle = savedStateHandle)
+            restoredViewModel.onAction(ConversationUiAction.Load(ContactId("contact-1")))
+            advanceUntilIdle()
+
+            val restoredPending = requireNotNull(restoredViewModel.uiState.value.pendingImage)
+            assertEquals(listOf("staged-image", "staged-image"), restoredPending.attachments.map { it.filePath })
+            assertEquals(1, restoredPending.selectedIndex)
+            assertEquals("Saved caption", restoredPending.caption)
+            assertEquals(ImageSendMode.HighDefinition, restoredPending.imageSendMode)
+            assertEquals(
+                "content://camera/capture",
+                restoredViewModel.uiState.value.pendingCameraCapture
+                    ?.uri,
+            )
+            assertEquals(
+                "/cache/captured-image.jpg",
+                restoredViewModel.uiState.value.pendingCameraCapture
+                    ?.temporarySourcePath,
+            )
+        }
+
+    @Test
+    fun multipleImageSelectionCanSwitchAndRemoveImages() =
+        runTest {
+            val viewModel =
+                viewModel(
+                    stagedAttachmentResult =
+                        Result.success(
+                            StagedAttachment(
+                                "staged-image",
+                                "photo.jpg",
+                                "image/jpeg",
+                                previewBytes = byteArrayOf(1),
+                            ),
+                        ),
+                )
+            viewModel.onAction(ConversationUiAction.Load(ContactId("contact-1")))
+            advanceUntilIdle()
+
+            viewModel.onAction(
+                ConversationUiAction.AttachmentSourcesSelected(
+                    listOf("content://image-1", "content://image-2"),
+                ),
+            )
+            advanceUntilIdle()
+
+            assertEquals(
+                2,
+                viewModel.uiState.value.pendingImage
+                    ?.attachments
+                    ?.size,
+            )
+            viewModel.onAction(ConversationUiAction.SelectPendingImage(1))
+            assertEquals(
+                1,
+                viewModel.uiState.value.pendingImage
+                    ?.selectedIndex,
+            )
+            viewModel.onAction(ConversationUiAction.RemovePendingImage(0))
+
+            assertEquals(
+                1,
+                viewModel.uiState.value.pendingImage
+                    ?.attachments
+                    ?.size,
+            )
+            assertEquals(
+                0,
+                viewModel.uiState.value.pendingImage
+                    ?.selectedIndex,
+            )
+        }
+
+    @Test
+    fun firstQueuedSnackbarIsShownOnlyOnceForVoiceMemoSends() =
+        runTest {
+            val recording = VoiceMemoRecording("recording", 3_000L, listOf(20, 70))
+            val transferData = attachmentTransferResult("voice-blob", "audio/mp4")
+            val viewModel =
+                viewModel(
+                    uploadedAttachmentResult = Result.success(transferData),
+                    voiceMemoRecordingResult = Result.success(recording),
+                    recordingState = VoiceMemoRecordingState.Recording(3_000L, listOf(20, 70)),
+                )
+            val events = mutableListOf<ConversationUiEvent>()
+            backgroundScope.launch { viewModel.events.collect(events::add) }
+            viewModel.onAction(ConversationUiAction.Load(ContactId("contact-1")))
+            advanceUntilIdle()
+
+            viewModel.onAction(ConversationUiAction.StopVoiceMemoRecording)
+            advanceUntilIdle()
+            viewModel.onAction(ConversationUiAction.StopVoiceMemoRecording)
+            advanceUntilIdle()
+
+            assertEquals(
+                1,
+                events.count { it == ConversationUiEvent.ShowSnackbar(ConversationSnackbar.MessageQueued) },
+            )
+        }
+
+    @Test
     fun viewingConversationMarksInboundMessagesRead() =
         runTest {
             val viewModel = viewModel(unreadCount = 1)
@@ -264,13 +542,40 @@ class ConversationViewModelTest {
         }
 
     @Suppress("LongMethod")
+    private fun attachmentTransferResult(
+        blobId: String,
+        contentType: String,
+    ): UploadedAttachment =
+        UploadedAttachment(
+            reference =
+                AttachmentReference(
+                    blobId = blobId,
+                    key = "test-key",
+                    contentType = contentType,
+                    sizeBytes = 1L,
+                    digest = "test-digest",
+                ),
+            localPath = "cached-file",
+        )
+
+    @Suppress("LongMethod")
     private fun viewModel(
         trustState: ContactTrustState = ContactTrustState.VERIFIED,
         hasStaleDeliveryKey: Boolean = false,
         unreadCount: Int = 0,
         messages: List<Message> = emptyList(),
+        stagedAttachmentResult: Result<StagedAttachment> =
+            Result.failure(UnsupportedOperationException()),
+        uploadedAttachmentResult: Result<UploadedAttachment> =
+            Result.failure(UnsupportedOperationException()),
+        voiceMemoRecordingResult: Result<VoiceMemoRecording> =
+            Result.failure(UnsupportedOperationException()),
+        recordingState: VoiceMemoRecordingState = VoiceMemoRecordingState.Idle,
         scannedResult: ScannedSafetyNumberVerificationResult =
             ScannedSafetyNumberVerificationResult.NotVerifiable,
+        onAttachmentUpload: (ImageSendMode) -> Unit = {},
+        onAttachmentEnqueue: (Message) -> Unit = {},
+        savedStateHandle: SavedStateHandle = SavedStateHandle(),
     ): ConversationViewModel {
         val contact =
             Contact(
@@ -325,7 +630,10 @@ class ConversationViewModelTest {
                 override suspend fun enqueue(
                     contactId: ContactId,
                     message: Message,
-                ): MessageEnqueueResult = MessageEnqueueResult.Enqueued(message)
+                ): MessageEnqueueResult {
+                    onAttachmentEnqueue(message)
+                    return MessageEnqueueResult.Enqueued(message)
+                }
 
                 override fun observeMessages(conversationId: ConversationId): Flow<List<Message>> = flowOf(emptyList())
 
@@ -384,8 +692,7 @@ class ConversationViewModelTest {
                 override fun observeConversation(conversationId: ConversationId): Flow<List<AttachmentPresentation>> =
                     emptyFlow()
 
-                override suspend fun stageSource(uri: String): Result<StagedAttachment> =
-                    Result.failure(UnsupportedOperationException())
+                override suspend fun stageSource(uri: String): Result<StagedAttachment> = stagedAttachmentResult
 
                 override suspend fun upload(
                     sourcePath: String,
@@ -393,7 +700,14 @@ class ConversationViewModelTest {
                     contentType: String,
                     durationMs: Long?,
                     waveform: List<Int>?,
-                ): Result<UploadedAttachment> = Result.failure(UnsupportedOperationException())
+                    imageSendMode: ImageSendMode,
+                ): Result<UploadedAttachment> {
+                    onAttachmentUpload(imageSendMode)
+                    return uploadedAttachmentResult
+                }
+
+                override suspend fun loadImageForViewer(localPath: String): Result<ByteArray> =
+                    Result.failure(UnsupportedOperationException())
 
                 override suspend fun downloadPending(): Result<Unit> = Result.success(Unit)
 
@@ -407,10 +721,11 @@ class ConversationViewModelTest {
                 override suspend fun deleteCachedFile(filePath: String) = Unit
             }
         val sendAttachment = SendAttachmentUseCase(attachmentTransfer, messageRepository, idGenerator, clock)
+        val sendImages = SendImagesUseCase(attachmentTransfer, messageRepository, idGenerator, clock)
         val voiceMemoRepository =
             object : VoiceMemoRepository {
                 override val recordingState =
-                    MutableStateFlow<VoiceMemoRecordingState>(VoiceMemoRecordingState.Idle)
+                    MutableStateFlow(recordingState)
                 override val playerState = MutableStateFlow(VoiceMemoPlayerState())
 
                 override suspend fun startRecording(): Result<Unit> = Result.success(Unit)
@@ -419,8 +734,7 @@ class ConversationViewModelTest {
 
                 override suspend fun resumeRecording(): Result<Unit> = Result.success(Unit)
 
-                override suspend fun stopRecording(): Result<VoiceMemoRecording> =
-                    Result.failure(UnsupportedOperationException())
+                override suspend fun stopRecording(): Result<VoiceMemoRecording> = voiceMemoRecordingResult
 
                 override suspend fun cancelRecording() = Unit
 
@@ -455,11 +769,17 @@ class ConversationViewModelTest {
             RenameContactUseCase(contactRepository),
             DeleteMessageLocallyUseCase(messageRepository),
             ObserveConversationAttachmentsUseCase(attachmentTransfer),
-            SendAttachmentFromUriUseCase(attachmentTransfer, sendAttachment),
+            StageAttachmentSourceUseCase(attachmentTransfer),
+            sendAttachment,
+            sendImages,
+            DeleteStagedAttachmentUseCase(attachmentTransfer),
+            DeleteTemporarySourceUseCase(attachmentTransfer),
+            LoadImageForViewerUseCase(attachmentTransfer),
             SendVoiceMemoUseCase(sendAttachment, attachmentTransfer),
             VoiceMemoRecordingUseCase(voiceMemoRepository),
             VoiceMemoPlaybackUseCase(voiceMemoRepository),
             CopyAttachmentForExternalUseCase(attachmentTransfer),
+            savedStateHandle,
         )
     }
 }

@@ -44,6 +44,7 @@ import kotlinx.coroutines.withContext
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.logging.Logger
 import javax.inject.Inject
 import javax.inject.Provider
 import javax.inject.Singleton
@@ -702,11 +703,13 @@ internal class OutboundDrainCoordinatorImpl
                     SessionSetupResult.Blocked,
                     SessionSetupResult.IdentityChanged,
                     -> {
+                        LOGGER.warning("Outbound send deferred (contact identity requires review)")
                         database.outboxStore.pauseForIdentityChange(contactId)
                         return
                     }
 
                     SessionSetupResult.StaleDeliveryKey -> {
+                        LOGGER.warning("Outbound send deferred (recipient delivery key is stale)")
                         val contact = database.contactStore.getSecurityByContactId(contactId) ?: return
                         pauseForStaleDeliveryKey(database, contact)
                         return
@@ -718,11 +721,13 @@ internal class OutboundDrainCoordinatorImpl
                     }
 
                     is SessionSetupResult.RateLimited -> {
+                        LOGGER.warning("Outbound send deferred (prekey request was rate limited)")
                         retry(database, initial, HTTP_TOO_MANY_REQUESTS, session.retryAfterSeconds)
                         return
                     }
 
                     SessionSetupResult.UnknownContact -> {
+                        LOGGER.warning("Outbound send stopped (contact is unavailable)")
                         database.outboxStore.failMessage(messageId)
                         return
                     }
@@ -733,6 +738,7 @@ internal class OutboundDrainCoordinatorImpl
                     SessionSetupResult.PersistenceFailure,
                     SessionSetupResult.NetworkFailure,
                     -> {
+                        LOGGER.warning("Outbound send deferred (session setup: ${session.javaClass.simpleName})")
                         retry(database, initial, HTTP_BAD_GATEWAY, null)
                         return
                     }
@@ -761,6 +767,7 @@ internal class OutboundDrainCoordinatorImpl
                 return
             }
             if (contact.trustState == ContactTrustState.CHANGED) {
+                LOGGER.warning("Outbound send deferred (contact identity requires review)")
                 database.outboxStore.pauseForIdentityChange(contactId)
                 return
             }
@@ -790,12 +797,14 @@ internal class OutboundDrainCoordinatorImpl
                     result.envelope
                 }
 
-                SealResult.Retry -> {
+                is SealResult.Retry -> {
+                    LOGGER.warning("Outbound send deferred (message sealing: ${result.reason})")
                     retry(database, item, HTTP_BAD_GATEWAY, null)
                     null
                 }
 
                 SealResult.IdentityChanged -> {
+                    LOGGER.warning("Outbound send deferred (contact identity changed during sealing)")
                     database.outboxStore.pauseForIdentityChange(item.contactId)
                     null
                 }
@@ -842,12 +851,22 @@ internal class OutboundDrainCoordinatorImpl
                     deliveryKey.fill(0)
                     envelope.fill(0)
                 }
+            handleSendResult(database, item, contact, sendResult)
+        }
+
+        private suspend fun handleSendResult(
+            database: ValenceDatabase,
+            item: StoredOutboxItem,
+            contact: ContactSecurityStorage,
+            sendResult: AnonymousSendResult,
+        ) {
             when (sendResult) {
                 is AnonymousSendResult.Accepted -> {
                     markAccepted(database, item, sendResult)
                 }
 
                 AnonymousSendResult.Unauthorized -> {
+                    LOGGER.warning("Outbound send deferred (recipient delivery key was rejected)")
                     when (
                         database.outboxStore.pauseForContactAtRevision(
                             contact.contactId,
@@ -860,22 +879,27 @@ internal class OutboundDrainCoordinatorImpl
                 }
 
                 is AnonymousSendResult.RateLimited -> {
+                    LOGGER.warning("Outbound send deferred (relay rate limited the request)")
                     retry(database, item, HTTP_TOO_MANY_REQUESTS, sendResult.retryAfterSeconds)
                 }
 
                 is AnonymousSendResult.PermanentFailure -> {
+                    LOGGER.severe("Outbound send rejected permanently (HTTP ${sendResult.statusCode})")
                     database.outboxStore.failMessage(item.outbox.messageId)
                 }
 
                 is AnonymousSendResult.TransientFailure -> {
+                    LOGGER.warning("Outbound send deferred (relay response: ${sendResult.statusCode ?: "unknown"})")
                     retry(database, item, sendResult.statusCode ?: HTTP_BAD_GATEWAY, null)
                 }
 
                 AnonymousSendResult.TransportFailure -> {
+                    LOGGER.warning("Outbound send deferred (transport failure)")
                     retry(database, item, ERROR_TRANSPORT, null)
                 }
 
                 AnonymousSendResult.InvalidResponse -> {
+                    LOGGER.warning("Outbound send deferred (invalid relay response)")
                     retry(database, item, HTTP_BAD_GATEWAY, null)
                 }
             }
@@ -906,7 +930,9 @@ internal class OutboundDrainCoordinatorImpl
             val nowMillis = clock.nowMillis()
             if (message.createdAtMillis + OUTBOX_TTL_MILLIS <= nowMillis) return SealResult.Expired
             val mailboxId = MailboxId(contact.mailboxId)
-            val remoteUuid = mailboxUuidMapper.toUuid(mailboxId)?.toString() ?: return SealResult.Retry
+            val remoteUuid =
+                mailboxUuidMapper.toUuid(mailboxId)?.toString()
+                    ?: return SealResult.Retry("invalid recipient address")
             val operation =
                 when (val opened = operationFactory.openForContact(mailboxId)) {
                     is SignalStateOperationResult.Opened -> {
@@ -917,7 +943,7 @@ internal class OutboundDrainCoordinatorImpl
                         return if (opened.reason == SignalStateOperationFailure.IdentityChanged) {
                             SealResult.IdentityChanged
                         } else {
-                            SealResult.Retry
+                            SealResult.Retry("signal state unavailable: ${opened.reason}")
                         }
                     }
                 }
@@ -937,9 +963,9 @@ internal class OutboundDrainCoordinatorImpl
             nowMillis: Long,
             operation: SignalStateOperation,
         ): SealResult {
-            if (operation.stateStore.getSession(remoteUuid) == null) return SealResult.Retry
-            val localMailboxId = operation.localMailboxId ?: return SealResult.Retry
-            val certificate = senderCertificate(database) ?: return SealResult.Retry
+            if (operation.stateStore.getSession(remoteUuid) == null) return SealResult.Retry("session unavailable")
+            val localMailboxId = operation.localMailboxId ?: return SealResult.Retry("local account unavailable")
+            val certificate = senderCertificate(database) ?: return SealResult.Retry("sender certificate unavailable")
             return try {
                 sealWithCertificate(
                     database,
@@ -982,7 +1008,7 @@ internal class OutboundDrainCoordinatorImpl
                         )
                 ) {
                     is PlaintextCodecResult.Success -> result.value
-                    is PlaintextCodecResult.Failure -> return SealResult.Retry
+                    is PlaintextCodecResult.Failure -> return SealResult.Retry("message encoding failed")
                 }
             return try {
                 when (
@@ -997,7 +1023,7 @@ internal class OutboundDrainCoordinatorImpl
                             )
                         }
                 ) {
-                    is CryptoResult.Failure -> SealResult.Retry
+                    is CryptoResult.Failure -> SealResult.Retry("sealed sender failed: ${sealed.reason}")
                     is CryptoResult.Success -> commitSealedMessage(message, nowMillis, operation, sealed.value)
                 }
             } finally {
@@ -1063,21 +1089,31 @@ internal class OutboundDrainCoordinatorImpl
                         updatedAtMillis = nowMillis,
                     )
                 ) {
-                    SignalStateCommitResult.Committed -> SealResult.Ready(sealedEnvelope.copyOf())
+                    SignalStateCommitResult.Committed -> {
+                        SealResult.Ready(sealedEnvelope.copyOf())
+                    }
 
-                    SignalStateCommitResult.IdentityChanged -> SealResult.IdentityChanged
+                    SignalStateCommitResult.IdentityChanged -> {
+                        SealResult.IdentityChanged
+                    }
 
                     SignalStateCommitResult.MissingOutbox,
                     SignalStateCommitResult.MissingMessage,
                     SignalStateCommitResult.Duplicate,
-                    -> SealResult.MissingOutbox
+                    -> {
+                        SealResult.MissingOutbox
+                    }
 
-                    SignalStateCommitResult.KeyMaterialUnavailable -> SealResult.Retry
+                    SignalStateCommitResult.KeyMaterialUnavailable -> {
+                        SealResult.Retry("session persistence unavailable")
+                    }
 
                     SignalStateCommitResult.NotBlocked,
                     SignalStateCommitResult.SessionConflict,
                     SignalStateCommitResult.CapacityExceeded,
-                    -> SealResult.Retry
+                    -> {
+                        SealResult.Retry("outbox commit conflict")
+                    }
                 }
             } finally {
                 sealedEnvelope.fill(0)
@@ -1169,7 +1205,9 @@ internal class OutboundDrainCoordinatorImpl
                 val envelope: ByteArray,
             ) : SealResult
 
-            data object Retry : SealResult
+            data class Retry(
+                val reason: String,
+            ) : SealResult
 
             data object IdentityChanged : SealResult
 
@@ -1179,6 +1217,8 @@ internal class OutboundDrainCoordinatorImpl
         }
 
         private companion object {
+            const val TAG = "OutboundDrain"
+            val LOGGER: Logger = Logger.getLogger(TAG)
             const val DELIVERY_KEY_BYTES = 16
             const val MAX_SENDER_NAME_CODE_POINTS = 64
             const val CERTIFICATE_REFRESH_WINDOW_MILLIS = 6 * 60 * 60 * 1_000L

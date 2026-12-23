@@ -6,12 +6,19 @@
 
 package com.lnight.valence.features.conversation.impl.ui
 
+import android.app.Activity
 import android.content.ClipData
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.res.Configuration
 import android.graphics.BitmapFactory
+import android.view.Window
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -33,6 +40,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -43,53 +51,71 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -107,7 +133,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
@@ -121,6 +149,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -136,15 +165,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import com.lnight.valence.core.model.AttachmentPresentation
+import com.lnight.valence.core.model.AttachmentReference
 import com.lnight.valence.core.model.AttachmentState
 import com.lnight.valence.core.model.ContactTrustState
+import com.lnight.valence.core.model.ImageSendMode
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageDirection
 import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.MessageStatus
 import com.lnight.valence.core.model.VoiceMemoRecordingState
+import com.lnight.valence.core.uitheme.LocalValenceThemeColors
 import com.lnight.valence.core.uitheme.components.ValenceContactEmblem
 import com.lnight.valence.core.uitheme.components.valenceAvatarStyle
 import com.lnight.valence.features.conversation.impl.R
@@ -152,6 +185,8 @@ import com.lnight.valence.features.conversation.impl.presentation.AttachmentPick
 import com.lnight.valence.features.conversation.impl.presentation.ConversationError
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
+import com.lnight.valence.features.conversation.impl.presentation.MAX_PENDING_IMAGES
+import com.lnight.valence.features.conversation.impl.presentation.PendingImageSend
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -186,14 +221,6 @@ fun ConversationScreen(
     ) {
         Column(Modifier.fillMaxSize()) {
             ConversationHeader(state, onAction)
-            if (state.error == ConversationError.ActionFailed) {
-                Text(
-                    text = stringResource(R.string.conversation_action_failed),
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
             if (contact?.trustState == ContactTrustState.CHANGED) {
                 IdentityChangedBanner(contact.displayName, onAction)
             }
@@ -210,6 +237,28 @@ fun ConversationScreen(
                 BlockedConversationBar(contact.displayName, onAction)
             } else {
                 Composer(state, onAction)
+            }
+        }
+        if (state.error == ConversationError.ActionFailed || state.error == ConversationError.AttachmentsLoadFailed) {
+            ActionFailureCard(
+                error = state.error,
+                modifier = Modifier.align(Alignment.Center).padding(24.dp).widthIn(max = 380.dp),
+                onDismiss = { onAction(ConversationUiAction.DismissError) },
+            )
+        }
+        AnimatedVisibility(
+            visible = state.pendingImage != null,
+            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.96f, animationSpec = spring()),
+            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.98f, animationSpec = spring()),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            state.pendingImage?.let { pendingImage ->
+                ImageSendPreviewScreen(
+                    pendingImage = pendingImage,
+                    contact = state.contact,
+                    isSending = state.isSending,
+                    onAction = onAction,
+                )
             }
         }
         AnimatedVisibility(
@@ -652,13 +701,936 @@ private fun PulsingLockHintArrow(tint: Color) {
 }
 
 @Composable
+private fun ActionFailureCard(
+    error: ConversationError?,
+    modifier: Modifier,
+    onDismiss: () -> Unit,
+) {
+    val dismissDescription = stringResource(R.string.conversation_dismiss_error)
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+    ) {
+        Row(
+            Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ConversationIcon(ConversationIcon.Error, MaterialTheme.colorScheme.error, Modifier.size(22.dp))
+            Text(
+                text =
+                    stringResource(
+                        if (error == ConversationError.AttachmentsLoadFailed) {
+                            R.string.conversation_attachments_load_failed
+                        } else {
+                            R.string.conversation_action_failed
+                        },
+                    ),
+                modifier = Modifier.weight(1f),
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            IconButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier.semantics {
+                        contentDescription = dismissDescription
+                    },
+            ) {
+                ConversationIcon(ConversationIcon.Close, MaterialTheme.colorScheme.onSurface, Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+@Suppress("CyclomaticComplexMethod", "LongMethod")
+private fun ImageSendPreviewScreen(
+    pendingImage: PendingImageSend,
+    contact: com.lnight.valence.core.model.Contact?,
+    isSending: Boolean,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    val context = LocalContext.current
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val pagerState =
+        rememberPagerState(
+            initialPage = pendingImage.selectedIndex,
+            pageCount = { pendingImage.attachments.size },
+        )
+    val selectedIndex = pagerState.currentPage.coerceIn(pendingImage.attachments.indices)
+    val isHighDefinition = pendingImage.imageSendMode == ImageSendMode.HighDefinition
+    val hdScale by
+        animateFloatAsState(
+            targetValue = if (isHighDefinition) 1f else 0.96f,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            label = "imageHdScale",
+        )
+    var feedbackImageSendMode by remember { mutableStateOf<ImageSendMode?>(null) }
+    var lastImageSendMode by remember { mutableStateOf(pendingImage.imageSendMode) }
+    var isAddMoreSourceSheetVisible by remember { mutableStateOf(false) }
+    val addMoreSourceSheetState =
+        rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues =
+                setOf(
+                    SheetValue.Hidden,
+                    if (isLandscape) SheetValue.Expanded else SheetValue.PartiallyExpanded,
+                    SheetValue.Expanded,
+                ),
+        )
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(pendingImage.imageSendMode) {
+        val imageSendMode = pendingImage.imageSendMode
+        if (imageSendMode != lastImageSendMode) {
+            lastImageSendMode = imageSendMode
+            feedbackImageSendMode = imageSendMode
+            delay(1_000L)
+            if (feedbackImageSendMode == imageSendMode) feedbackImageSendMode = null
+        }
+    }
+    LaunchedEffect(pendingImage.selectedIndex, pendingImage.attachments.size) {
+        val target = pendingImage.selectedIndex.coerceIn(pendingImage.attachments.indices)
+        if (pagerState.currentPage != target) pagerState.animateScrollToPage(target)
+    }
+    LaunchedEffect(pagerState.currentPage) {
+        if (pagerState.currentPage != pendingImage.selectedIndex) {
+            onAction(ConversationUiAction.SelectPendingImage(pagerState.currentPage))
+        }
+    }
+    Surface(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .testTag("send-media-preview"),
+        color = MaterialTheme.colorScheme.surface,
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val availableHeight = maxHeight
+            val isCompactLayout = isLandscape || availableHeight < 480.dp
+            if (isCompactLayout) {
+                Row(Modifier.fillMaxSize()) {
+                    ImageSendPreviewPager(
+                        pendingImage = pendingImage,
+                        pagerState = pagerState,
+                        selectedIndex = selectedIndex,
+                        isSending = isSending,
+                        onAction = onAction,
+                        modifier = Modifier.weight(1f).fillMaxHeight().padding(16.dp),
+                    )
+                    Column(
+                        modifier =
+                            Modifier
+                                .widthIn(min = 280.dp, max = 320.dp)
+                                .fillMaxHeight()
+                                .then(
+                                    if (availableHeight < 360.dp) {
+                                        Modifier.verticalScroll(rememberScrollState())
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                    ) {
+                        ImageSendPreviewHeader(
+                            contact = contact,
+                            isHighDefinition = isHighDefinition,
+                            isSending = isSending,
+                            hdScale = hdScale,
+                            onAction = onAction,
+                        )
+                        ImageSendPreviewFooter(
+                            pendingImage = pendingImage,
+                            selectedIndex = selectedIndex,
+                            isSending = isSending,
+                            pagerState = pagerState,
+                            scope = scope,
+                            onAction = onAction,
+                            onAddMore = { isAddMoreSourceSheetVisible = true },
+                            balanceLandscape = isLandscape && availableHeight >= 360.dp,
+                            modifier =
+                                Modifier
+                                    .then(
+                                        if (isLandscape && availableHeight >= 360.dp) {
+                                            Modifier.weight(1f).fillMaxWidth()
+                                        } else {
+                                            Modifier.fillMaxWidth()
+                                        },
+                                    ).windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+                                    .padding(horizontal = 12.dp)
+                                    .padding(bottom = 12.dp),
+                        )
+                    }
+                }
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    ImageSendPreviewHeader(
+                        contact = contact,
+                        isHighDefinition = isHighDefinition,
+                        isSending = isSending,
+                        hdScale = hdScale,
+                        onAction = onAction,
+                    )
+                    ImageSendPreviewPager(
+                        pendingImage = pendingImage,
+                        pagerState = pagerState,
+                        selectedIndex = selectedIndex,
+                        isSending = isSending,
+                        onAction = onAction,
+                        modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                    ImageSendPreviewFooter(
+                        pendingImage = pendingImage,
+                        selectedIndex = selectedIndex,
+                        isSending = isSending,
+                        pagerState = pagerState,
+                        scope = scope,
+                        onAction = onAction,
+                        onAddMore = { isAddMoreSourceSheetVisible = true },
+                        balanceLandscape = false,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+                                .padding(horizontal = 20.dp)
+                                .padding(bottom = 12.dp),
+                    )
+                }
+            }
+            AnimatedVisibility(
+                visible = feedbackImageSendMode != null,
+                modifier =
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(top = 68.dp, end = 16.dp)
+                        .testTag("send-media-hd-feedback-row"),
+                enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.94f, animationSpec = tween(180)),
+                exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.94f, animationSpec = tween(180)),
+            ) {
+                feedbackImageSendMode?.let { ImageSendModeFeedback(it) }
+            }
+        }
+        if (isAddMoreSourceSheetVisible) {
+            ModalBottomSheet(
+                onDismissRequest = { isAddMoreSourceSheetVisible = false },
+                sheetState = addMoreSourceSheetState,
+            ) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .padding(bottom = 24.dp)
+                            .testTag("send-media-source-sheet-content"),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.conversation_image_add_source_title),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    ImageSendSourceChoice(
+                        label = stringResource(R.string.conversation_image_source_gallery),
+                        icon = ConversationIcon.Gallery,
+                        testTag = "send-media-add-source-gallery",
+                        onClick = {
+                            isAddMoreSourceSheetVisible = false
+                            onAction(ConversationUiAction.AddMoreImages)
+                        },
+                    )
+                    ImageSendSourceChoice(
+                        label = stringResource(R.string.conversation_image_source_camera),
+                        icon = ConversationIcon.Camera,
+                        testTag = "send-media-add-source-camera",
+                        onClick = {
+                            isAddMoreSourceSheetVisible = false
+                            onAction(
+                                ConversationUiAction.AttachmentOptionSelected(AttachmentPickerOption.Camera),
+                            )
+                        },
+                    )
+                }
+            }
+            BackHandler(enabled = true) { isAddMoreSourceSheetVisible = false }
+        }
+    }
+}
+
+@Composable
 @Suppress("LongMethod")
+private fun ImageSendPreviewHeader(
+    contact: com.lnight.valence.core.model.Contact?,
+    isHighDefinition: Boolean,
+    isSending: Boolean,
+    hdScale: Float,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    val context = LocalContext.current
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .height(44.dp)
+                .testTag("send-media-preview-header"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(
+            onClick = { if (!isSending) onAction(ConversationUiAction.DismissImagePreview) },
+            enabled = !isSending,
+            modifier =
+                Modifier
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .testTag("send-media-dismiss")
+                    .semantics {
+                        contentDescription = context.getString(R.string.conversation_close_image_preview)
+                    },
+        ) {
+            ConversationIcon(ConversationIcon.Close, MaterialTheme.colorScheme.onSurface, Modifier.size(24.dp))
+        }
+        Surface(
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ValenceContactEmblem(
+                    displayName = contact?.displayName,
+                    avatarStyle = valenceAvatarStyle(contact?.id?.value),
+                    size = 28.dp,
+                )
+                Text(
+                    text = stringResource(R.string.conversation_image_send_to, contact?.displayName.orEmpty()),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Surface(
+            modifier =
+                Modifier
+                    .graphicsLayer {
+                        scaleX = hdScale
+                        scaleY = hdScale
+                    }.testTag("send-media-hd-toggle")
+                    .clip(CircleShape)
+                    .then(
+                        if (isHighDefinition) {
+                            Modifier
+                        } else {
+                            Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                        },
+                    ).clickable(enabled = !isSending) {
+                        onAction(
+                            ConversationUiAction.SetImageSendMode(
+                                if (isHighDefinition) ImageSendMode.Standard else ImageSendMode.HighDefinition,
+                            ),
+                        )
+                    }.semantics(mergeDescendants = true) {
+                        contentDescription =
+                            context.getString(
+                                if (isHighDefinition) {
+                                    R.string.conversation_image_hd_on_accessibility
+                                } else {
+                                    R.string.conversation_image_hd_off_accessibility
+                                },
+                            )
+                    },
+            shape = CircleShape,
+            color =
+                if (isHighDefinition) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+            contentColor =
+                if (isHighDefinition) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = stringResource(R.string.conversation_image_hd_badge),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    color =
+                        if (isHighDefinition) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                AnimatedHdSlash(
+                    visible = !isHighDefinition,
+                    tint =
+                        if (isHighDefinition) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    modifier = Modifier.size(width = 28.dp, height = 24.dp),
+                    testTag = "send-media-hd-slash",
+                )
+            }
+        }
+    }
+}
+
+@Composable
+@Suppress("LongMethod")
+private fun ImageSendPreviewPager(
+    pendingImage: PendingImageSend,
+    pagerState: androidx.compose.foundation.pager.PagerState,
+    selectedIndex: Int,
+    isSending: Boolean,
+    onAction: (ConversationUiAction) -> Unit,
+    modifier: Modifier,
+) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize(),
+            userScrollEnabled = !isSending,
+        ) { page ->
+            val attachment = pendingImage.attachments[page]
+            val image = rememberPreviewBitmap(attachment.previewBytes, HERO_IMAGE_PREVIEW_DIMENSION)
+            val imageAspectRatio = image?.let { it.width.toFloat() / it.height } ?: 1f
+            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                val displayWidth =
+                    if (maxWidth / imageAspectRatio <= maxHeight) {
+                        maxWidth
+                    } else {
+                        maxHeight * imageAspectRatio
+                    }
+                val displayHeight = displayWidth / imageAspectRatio
+                Box(
+                    Modifier
+                        .size(displayWidth, displayHeight)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .testTag("send-media-preview-frame"),
+                ) {
+                    PreviewImage(
+                        image = image,
+                        contentDescription = stringResource(R.string.conversation_image_attachment_description),
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .padding(10.dp)
+                                .clip(RoundedCornerShape(20.dp)),
+                        contentScale = ContentScale.Fit,
+                    )
+                    if (pendingImage.attachments.size > 1) {
+                        Surface(
+                            modifier = Modifier.align(Alignment.TopEnd).padding(14.dp),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                        ) {
+                            Text(
+                                text =
+                                    stringResource(
+                                        R.string.conversation_image_page_count,
+                                        selectedIndex + 1,
+                                        pendingImage.attachments.size,
+                                    ),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+@Suppress("LongMethod")
+private fun ImageSendPreviewFooter(
+    pendingImage: PendingImageSend,
+    selectedIndex: Int,
+    isSending: Boolean,
+    pagerState: androidx.compose.foundation.pager.PagerState,
+    scope: kotlinx.coroutines.CoroutineScope,
+    onAction: (ConversationUiAction) -> Unit,
+    onAddMore: () -> Unit,
+    balanceLandscape: Boolean,
+    modifier: Modifier,
+) {
+    val context = LocalContext.current
+    val success = LocalValenceThemeColors.current.success
+    val captionTextState = rememberTextFieldState(pendingImage.caption)
+    LaunchedEffect(pendingImage.caption) {
+        if (captionTextState.text.toString() != pendingImage.caption) {
+            captionTextState.edit { replace(0, length, pendingImage.caption) }
+        }
+    }
+    LaunchedEffect(captionTextState.text) {
+        val value = captionTextState.text.toString()
+        if (value != pendingImage.caption) onAction(ConversationUiAction.UpdateImageCaption(value))
+    }
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (balanceLandscape) {
+            Spacer(Modifier.weight(1f))
+        }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Surface(
+                modifier = Modifier.testTag("send-media-privacy-chip"),
+                shape = CircleShape,
+                color = success.copy(alpha = 0.12f),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ConversationIcon(ConversationIcon.Lock, success, Modifier.size(14.dp))
+                    Text(
+                        stringResource(R.string.conversation_image_metadata_stripped),
+                        color = success,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            androidx.compose.foundation.lazy.LazyRow(
+                modifier = Modifier.weight(1f).height(64.dp).testTag("send-media-thumbnail-strip"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                items(pendingImage.attachments.size) { index ->
+                    val attachment = pendingImage.attachments[index]
+                    val isActive = index == selectedIndex
+                    Box(
+                        Modifier
+                            .size(64.dp)
+                            .testTag("send-media-thumbnail-container-$index"),
+                    ) {
+                        Box(
+                            Modifier
+                                .align(Alignment.Center)
+                                .size(56.dp)
+                                .then(
+                                    if (isActive) {
+                                        Modifier.border(
+                                            2.5.dp,
+                                            MaterialTheme.colorScheme.primary,
+                                            RoundedCornerShape(14.dp),
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
+                                ).clip(RoundedCornerShape(14.dp)),
+                        ) {
+                            PreviewImage(
+                                bytes = attachment.previewBytes,
+                                contentDescription = null,
+                                modifier =
+                                    Modifier
+                                        .fillMaxSize()
+                                        .padding(2.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .testTag("send-media-thumbnail-$index")
+                                        .clickable(enabled = !isSending) {
+                                            onAction(ConversationUiAction.SelectPendingImage(index))
+                                            scope.launch { pagerState.animateScrollToPage(index) }
+                                        }.semantics {
+                                            contentDescription =
+                                                context.getString(
+                                                    R.string.conversation_image_thumbnail_description,
+                                                    index + 1,
+                                                )
+                                        },
+                                contentScale = ContentScale.Crop,
+                                maxImageDimension = THUMBNAIL_PREVIEW_DIMENSION,
+                            )
+                        }
+                        if (pendingImage.attachments.size > 1) {
+                            Surface(
+                                modifier =
+                                    Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(22.dp)
+                                        .testTag("send-media-remove-$index")
+                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                        .clickable(enabled = !isSending) {
+                                            onAction(ConversationUiAction.RemovePendingImage(index))
+                                        }.semantics {
+                                            contentDescription =
+                                                context.getString(
+                                                    R.string.conversation_image_remove_accessibility,
+                                                    index + 1,
+                                                )
+                                        },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                shadowElevation = 2.dp,
+                            ) {
+                                ConversationIcon(
+                                    ConversationIcon.Close,
+                                    MaterialTheme.colorScheme.onSurface,
+                                    Modifier.padding(5.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (pendingImage.attachments.size < MAX_PENDING_IMAGES) {
+                    item {
+                        Surface(
+                            modifier =
+                                Modifier
+                                    .size(56.dp)
+                                    .testTag("send-media-add")
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable(enabled = !isSending, onClick = onAddMore)
+                                    .semantics {
+                                        contentDescription =
+                                            context.getString(R.string.conversation_image_add_accessibility)
+                                    },
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ) {
+                            ConversationIcon(
+                                ConversationIcon.Add,
+                                MaterialTheme.colorScheme.onSurfaceVariant,
+                                Modifier.padding(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (balanceLandscape) {
+            Spacer(Modifier.weight(1f))
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                modifier = Modifier.weight(1f).heightIn(min = 56.dp),
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                BasicTextField(
+                    state = captionTextState,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 17.dp)
+                            .testTag("send-media-caption"),
+                    enabled = !isSending,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    textStyle =
+                        MaterialTheme.typography.bodyLarge.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                    decorator = { innerTextField ->
+                        Box {
+                            if (pendingImage.caption.isEmpty()) {
+                                Text(
+                                    stringResource(R.string.conversation_image_caption_hint),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
+                )
+            }
+            Surface(
+                modifier =
+                    Modifier
+                        .size(56.dp)
+                        .testTag("send-media-send")
+                        .clip(CircleShape)
+                        .clickable(enabled = !isSending) {
+                            onAction(ConversationUiAction.SendPendingImage)
+                        }.semantics {
+                            contentDescription =
+                                context.getString(
+                                    if (isSending) {
+                                        R.string.conversation_image_sending
+                                    } else {
+                                        R.string.conversation_send
+                                    },
+                                )
+                        },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+            ) {
+                if (isSending) {
+                    CircularProgressIndicator(
+                        modifier =
+                            Modifier
+                                .padding(14.dp)
+                                .size(28.dp)
+                                .testTag("send-media-send-progress"),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        trackColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.24f),
+                        strokeWidth = 3.dp,
+                    )
+                } else {
+                    ConversationIcon(
+                        ConversationIcon.Send,
+                        MaterialTheme.colorScheme.onPrimary,
+                        Modifier.padding(16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImageSendSourceChoice(
+    label: String,
+    icon: ConversationIcon,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().testTag(testTag).clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ConversationIcon(icon, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(24.dp))
+            Text(
+                text = label,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.titleSmall,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ImageSendModeFeedback(
+    imageSendMode: ImageSendMode,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val isHighDefinition = imageSendMode == ImageSendMode.HighDefinition
+    Surface(
+        modifier =
+            modifier
+                .testTag("send-media-hd-feedback")
+                .semantics(mergeDescendants = true) {
+                    contentDescription =
+                        context.getString(
+                            if (isHighDefinition) {
+                                R.string.conversation_image_hd_on_accessibility
+                            } else {
+                                R.string.conversation_image_hd_off_accessibility
+                            },
+                        )
+                },
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            HighDefinitionStatusIcon(
+                isHighDefinition = isHighDefinition,
+                tint =
+                    if (isHighDefinition) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text =
+                    stringResource(
+                        if (isHighDefinition) {
+                            R.string.conversation_image_hd_details
+                        } else {
+                            R.string.conversation_image_standard_details
+                        },
+                    ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HighDefinitionStatusIcon(
+    isHighDefinition: Boolean,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        ConversationIcon(ConversationIcon.HighDefinition, tint, Modifier.fillMaxSize())
+        AnimatedHdSlash(
+            visible = !isHighDefinition,
+            tint = tint,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+@Composable
+private fun AnimatedHdSlash(
+    visible: Boolean,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    testTag: String? = null,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = fadeIn(tween(120)) + scaleIn(initialScale = 0f, animationSpec = tween(220)),
+        exit = fadeOut(tween(120)) + scaleOut(targetScale = 0f, animationSpec = tween(220)),
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val taggedModifier = testTag?.let { Modifier.testTag(it) } ?: Modifier
+            Box(
+                Modifier
+                    .fillMaxWidth(0.9f)
+                    .height(2.dp)
+                    .graphicsLayer { rotationZ = -42f }
+                    .background(tint)
+                    .then(taggedModifier),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PreviewImage(
+    bytes: ByteArray?,
+    contentDescription: String?,
+    modifier: Modifier,
+    contentScale: ContentScale,
+    maxImageDimension: Int = DEFAULT_PREVIEW_BITMAP_DIMENSION,
+) {
+    PreviewImage(rememberPreviewBitmap(bytes, maxImageDimension), contentDescription, modifier, contentScale)
+}
+
+@Composable
+private fun PreviewImage(
+    image: ImageBitmap?,
+    contentDescription: String?,
+    modifier: Modifier,
+    contentScale: ContentScale,
+) {
+    if (image != null) {
+        Image(image, contentDescription, modifier, contentScale = contentScale)
+    } else {
+        Box(
+            modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            ConversationIcon(ConversationIcon.Gallery, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(28.dp))
+        }
+    }
+}
+
+@Composable
+private fun rememberPreviewBitmap(
+    bytes: ByteArray?,
+    maxDimension: Int = DEFAULT_PREVIEW_BITMAP_DIMENSION,
+): ImageBitmap? =
+    remember(bytes, maxDimension) {
+        bytes?.let { imageBytes ->
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                null
+            } else {
+                var sampleSize = 1
+                while (
+                    maxOf(
+                        bounds.outWidth / (sampleSize * PREVIEW_SAMPLE_SIZE_FACTOR),
+                        bounds.outHeight / (sampleSize * PREVIEW_SAMPLE_SIZE_FACTOR),
+                    ) >=
+                    maxDimension * MIN_SAMPLED_PREVIEW_EDGE_RATIO
+                ) {
+                    sampleSize *= PREVIEW_SAMPLE_SIZE_FACTOR
+                }
+                BitmapFactory
+                    .decodeByteArray(
+                        imageBytes,
+                        0,
+                        imageBytes.size,
+                        BitmapFactory.Options().apply { inSampleSize = sampleSize },
+                    )?.asImageBitmap()
+            }
+        }
+    }
+
+@Composable
+@Suppress("CyclomaticComplexMethod", "LongMethod")
 private fun FullscreenImageViewer(
     attachment: AttachmentPresentation,
     state: ConversationUiState,
     onAction: (ConversationUiAction) -> Unit,
 ) {
     val message = state.messages.firstOrNull { it.id == attachment.messageId }
+    val viewerImages =
+        message
+            ?.attachments
+            .orEmpty()
+            .filter { it.contentType.startsWith(IMAGE_CONTENT_TYPE) }
+            .map { reference ->
+                state.attachments.firstOrNull { it.blobId == reference.blobId }
+                    ?: attachment.takeIf { it.blobId == reference.blobId }
+                    ?: AttachmentPresentation(
+                        id = reference.blobId,
+                        messageId = attachment.messageId,
+                        blobId = reference.blobId,
+                        contentType = reference.contentType,
+                        sizeBytes = reference.sizeBytes,
+                        fileName = reference.fileName,
+                        durationMs = reference.durationMs,
+                        waveform = reference.waveform,
+                        state = AttachmentState.PENDING_DOWNLOAD,
+                        localPath = null,
+                        previewBytes = null,
+                    )
+            }.ifEmpty { listOf(attachment) }
+    val initialPage = viewerImages.indexOfFirst { it.blobId == attachment.blobId }.coerceAtLeast(0)
+    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { viewerImages.size })
+    val visibleAttachment = viewerImages.getOrElse(pagerState.currentPage) { attachment }
     val sender =
         if (message?.direction == MessageDirection.Outbound) {
             stringResource(R.string.conversation_you)
@@ -666,90 +1638,355 @@ private fun FullscreenImageViewer(
             state.contact?.displayName.orEmpty()
         }
     val context = LocalContext.current
+    val window = remember(context) { context.findActivityWindow() }
+    val lightStatusBarsBeforeViewer =
+        remember(window) {
+            window?.let {
+                WindowCompat.getInsetsController(it, it.decorView).isAppearanceLightStatusBars
+            }
+        }
+    SideEffect {
+        window?.let { WindowCompat.getInsetsController(it, it.decorView).isAppearanceLightStatusBars = false }
+    }
+    DisposableEffect(window) {
+        onDispose {
+            if (window != null && lightStatusBarsBeforeViewer != null) {
+                WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars =
+                    lightStatusBarsBeforeViewer
+            }
+        }
+    }
+    var isChromeVisible by remember(attachment.id) { mutableStateOf(true) }
+    var isCaptionExpanded by remember(attachment.id) { mutableStateOf(false) }
     val title =
         stringResource(
             R.string.conversation_image_viewer_title,
             sender,
             formatTime(context, message?.sentAtMillis ?: 0L),
         )
-    var zoom by remember(attachment.id) { mutableFloatStateOf(1f) }
-    var pan by remember(attachment.id) { mutableStateOf(Offset.Zero) }
-    val preview =
-        remember(attachment.previewBytes) {
-            attachment.previewBytes?.let { bytes ->
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-            }
-        }
+    var zoom by remember(visibleAttachment.id) { mutableFloatStateOf(1f) }
+    var pan by remember(visibleAttachment.id) { mutableStateOf(Offset.Zero) }
+    LaunchedEffect(pagerState.currentPage) {
+        zoom = 1f
+        pan = Offset.Zero
+    }
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = Color(IMAGE_VIEWER_BACKGROUND),
     ) {
-        Column(Modifier.fillMaxSize()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                val closeDescription = stringResource(R.string.conversation_close_image_viewer)
-                IconButton(
-                    onClick = { onAction(ConversationUiAction.CloseImageViewer) },
-                    modifier = Modifier.semantics { contentDescription = closeDescription },
-                ) {
-                    ConversationIcon(ConversationIcon.ArrowBack, Color.White, Modifier.size(24.dp))
-                }
-                Text(
-                    text = title,
-                    modifier = Modifier.weight(1f),
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val shareDescription = stringResource(R.string.conversation_share_attachment)
-                IconButton(
-                    onClick = { onAction(ConversationUiAction.RequestShareAttachment(attachment.blobId)) },
-                    modifier = Modifier.semantics { contentDescription = shareDescription },
-                ) {
-                    ConversationIcon(ConversationIcon.Share, Color.White, Modifier.size(24.dp))
-                }
-            }
-            Box(
+        Box(Modifier.fillMaxSize()) {
+            BoxWithConstraints(
                 Modifier
                     .fillMaxSize()
-                    .pointerInput(attachment.id) {
-                        detectTransformGestures { _, panChange, zoomChange, _ ->
-                            zoom = (zoom * zoomChange).coerceIn(MIN_IMAGE_ZOOM, MAX_IMAGE_ZOOM)
-                            pan += panChange
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down =
+                                awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = PointerEventPass.Initial,
+                                )
+                            var movement = 0f
+                            var event: androidx.compose.ui.input.pointer.PointerEvent
+                            do {
+                                event = awaitPointerEvent(PointerEventPass.Initial)
+                                event.changes.forEach { change ->
+                                    movement =
+                                        maxOf(
+                                            movement,
+                                            (change.position - down.position).getDistance(),
+                                        )
+                                }
+                            } while (event.changes.any { it.pressed })
+                            if (movement < viewConfiguration.touchSlop) {
+                                isChromeVisible = !isChromeVisible
+                            }
                         }
-                    }.pointerInput(attachment.id) {
-                        detectTapGestures(
-                            onDoubleTap = {
-                                zoom = 1f
-                                pan = Offset.Zero
-                            },
-                        )
                     },
-                contentAlignment = Alignment.Center,
             ) {
-                if (preview != null) {
-                    Image(
-                        bitmap = preview,
-                        contentDescription = stringResource(R.string.conversation_image_attachment_description),
-                        modifier =
-                            Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    scaleX = zoom
-                                    scaleY = zoom
-                                    translationX = pan.x
-                                    translationY = pan.y
-                                },
-                        contentScale = ContentScale.Fit,
+                val density = LocalDensity.current
+                val viewportWidth = with(density) { maxWidth.toPx() }
+                val viewportHeight = with(density) { maxHeight.toPx() }
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize().testTag("conversation-image-viewer-pager"),
+                    userScrollEnabled = zoom <= 1f,
+                ) { page ->
+                    val pageAttachment = viewerImages[page]
+                    val pagePreview =
+                        remember(pageAttachment.previewBytes) {
+                            pageAttachment.previewBytes?.let { bytes ->
+                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                            }
+                        }
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .pointerInput(pageAttachment.id, pagePreview, viewportWidth, viewportHeight) {
+                                fun centerOf(
+                                    changes: List<PointerInputChange>,
+                                    usePreviousPosition: Boolean,
+                                ): Offset {
+                                    val points =
+                                        changes.map { change ->
+                                            if (usePreviousPosition) change.previousPosition else change.position
+                                        }
+                                    return Offset(
+                                        points.sumOf { it.x.toDouble() }.toFloat() / points.size,
+                                        points.sumOf { it.y.toDouble() }.toFloat() / points.size,
+                                    )
+                                }
+
+                                fun averageRadius(
+                                    changes: List<PointerInputChange>,
+                                    center: Offset,
+                                    usePreviousPosition: Boolean,
+                                ): Float {
+                                    val total =
+                                        changes.sumOf { change ->
+                                            val position =
+                                                if (usePreviousPosition) change.previousPosition else change.position
+                                            kotlin.math.sqrt(
+                                                (
+                                                    (position.x - center.x) * (position.x - center.x) +
+                                                        (position.y - center.y) * (position.y - center.y)
+                                                ).toDouble(),
+                                            )
+                                        }
+                                    return (total / changes.size).toFloat()
+                                }
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val pressed = event.changes.filter { it.pressed }
+                                        if (pressed.size > 1) {
+                                            val previousCenter = centerOf(pressed, true)
+                                            val currentCenter = centerOf(pressed, false)
+                                            val previousRadius = averageRadius(pressed, previousCenter, true)
+                                            val currentRadius = averageRadius(pressed, currentCenter, false)
+                                            val zoomChange =
+                                                if (previousRadius > 0f) {
+                                                    currentRadius / previousRadius
+                                                } else {
+                                                    1f
+                                                }
+                                            val nextZoom = (zoom * zoomChange).coerceIn(MIN_IMAGE_ZOOM, MAX_IMAGE_ZOOM)
+                                            zoom = nextZoom
+                                            if (pagePreview != null) {
+                                                val fitScale =
+                                                    minOf(
+                                                        viewportWidth / pagePreview.width,
+                                                        viewportHeight / pagePreview.height,
+                                                    )
+                                                pan =
+                                                    constrainImagePan(
+                                                        requestedPan = pan + currentCenter - previousCenter,
+                                                        zoom = nextZoom,
+                                                        viewportWidthPx = viewportWidth,
+                                                        viewportHeightPx = viewportHeight,
+                                                        imageWidthPx = pagePreview.width,
+                                                        imageHeightPx = pagePreview.height,
+                                                        fitScale = fitScale,
+                                                    )
+                                            } else {
+                                                pan = Offset.Zero
+                                            }
+                                            pressed.forEach(PointerInputChange::consume)
+                                        } else if (zoom > 1f && pressed.size == 1) {
+                                            val change = pressed.single()
+                                            val panChange = change.position - change.previousPosition
+                                            if (pagePreview != null) {
+                                                val fitScale =
+                                                    minOf(
+                                                        viewportWidth / pagePreview.width,
+                                                        viewportHeight / pagePreview.height,
+                                                    )
+                                                pan =
+                                                    constrainImagePan(
+                                                        requestedPan = pan + panChange,
+                                                        zoom = zoom,
+                                                        viewportWidthPx = viewportWidth,
+                                                        viewportHeightPx = viewportHeight,
+                                                        imageWidthPx = pagePreview.width,
+                                                        imageHeightPx = pagePreview.height,
+                                                        fitScale = fitScale,
+                                                    )
+                                            }
+                                            change.consume()
+                                        }
+                                    } while (event.changes.any { it.pressed })
+                                }
+                            }.pointerInput(pageAttachment.id) {
+                                detectTapGestures(
+                                    onDoubleTap = {
+                                        zoom = if (zoom > 1f) 1f else 2f
+                                        if (zoom == 1f) pan = Offset.Zero
+                                    },
+                                )
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (pagePreview != null) {
+                            Image(
+                                bitmap = pagePreview,
+                                contentDescription = stringResource(R.string.conversation_image_attachment_description),
+                                modifier =
+                                    Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            scaleX = zoom
+                                            scaleY = zoom
+                                            translationX = pan.x
+                                            translationY = pan.y
+                                        },
+                                contentScale = ContentScale.Fit,
+                            )
+                        } else if (pageAttachment.state == AttachmentState.PENDING_DOWNLOAD) {
+                            androidx.compose.material3.CircularProgressIndicator(color = Color.White)
+                        }
+                    }
+                }
+            }
+            AnimatedVisibility(
+                visible = isChromeVisible,
+                modifier = Modifier.align(Alignment.TopCenter),
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(140)),
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .statusBarsPadding()
+                        .height(56.dp)
+                        .padding(horizontal = 8.dp)
+                        .testTag("conversation-image-viewer-top-bar"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    val closeDescription = stringResource(R.string.conversation_close_image_viewer)
+                    IconButton(
+                        onClick = { onAction(ConversationUiAction.CloseImageViewer) },
+                        modifier = Modifier.semantics { contentDescription = closeDescription },
+                    ) {
+                        ConversationIcon(ConversationIcon.ArrowBack, Color.White, Modifier.size(24.dp))
+                    }
+                    Text(
+                        text = title,
+                        modifier = Modifier.weight(1f),
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    if (viewerImages.size > 1) {
+                        Text(
+                            text =
+                                stringResource(
+                                    R.string.conversation_image_page_count,
+                                    pagerState.currentPage + 1,
+                                    viewerImages.size,
+                                ),
+                            color = Color.White.copy(alpha = 0.8f),
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.testTag("conversation-image-viewer-page-count"),
+                        )
+                    }
+                    val shareDescription = stringResource(R.string.conversation_share_attachment)
+                    IconButton(
+                        onClick = { onAction(ConversationUiAction.RequestShareAttachment(visibleAttachment.blobId)) },
+                        modifier = Modifier.semantics { contentDescription = shareDescription },
+                    ) {
+                        ConversationIcon(ConversationIcon.Share, Color.White, Modifier.size(24.dp))
+                    }
+                }
+            }
+            val caption = message?.body?.takeIf(String::isNotBlank)
+            if (caption != null) {
+                val captionDescription =
+                    stringResource(
+                        if (isCaptionExpanded) {
+                            R.string.conversation_image_caption_collapse
+                        } else {
+                            R.string.conversation_image_caption_expand
+                        },
+                    )
+                val captionMaxHeight =
+                    (LocalConfiguration.current.screenHeightDp.dp * 0.4f).coerceIn(140.dp, 420.dp)
+                AnimatedVisibility(
+                    visible = isChromeVisible,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    enter = fadeIn(tween(160)),
+                    exit = fadeOut(tween(140)),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                    ) {
+                        Surface(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .align(Alignment.BottomCenter)
+                                    .animateContentSize()
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .clickable(
+                                        interactionSource = null,
+                                        indication = null,
+                                        role = Role.Button,
+                                    ) {
+                                        isCaptionExpanded = !isCaptionExpanded
+                                    }.semantics { contentDescription = captionDescription }
+                                    .testTag("conversation-image-viewer-caption"),
+                            shape = RoundedCornerShape(24.dp),
+                            color = Color(0xEB14131E),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                        ) {
+                            Text(
+                                text = caption,
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = captionMaxHeight)
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                color = Color(0xFFF4F2FA),
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = if (isCaptionExpanded) Int.MAX_VALUE else 3,
+                                overflow = if (isCaptionExpanded) TextOverflow.Clip else TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+private tailrec fun Context.findActivityWindow(): Window? =
+    when (this) {
+        is Activity -> window
+        is ContextWrapper -> baseContext.findActivityWindow()
+        else -> null
+    }
+
+internal fun constrainImagePan(
+    requestedPan: Offset,
+    zoom: Float,
+    viewportWidthPx: Float,
+    viewportHeightPx: Float,
+    imageWidthPx: Int,
+    imageHeightPx: Int,
+    fitScale: Float = minOf(viewportWidthPx / imageWidthPx, viewportHeightPx / imageHeightPx),
+): Offset {
+    val maxPanX = ((imageWidthPx * fitScale * zoom - viewportWidthPx) / 2f).coerceAtLeast(0f)
+    val maxPanY = ((imageHeightPx * fitScale * zoom - viewportHeightPx) / 2f).coerceAtLeast(0f)
+    return Offset(
+        requestedPan.x.coerceIn(-maxPanX, maxPanX),
+        requestedPan.y.coerceIn(-maxPanY, maxPanY),
+    )
 }
 
 @Composable
@@ -1267,6 +2504,17 @@ private fun MessageBubble(
         } else {
             MaterialTheme.colorScheme.onSurface
         }
+    val messageShape =
+        if (message.attachments.count { it.contentType.startsWith(IMAGE_CONTENT_TYPE) } > 1) {
+            RoundedCornerShape(
+                topStart = 20.dp,
+                topEnd = 20.dp,
+                bottomEnd = if (message.direction == MessageDirection.Outbound) 6.dp else 20.dp,
+                bottomStart = if (message.direction == MessageDirection.Inbound) 6.dp else 20.dp,
+            )
+        } else {
+            RoundedCornerShape(20.dp)
+        }
     val density = LocalDensity.current
     val replyThreshold = with(density) { 56.dp.toPx() }
     val maxReplyDrag = with(density) { 72.dp.toPx() }
@@ -1410,7 +2658,7 @@ private fun MessageBubble(
                                     } else {
                                         MaterialTheme.colorScheme.primary.copy(alpha = highlightProgress)
                                     },
-                                shape = RoundedCornerShape(20.dp),
+                                shape = messageShape,
                             ).then(
                                 if (isHighlighted) {
                                     Modifier.testTag("conversation-highlighted-message")
@@ -1418,7 +2666,7 @@ private fun MessageBubble(
                                     Modifier
                                 },
                             ),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = messageShape,
                     color = highlightedBubbleColor,
                     contentColor = contentColor,
                 ) {
@@ -1429,7 +2677,7 @@ private fun MessageBubble(
                         } else if (message.replyToId != null) {
                             DeletedQuotedReply(onAction)
                         }
-                        if (message.kind == MessageKind.Attachment) {
+                        if (message.kind == MessageKind.Attachment || message.attachments.isNotEmpty()) {
                             AttachmentCard(
                                 message,
                                 state,
@@ -1598,31 +2846,279 @@ private fun AttachmentCard(
     outgoing: Boolean,
     onAction: (ConversationUiAction) -> Unit,
 ) {
+    val imageReferences = message.attachments.filter { it.contentType.startsWith(IMAGE_CONTENT_TYPE) }
+    val otherReferences = message.attachments.filterNot { it.contentType.startsWith(IMAGE_CONTENT_TYPE) }
+    val imagePresentations =
+        imageReferences.map { reference ->
+            imageAttachmentPresentation(reference, message.id, state.attachments)
+        }
+    val firstImageBlobId = imageReferences.firstOrNull()?.blobId
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        message.attachments.forEach { reference ->
-            val attachment = state.attachments.firstOrNull { it.blobId == reference.blobId }
-            when {
-                reference.contentType.startsWith(IMAGE_CONTENT_TYPE) -> {
-                    if (attachment?.previewBytes != null) {
-                        ImageAttachmentBubble(attachment, message.body, onAction)
-                    } else {
-                        FileAttachmentBubble(attachment, reference, contentColor, outgoing, onAction)
-                    }
-                }
-
-                reference.contentType.startsWith(AUDIO_CONTENT_TYPE) -> {
-                    if (attachment != null) {
-                        VoiceMemoBubble(attachment, state.playerState, contentColor, outgoing, onAction)
-                    } else {
-                        FileAttachmentBubble(null, reference, contentColor, outgoing, onAction)
-                    }
-                }
-
-                else -> {
+        if (imageReferences.size > 1) {
+            ImageAttachmentGrid(
+                attachments = imagePresentations,
+                caption = message.body,
+                onAction = onAction,
+            )
+        } else {
+            imageReferences.forEach { reference ->
+                val attachment = state.attachments.firstOrNull { it.blobId == reference.blobId }
+                if (attachment?.previewBytes != null) {
+                    ImageAttachmentBubble(
+                        attachment,
+                        message.body.takeIf { reference.blobId == firstImageBlobId },
+                        onAction,
+                    )
+                } else {
                     FileAttachmentBubble(attachment, reference, contentColor, outgoing, onAction)
                 }
             }
         }
+        otherReferences.forEach { reference ->
+            val attachment = state.attachments.firstOrNull { it.blobId == reference.blobId }
+            if (reference.contentType.startsWith(AUDIO_CONTENT_TYPE)) {
+                if (attachment != null) {
+                    VoiceMemoBubble(
+                        attachment = attachment,
+                        playerState = state.playerState,
+                        playbackSpeed = state.voiceMemoPlaybackSpeeds[attachment.blobId] ?: 1.0f,
+                        contentColor = contentColor,
+                        outgoing = outgoing,
+                        onAction = onAction,
+                    )
+                } else {
+                    FileAttachmentBubble(null, reference, contentColor, outgoing, onAction)
+                }
+            } else {
+                FileAttachmentBubble(attachment, reference, contentColor, outgoing, onAction)
+            }
+        }
+    }
+}
+
+private fun imageAttachmentPresentation(
+    reference: AttachmentReference,
+    messageId: MessageId,
+    attachments: List<AttachmentPresentation>,
+): AttachmentPresentation =
+    attachments.firstOrNull { it.blobId == reference.blobId }
+        ?: AttachmentPresentation(
+            id = reference.blobId,
+            messageId = messageId,
+            blobId = reference.blobId,
+            contentType = reference.contentType,
+            sizeBytes = reference.sizeBytes,
+            fileName = reference.fileName,
+            durationMs = reference.durationMs,
+            waveform = reference.waveform,
+            state = AttachmentState.PENDING_DOWNLOAD,
+            localPath = null,
+            previewBytes = null,
+        )
+
+@Composable
+private fun ImageAttachmentGrid(
+    attachments: List<AttachmentPresentation>,
+    caption: String?,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    val totalSize = attachments.sumOf(AttachmentPresentation::sizeBytes)
+    Column(
+        modifier = Modifier.fillMaxWidth().widthIn(max = 280.dp).clip(RoundedCornerShape(16.dp)),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        when (attachments.size) {
+            2 -> TwoImageGrid(attachments, totalSize, onAction)
+            3 -> ThreeImageGrid(attachments, totalSize, onAction)
+            else -> FourImageGrid(attachments, totalSize, onAction)
+        }
+        caption?.takeIf(String::isNotBlank)?.let {
+            Text(
+                text = it,
+                modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 6.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TwoImageGrid(
+    attachments: List<AttachmentPresentation>,
+    totalSize: Long,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(168.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        attachments.forEachIndexed { index, attachment ->
+            ImageGridTile(
+                attachment = attachment,
+                imageCount = attachments.size,
+                totalSize = totalSize,
+                showSize = index == 0,
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                onAction = onAction,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThreeImageGrid(
+    attachments: List<AttachmentPresentation>,
+    totalSize: Long,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(210.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        ImageGridTile(
+            attachment = attachments[0],
+            imageCount = attachments.size,
+            totalSize = totalSize,
+            showSize = true,
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+            onAction = onAction,
+        )
+        Column(
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            attachments.drop(1).forEach { attachment ->
+                ImageGridTile(
+                    attachment = attachment,
+                    imageCount = attachments.size,
+                    totalSize = totalSize,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    onAction = onAction,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FourImageGrid(
+    attachments: List<AttachmentPresentation>,
+    totalSize: Long,
+    onAction: (ConversationUiAction) -> Unit,
+) {
+    attachments.take(4).chunked(2).forEachIndexed { rowIndex, rowAttachments ->
+        Row(
+            modifier = Modifier.fillMaxWidth().height(116.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            rowAttachments.forEachIndexed { columnIndex, attachment ->
+                val index = rowIndex * 2 + columnIndex
+                ImageGridTile(
+                    attachment = attachment,
+                    imageCount = attachments.size,
+                    totalSize = totalSize,
+                    showSize = index == 0,
+                    overflowCount = if (index == 3 && attachments.size > 4) attachments.size - 4 else 0,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    onAction = onAction,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImageGridTile(
+    attachment: AttachmentPresentation,
+    imageCount: Int,
+    totalSize: Long,
+    modifier: Modifier,
+    onAction: (ConversationUiAction) -> Unit,
+    showSize: Boolean = false,
+    overflowCount: Int = 0,
+) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(4.dp))
+            .clickableNoIndication {
+                onAction(ConversationUiAction.OpenImageViewer(attachment.blobId))
+            }.testTag("conversation-image-grid-${attachment.blobId}"),
+        contentAlignment = Alignment.Center,
+    ) {
+        PreviewImage(
+            bytes = attachment.previewBytes,
+            contentDescription = stringResource(R.string.conversation_image_attachment_description),
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+        )
+        if (showSize) ImageGridMetadata(imageCount, totalSize)
+        ImageGridTransferStatus(attachment.state)
+        if (overflowCount > 0) ImageGridOverflow(overflowCount)
+    }
+}
+
+@Composable
+private fun BoxScope.ImageGridMetadata(
+    imageCount: Int,
+    totalSize: Long,
+) {
+    Surface(
+        modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
+        color = Color.Black.copy(alpha = 0.55f),
+        shape = CircleShape,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            ConversationIcon(ConversationIcon.Lock, Color.White, Modifier.size(12.dp))
+            Text(
+                text =
+                    stringResource(
+                        R.string.conversation_image_group_metadata,
+                        imageCount,
+                        attachmentSize(totalSize),
+                    ),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.ImageGridTransferStatus(state: AttachmentState) {
+    when (state) {
+        AttachmentState.PENDING_DOWNLOAD -> {
+            androidx.compose.material3.CircularProgressIndicator(
+                modifier = Modifier.size(24.dp),
+                color = Color.White,
+                strokeWidth = 2.dp,
+            )
+        }
+
+        AttachmentState.FAILED -> {
+            ConversationIcon(ConversationIcon.Error, Color.White, Modifier.size(24.dp))
+        }
+
+        else -> {}
+    }
+}
+
+@Composable
+private fun ImageGridOverflow(overflowCount: Int) {
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = stringResource(R.string.conversation_image_group_more, overflowCount),
+            color = Color.White,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+        )
     }
 }
 
@@ -1642,7 +3138,8 @@ private fun ImageAttachmentBubble(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(IMAGE_BUBBLE_HEIGHT.dp)
+                .heightIn(max = 280.dp)
+                .aspectRatio(1.35f)
                 .clip(RoundedCornerShape(16.dp))
                 .clickableNoIndication {
                     onAction(ConversationUiAction.OpenImageViewer(attachment.blobId))
@@ -1807,6 +3304,7 @@ private fun FileAttachmentBubble(
 private fun VoiceMemoBubble(
     attachment: AttachmentPresentation,
     playerState: com.lnight.valence.core.model.VoiceMemoPlayerState,
+    playbackSpeed: Float,
     contentColor: Color,
     outgoing: Boolean,
     onAction: (ConversationUiAction) -> Unit,
@@ -1815,18 +3313,33 @@ private fun VoiceMemoBubble(
     val active = path != null && playerState.filePath == path
     val isPlaying = active && playerState.isPlaying
     var pendingStartPosition by remember(path) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(active, isPlaying, pendingStartPosition) {
-        if (active && isPlaying) {
-            pendingStartPosition?.let { position ->
-                onAction(ConversationUiAction.SeekVoiceMemo(position))
-                pendingStartPosition = null
-            }
+    var awaitingStartPosition by remember(path) { mutableStateOf(false) }
+    val durationMs =
+        playerState.durationMs.takeIf { active && it > 0 }
+            ?: attachment.durationMs?.toInt()
+            ?: 0
+    val isCompleted = active && !isPlaying && durationMs > 0 && playerState.currentPositionMs >= durationMs
+    val currentPositionMs = pendingStartPosition ?: if (active) playerState.currentPositionMs else 0
+    LaunchedEffect(
+        path,
+        active,
+        isPlaying,
+        playerState.currentPositionMs,
+        pendingStartPosition,
+        awaitingStartPosition,
+    ) {
+        val isPlayingRequestedMemo = awaitingStartPosition && active && isPlaying
+        val hasReachedRequestedPosition =
+            pendingStartPosition?.let { playerState.currentPositionMs >= it } == true
+        if (isPlayingRequestedMemo && hasReachedRequestedPosition) {
+            pendingStartPosition = null
+            awaitingStartPosition = false
         }
     }
     val progress by animateFloatAsState(
         targetValue =
-            if (active && playerState.durationMs > 0) {
-                playerState.currentPositionMs.toFloat() / playerState.durationMs
+            if (durationMs > 0) {
+                currentPositionMs.toFloat() / durationMs
             } else {
                 0f
             },
@@ -1855,9 +3368,8 @@ private fun VoiceMemoBubble(
                         if (isPlaying) {
                             ConversationUiAction.PauseVoiceMemo
                         } else {
-                            ConversationUiAction.PlayVoiceMemo(
-                                path,
-                            )
+                            awaitingStartPosition = pendingStartPosition != null
+                            ConversationUiAction.PlayVoiceMemo(path, pendingStartPosition ?: 0)
                         },
                     )
                 }
@@ -1897,21 +3409,11 @@ private fun VoiceMemoBubble(
                 outgoing = outgoing,
                 testTag = "voice-memo-waveform-${attachment.blobId}",
                 onSeek = { fraction ->
-                    val duration =
-                        if (active) {
-                            playerState.durationMs
-                        } else {
-                            attachment.durationMs?.toInt() ?: 0
-                        }
-                    val position = (duration * fraction).toInt()
-                    if (active && isPlaying) {
+                    val position = (durationMs * fraction).toInt()
+                    if (active && !isCompleted) {
                         onAction(ConversationUiAction.SeekVoiceMemo(position))
                     } else if (path != null) {
-                        val shouldStartPlayback = pendingStartPosition == null
                         pendingStartPosition = position
-                        if (shouldStartPlayback) {
-                            onAction(ConversationUiAction.PlayVoiceMemo(path))
-                        }
                     }
                 },
             )
@@ -1919,16 +3421,14 @@ private fun VoiceMemoBubble(
                 text =
                     stringResource(
                         R.string.conversation_voice_memo_position,
-                        formatMediaDuration(if (active) playerState.currentPositionMs.toLong() else 0L),
-                        formatMediaDuration(
-                            if (active) playerState.durationMs.toLong() else attachment.durationMs ?: 0L,
-                        ),
+                        formatMediaDuration(currentPositionMs.toLong()),
+                        formatMediaDuration(durationMs.toLong()),
                     ),
                 style = MaterialTheme.typography.labelSmall,
                 color = contentColor.copy(alpha = 0.72f),
             )
         }
-        val speed = if (active) playerState.playbackSpeed else DEFAULT_PLAYBACK_SPEED
+        val speed = playbackSpeed
         val speedLabel = stringResource(playbackSpeedResource(speed))
         val speedDescription = stringResource(R.string.conversation_voice_memo_speed, speedLabel)
         val speedScale = remember { Animatable(1f) }
@@ -1953,11 +3453,12 @@ private fun VoiceMemoBubble(
                         MaterialTheme.colorScheme.surfaceContainerHighest
                     },
                 ).clickable(
-                    enabled = active,
+                    enabled = path != null,
                     role = Role.Button,
                 ) {
-                    onAction(ConversationUiAction.CycleVoiceMemoSpeed)
+                    onAction(ConversationUiAction.CycleVoiceMemoSpeed(attachment.blobId))
                 }.semantics { contentDescription = speedDescription }
+                .testTag("voice-memo-speed-${attachment.blobId}")
                 .padding(horizontal = 8.dp, vertical = 5.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -2035,24 +3536,16 @@ private fun VoiceMemoWaveform(
     onSeek: (Float) -> Unit,
 ) {
     val visible = normalizedVoiceMemoWaveform(samples)
+    val currentOnSeek by rememberUpdatedState(onSeek)
     Box(
         Modifier
             .fillMaxWidth()
             .height(34.dp)
             .testTag(testTag)
-            .pointerInput(enabled, visible) {
-                detectTapGestures { point ->
-                    if (enabled && size.width > 0) onSeek((point.x / size.width).coerceIn(0f, 1f))
+            .pointerInput(enabled) {
+                awaitEachGesture {
+                    handleVoiceMemoWaveformGesture(enabled) { currentOnSeek(it) }
                 }
-            }.pointerInput(enabled, visible) {
-                detectDragGestures(
-                    onDragStart = { point ->
-                        if (enabled && size.width > 0) onSeek((point.x / size.width).coerceIn(0f, 1f))
-                    },
-                    onDrag = { change, _ ->
-                        if (enabled && size.width > 0) onSeek((change.position.x / size.width).coerceIn(0f, 1f))
-                    },
-                )
             },
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -2082,6 +3575,37 @@ private fun VoiceMemoWaveform(
                             },
                         ),
                 )
+            }
+        }
+    }
+}
+
+private suspend fun AwaitPointerEventScope.handleVoiceMemoWaveformGesture(
+    enabled: Boolean,
+    onSeek: (Float) -> Unit,
+) {
+    val down = awaitFirstDown(requireUnconsumed = false)
+    val width = size.width
+    if (!enabled || width <= 0) return
+    var dragging = false
+    var finished = false
+    while (!finished) {
+        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+        if (change == null) {
+            finished = true
+        } else {
+            val positionX = change.position.x
+            if (change.pressed) {
+                if (!dragging && abs(positionX - down.position.x) > viewConfiguration.touchSlop) {
+                    dragging = true
+                }
+                if (dragging) {
+                    onSeek((positionX / width).coerceIn(0f, 1f))
+                    change.consume()
+                }
+            } else {
+                if (!dragging) onSeek((positionX / width).coerceIn(0f, 1f))
+                finished = true
             }
         }
     }
@@ -3188,6 +4712,11 @@ private const val RECORD_DOT_MIN_SCALE = 0.7f
 private const val RECORD_DOT_PULSE_MILLIS = 1_100
 private const val MAX_MINI_WAVEFORM_BARS = 14
 private const val IMAGE_CONTENT_TYPE = "image/"
+private const val DEFAULT_PREVIEW_BITMAP_DIMENSION = 560
+private const val HERO_IMAGE_PREVIEW_DIMENSION = 2_048
+private const val THUMBNAIL_PREVIEW_DIMENSION = 128
+private const val PREVIEW_SAMPLE_SIZE_FACTOR = 2
+private const val MIN_SAMPLED_PREVIEW_EDGE_RATIO = 0.75f
 private const val AUDIO_CONTENT_TYPE = "audio/"
 private const val WAVEFORM_SCALE = 100
 private const val WAVEFORM_MIN_ALPHA = 0.45f
@@ -3220,7 +4749,6 @@ private const val FILE_BUBBLE_PRESSED_SCALE = 0.96f
 private const val PLAY_BUTTON_PRESSED_SCALE = 0.86f
 private const val SPEED_CHIP_POP_START = 0.75f
 private const val VOICE_WAVEFORM_BAR_COUNT = 34
-private const val IMAGE_BUBBLE_HEIGHT = 200
 private const val IMAGE_CHIP_ALPHA = 0.55f
 private const val IMAGE_VIEWER_BACKGROUND = 0xFF0B0B14L
 private const val MIN_IMAGE_ZOOM = 1f
@@ -3231,6 +4759,5 @@ private const val SECONDS_PER_MINUTE = 60L
 private const val BYTES_PER_MEGABYTE = 1_048_576L
 private const val BYTES_PER_KILOBYTE_FLOAT = 1024f
 private const val BYTES_PER_MEGABYTE_FLOAT = 1_048_576f
-private const val DEFAULT_PLAYBACK_SPEED = 1.0f
 private val RECORDING_EMPHASIS_EASING = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 private val DEFAULT_VOICE_WAVEFORM = List(VOICE_WAVEFORM_BAR_COUNT) { index -> 20 + index * 37 % 70 }

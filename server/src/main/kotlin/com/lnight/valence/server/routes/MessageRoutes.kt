@@ -16,7 +16,7 @@ import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.post
-import io.ktor.utils.io.readRemaining
+import io.ktor.utils.io.readBuffer
 import kotlinx.io.readByteArray
 
 private const val MAX_BODY_BYTES = 98_304L
@@ -69,7 +69,7 @@ private fun parse(body: String): ParsedSend? {
 private suspend fun ApplicationCall.receiveLimitedText(limit: Long): String? {
     val declared = request.contentLength()
     val bytes =
-        if (declared != null && declared > limit) null else receiveChannel().readRemaining(limit + 1).readByteArray()
+        if (declared != null && declared > limit) null else receiveChannel().readBuffer(limit + 1).readByteArray()
     return bytes?.takeIf { it.size <= limit }?.decodeToString()
 }
 

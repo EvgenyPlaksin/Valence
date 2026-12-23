@@ -3,21 +3,28 @@ package com.lnight.valence.features.conversation.impl.ui
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lnight.valence.core.model.ContactId
@@ -31,7 +38,9 @@ import com.lnight.valence.features.conversation.impl.presentation.ConversationSn
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiEvent
 import com.lnight.valence.features.conversation.impl.presentation.ConversationViewModel
+import com.lnight.valence.features.conversation.impl.presentation.MAX_PENDING_IMAGES
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import java.io.File
 import java.io.IOException
 
@@ -54,34 +63,95 @@ fun ConversationRoute(
         }
     }
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val attachmentOpenFailedMessage = stringResource(R.string.conversation_attachment_open_failed)
+    val cameraPermissionDeniedMessage = stringResource(R.string.conversation_camera_permission_denied)
     val galleryPicker =
-        rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-            uri?.let { viewModel.onAction(ConversationUiAction.AttachmentSourceSelected(it.toString())) }
+        rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_PENDING_IMAGES)) { uris ->
+            if (uris.isNotEmpty()) {
+                viewModel.onAction(ConversationUiAction.AttachmentSourcesSelected(uris.map(Uri::toString)))
+            }
         }
+    val pendingImageGalleryLauncher = remember { androidx.compose.runtime.mutableStateOf<(() -> Unit)?>(null) }
+    val remainingImageSlots =
+        (
+            MAX_PENDING_IMAGES - (
+                state.value.pendingImage
+                    ?.attachments
+                    ?.size ?: 0
+            )
+        ).coerceAtLeast(1)
+    key(remainingImageSlots) {
+        val picker =
+            rememberLauncherForActivityResult(
+                ActivityResultContracts.PickMultipleVisualMedia(remainingImageSlots),
+            ) { uris ->
+                if (uris.isNotEmpty()) {
+                    viewModel.onAction(ConversationUiAction.AttachmentSourcesSelected(uris.map(Uri::toString)))
+                }
+            }
+        val request =
+            remember {
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            }
+        val launchPicker = remember(picker, request) { { picker.launch(request) } }
+        SideEffect {
+            pendingImageGalleryLauncher.value = launchPicker
+        }
+    }
     val filePicker =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             uri?.let { viewModel.onAction(ConversationUiAction.AttachmentSourceSelected(it.toString())) }
         }
-    val cameraUri = remember { androidx.compose.runtime.mutableStateOf<Uri?>(null) }
-    val cameraFile = remember { androidx.compose.runtime.mutableStateOf<File?>(null) }
     val cameraCapture =
         rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { captured ->
-            val uri = cameraUri.value
-            val file = cameraFile.value
-            if (captured && uri != null) {
-                viewModel.onAction(
-                    ConversationUiAction.AttachmentSourceSelected(
-                        uri = uri.toString(),
-                        temporarySourcePath = cameraFile.value?.absolutePath,
-                    ),
-                )
-            } else {
-                file?.delete()
+            viewModel.onAction(ConversationUiAction.CameraCaptureCompleted(captured))
+        }
+
+    fun launchCameraCapture() {
+        var captureFile: File? = null
+        try {
+            val directory = File(context.cacheDir, CAMERA_DIRECTORY)
+            if (!directory.mkdirs() && !directory.isDirectory) {
+                throw IOException("Camera staging directory is unavailable")
             }
-            cameraUri.value = null
-            cameraFile.value = null
+            val file = File.createTempFile(CAMERA_PREFIX, CAMERA_SUFFIX, directory)
+            captureFile = file
+            val uri =
+                FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.files",
+                    file,
+                )
+            viewModel.onAction(
+                ConversationUiAction.CameraCaptureStarted(
+                    uri = uri.toString(),
+                    temporarySourcePath = file.absolutePath,
+                ),
+            )
+            cameraCapture.launch(uri)
+        } catch (_: IOException) {
+            captureFile?.delete()
+            viewModel.onAction(ConversationUiAction.CameraCaptureCompleted(false))
+            viewModel.onAction(ConversationUiAction.AttachmentSourceFailed)
+        } catch (_: IllegalArgumentException) {
+            captureFile?.delete()
+            viewModel.onAction(ConversationUiAction.CameraCaptureCompleted(false))
+            viewModel.onAction(ConversationUiAction.AttachmentSourceFailed)
+        } catch (_: SecurityException) {
+            captureFile?.delete()
+            viewModel.onAction(ConversationUiAction.CameraCaptureCompleted(false))
+            coroutineScope.launch { snackbarHostState.showSnackbar(cameraPermissionDeniedMessage) }
+        }
+    }
+    val cameraPermission =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                launchCameraCapture()
+            } else {
+                coroutineScope.launch { snackbarHostState.showSnackbar(cameraPermissionDeniedMessage) }
+            }
         }
     val microphonePermission =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -103,9 +173,18 @@ fun ConversationRoute(
                 is ConversationUiEvent.LaunchAttachmentPicker -> {
                     when (event.option) {
                         AttachmentPickerOption.Gallery -> {
-                            galleryPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                            )
+                            if (state.value.pendingImage != null) {
+                                val launchPicker = pendingImageGalleryLauncher.value
+                                if (launchPicker == null) {
+                                    viewModel.onAction(ConversationUiAction.AttachmentSourceFailed)
+                                } else {
+                                    launchPicker()
+                                }
+                            } else {
+                                galleryPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                )
+                            }
                         }
 
                         AttachmentPickerOption.File -> {
@@ -113,25 +192,13 @@ fun ConversationRoute(
                         }
 
                         AttachmentPickerOption.Camera -> {
-                            try {
-                                val directory = File(context.cacheDir, CAMERA_DIRECTORY)
-                                if (!directory.mkdirs() && !directory.isDirectory) {
-                                    throw IOException("Camera staging directory is unavailable")
-                                }
-                                val file = File.createTempFile(CAMERA_PREFIX, CAMERA_SUFFIX, directory)
-                                val uri =
-                                    FileProvider.getUriForFile(
-                                        context,
-                                        "${context.packageName}.files",
-                                        file,
-                                    )
-                                cameraFile.value = file
-                                cameraUri.value = uri
-                                cameraCapture.launch(uri)
-                            } catch (_: IOException) {
-                                viewModel.onAction(ConversationUiAction.AttachmentSourceFailed)
-                            } catch (_: IllegalArgumentException) {
-                                viewModel.onAction(ConversationUiAction.AttachmentSourceFailed)
+                            if (
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                                PackageManager.PERMISSION_GRANTED
+                            ) {
+                                launchCameraCapture()
+                            } else {
+                                cameraPermission.launch(Manifest.permission.CAMERA)
                             }
                         }
                     }
@@ -227,6 +294,10 @@ fun ConversationRoute(
                                 R.string.conversation_attachment_failed
                             }
 
+                            ConversationSnackbar.ImageSelectionLimitReached -> {
+                                R.string.conversation_image_selection_limit
+                            }
+
                             ConversationSnackbar.VoiceMemoPermissionDenied -> {
                                 R.string.conversation_voice_memo_permission_denied
                             }
@@ -238,7 +309,10 @@ fun ConversationRoute(
     }
     Box(Modifier.fillMaxSize()) {
         ConversationScreen(state.value, viewModel::onAction)
-        ValenceSnackbarHost(snackbarHostState, Modifier.align(Alignment.BottomCenter))
+        ValenceSnackbarHost(
+            snackbarHostState,
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp),
+        )
     }
 }
 

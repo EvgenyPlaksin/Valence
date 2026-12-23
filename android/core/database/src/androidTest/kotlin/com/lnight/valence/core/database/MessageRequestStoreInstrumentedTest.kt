@@ -2,6 +2,8 @@ package com.lnight.valence.core.database
 
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.lnight.valence.core.common.Clock
+import com.lnight.valence.core.model.AttachmentReference
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactTrustState
@@ -19,6 +21,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.util.Base64
 
 class MessageRequestStoreInstrumentedTest {
     @Test
@@ -80,6 +84,34 @@ class MessageRequestStoreInstrumentedTest {
                         .first()
                         .isEmpty(),
                 )
+            } finally {
+                database.close()
+            }
+        }
+
+    @Test
+    fun acceptingRequestPersistsAttachmentsAsPendingDownloads() =
+        runBlocking {
+            val database = newDatabase()
+            val attachmentStore = newAttachmentStore(database)
+            try {
+                seedRequest(database, MessageKind.Attachment, body = null)
+                val attachment =
+                    AttachmentReference(
+                        blobId = "blob-1",
+                        key = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(44)),
+                        contentType = "application/pdf",
+                        sizeBytes = 123,
+                        fileName = "document.pdf",
+                    )
+
+                val result = store(database, attachmentStore).accept(attachmentAcceptCommit(attachment))
+                val storedAttachment = attachmentStore.getForMessage(MessageId("message-1")).single()
+
+                assertEquals(MessageRequestStoreResult.Accepted(ContactId(CONTACT_ID)), result)
+                assertEquals("blob-1", storedAttachment.reference.blobId)
+                assertEquals("application/pdf", storedAttachment.reference.contentType)
+                assertEquals(AttachmentTransferState.PENDING_DOWNLOAD, storedAttachment.transferState)
             } finally {
                 database.close()
             }
@@ -214,7 +246,11 @@ class MessageRequestStoreInstrumentedTest {
             }
         }
 
-    private suspend fun seedRequest(database: RoomValenceDatabase) {
+    private suspend fun seedRequest(
+        database: RoomValenceDatabase,
+        kind: MessageKind = MessageKind.Text,
+        body: String? = "hello",
+    ) {
         database.messageRequestDao().insert(
             MessageRequestEntity(
                 requestId = "request-1",
@@ -224,10 +260,10 @@ class MessageRequestStoreInstrumentedTest {
                 envelope = byteArrayOf(1),
                 plaintextPayload = byteArrayOf(2),
                 messageId = "message-1",
-                kind = MessageKind.Text.ordinal,
+                kind = kind.ordinal,
                 sentAtMillis = NOW_MILLIS,
                 replyToId = null,
-                body = "hello",
+                body = body,
                 displayName = "Riley",
                 deliveryKey = ByteArray(16),
                 deliveryKeyGeneration = 1,
@@ -273,12 +309,64 @@ class MessageRequestStoreInstrumentedTest {
             ).allowMainThreadQueries()
             .build()
 
-    private fun store(database: RoomValenceDatabase) =
-        MessageRequestStoreImpl(
-            database,
-            ContactEntityMapper(),
-            ConversationEntityMapper(),
-            MessageEntityMapper(),
+    private fun store(database: RoomValenceDatabase) = store(database, newAttachmentStore(database))
+
+    private fun store(
+        database: RoomValenceDatabase,
+        attachmentStore: LocalAttachmentStore,
+    ) = MessageRequestStoreImpl(
+        database,
+        ContactEntityMapper(),
+        ConversationEntityMapper(),
+        MessageEntityMapper(),
+        attachmentStore,
+        object : Clock {
+            override fun nowMillis(): Long = NOW_MILLIS
+        },
+    )
+
+    private fun newAttachmentStore(database: RoomValenceDatabase) =
+        AttachmentStoreImpl(database.attachmentDao(), File("unused-attachments"))
+
+    private fun attachmentAcceptCommit(attachment: AttachmentReference) =
+        MessageRequestAcceptCommit(
+            senderMailboxId = MailboxId(SENDER_MAILBOX_ID),
+            contact =
+                Contact(
+                    id = ContactId(CONTACT_ID),
+                    mailboxId = MailboxId(SENDER_MAILBOX_ID),
+                    displayName = "Riley",
+                    createdAtMillis = NOW_MILLIS,
+                    trustState = ContactTrustState.TOFU,
+                ),
+            contactKeys =
+                ContactKeyStorage(
+                    contactId = CONTACT_ID,
+                    identityKey = ImmutableBytes(byteArrayOf(1, 2, 3)),
+                    deliveryKey = ImmutableBytes(ByteArray(16)),
+                    safetyNumberHash = null,
+                    trustState = ContactTrustState.TOFU,
+                    acceptedDeliveryKeyGeneration = 1,
+                ),
+            conversationId = ConversationId(CONVERSATION_ID),
+            messages =
+                listOf(
+                    inboundMessage().copy(
+                        kind = MessageKind.Attachment,
+                        body = null,
+                        attachments = listOf(attachment),
+                    ),
+                ),
+            receiptCandidates =
+                listOf(
+                    DeliveryReceiptOutboxCandidate(
+                        controlId = "receipt-1",
+                        payloadBlob = ImmutableBytes(byteArrayOf(4, 5)),
+                        nextAttemptAtMillis = NOW_MILLIS + 250,
+                        expiresAtMillis = NOW_MILLIS + 30_000,
+                    ),
+                ),
+            nowMillis = NOW_MILLIS,
         )
 
     private companion object {

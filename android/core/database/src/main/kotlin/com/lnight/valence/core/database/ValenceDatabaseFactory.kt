@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteException
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.lnight.valence.core.common.Clock
 import com.lnight.valence.core.common.DispatcherProvider
 import kotlinx.coroutines.withContext
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
@@ -30,11 +31,23 @@ interface ValenceDatabaseProvider {
 
 object ValenceDatabaseFactory {
     private const val DATABASE_NAME = "valence.db"
+    private val systemClock =
+        object : Clock {
+            override fun nowMillis(): Long = System.currentTimeMillis()
+        }
 
     suspend fun open(
         context: Context,
         passphraseProvider: DatabasePassphraseProvider,
         dispatchers: DispatcherProvider,
+        databaseName: String = DATABASE_NAME,
+    ): DatabaseOpenResult = openWithClock(context, passphraseProvider, dispatchers, systemClock, databaseName)
+
+    internal suspend fun openWithClock(
+        context: Context,
+        passphraseProvider: DatabasePassphraseProvider,
+        dispatchers: DispatcherProvider,
+        clock: Clock,
         databaseName: String = DATABASE_NAME,
     ): DatabaseOpenResult =
         withContext(dispatchers.io) {
@@ -49,6 +62,7 @@ object ValenceDatabaseFactory {
                         context.applicationContext,
                         result.passphrase,
                         databaseName,
+                        clock,
                     )
                 }
             }
@@ -58,6 +72,7 @@ object ValenceDatabaseFactory {
         context: Context,
         passphraseProvider: DatabasePassphraseProvider,
         dispatchers: DispatcherProvider,
+        clock: Clock = systemClock,
     ): DatabaseOpenResult =
         withContext(dispatchers.io) {
             System.loadLibrary("sqlcipher")
@@ -67,7 +82,7 @@ object ValenceDatabaseFactory {
                 }
 
                 is DatabasePassphraseResult.Available -> {
-                    openOwned(context.applicationContext, result.passphrase, null)
+                    openOwned(context.applicationContext, result.passphrase, null, clock)
                 }
             }
         }
@@ -76,6 +91,7 @@ object ValenceDatabaseFactory {
         context: Context,
         passphrase: ByteArray,
         databaseName: String?,
+        clock: Clock,
     ): DatabaseOpenResult {
         var roomDatabase: RoomValenceDatabase? = null
         var transferred = false
@@ -116,6 +132,7 @@ object ValenceDatabaseFactory {
                             roomDatabase,
                             passphrase,
                             File(context.noBackupFilesDir, "attachments"),
+                            clock,
                         )
                     transferred = true
                     DatabaseOpenResult.Opened(database)

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.exifinterface.media.ExifInterface
 import com.lnight.valence.core.common.DispatcherProvider
+import com.lnight.valence.core.model.ImageSendMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -48,7 +49,6 @@ class ImageSanitizerTest {
                 setAttribute(ExifInterface.TAG_BODY_SERIAL_NUMBER, "device-serial")
                 saveAttributes()
             }
-
             val result =
                 sanitizer.sanitize(input.inputStream(), "../../private/camera.png", 1_700_000_000_000L)
                     as ImageSanitizationResult.Success
@@ -72,6 +72,59 @@ class ImageSanitizerTest {
             assertTrue(result.file.delete())
             assertTrue(input.delete())
             cleanedBitmap.recycle()
+        }
+
+    @Test
+    fun `standard image mode resizes while hd mode preserves dimensions and strips metadata`() =
+        runBlocking {
+            val input = File(context.cacheDir, "quality-profile-source.jpg")
+            val bitmap = Bitmap.createBitmap(2_400, 1_200, Bitmap.Config.ARGB_8888)
+            FileOutputStream(input).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 100, it) }
+            bitmap.recycle()
+            ExifInterface(input.absolutePath).apply {
+                setAttribute(ExifInterface.TAG_MAKE, "Camera make")
+                setAttribute(ExifInterface.TAG_MODEL, "Camera model")
+                setAttribute(ExifInterface.TAG_GPS_LATITUDE, "37/1,46/1,0/1")
+                setAttribute(ExifInterface.TAG_GPS_LATITUDE_REF, "N")
+                setAttribute(ExifInterface.TAG_GPS_LONGITUDE, "122/1,25/1,0/1")
+                setAttribute(ExifInterface.TAG_GPS_LONGITUDE_REF, "W")
+                saveAttributes()
+            }
+
+            val standard =
+                sanitizer.sanitize(
+                    input.inputStream(),
+                    "photo.jpg",
+                    1_700_000_000_000L,
+                    ImageSendMode.Standard,
+                ) as ImageSanitizationResult.Success
+            val highDefinition =
+                sanitizer.sanitize(
+                    input.inputStream(),
+                    "photo.jpg",
+                    1_700_000_000_000L,
+                    ImageSendMode.HighDefinition,
+                ) as ImageSanitizationResult.Success
+            val standardBitmap = BitmapFactory.decodeFile(standard.file.absolutePath)
+            val highDefinitionBitmap = BitmapFactory.decodeFile(highDefinition.file.absolutePath)
+
+            assertEquals(2_048, standardBitmap.width)
+            assertEquals(1_024, standardBitmap.height)
+            assertEquals(2_400, highDefinitionBitmap.width)
+            assertEquals(1_200, highDefinitionBitmap.height)
+            listOf(standard.file, highDefinition.file).forEach { file ->
+                val exif = ExifInterface(file.absolutePath)
+                assertNull(exif.getAttribute(ExifInterface.TAG_MAKE))
+                assertNull(exif.getAttribute(ExifInterface.TAG_MODEL))
+                assertNull(exif.getAttribute(ExifInterface.TAG_GPS_LATITUDE))
+                assertNull(exif.getAttribute(ExifInterface.TAG_GPS_LONGITUDE))
+            }
+
+            assertTrue(standard.file.delete())
+            assertTrue(highDefinition.file.delete())
+            assertTrue(input.delete())
+            standardBitmap.recycle()
+            highDefinitionBitmap.recycle()
         }
 
     @Test

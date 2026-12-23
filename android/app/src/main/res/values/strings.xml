@@ -37,4 +37,8 @@
     <string name="notification_remote_messaging_status_title">Valence · Connected privately</string>
     <string name="notification_remote_messaging_status_content">Your encrypted messages can arrive in the background</string>
     <string name="notification_remote_messaging_status_accessibility">Valence private background connection status</string>
+    <string name="notification_background_sync_channel_name">Background sync</string>
+    <string name="notification_background_sync_channel_description">Private notification while Valence checks for new messages</string>
+    <string name="notification_background_sync_title">Valence is syncing</string>
+    <string name="notification_background_sync_content">Checking for new messages securely</string>
 </resources>

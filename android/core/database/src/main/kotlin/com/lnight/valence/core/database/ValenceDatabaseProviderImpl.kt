@@ -1,6 +1,7 @@
 package com.lnight.valence.core.database
 
 import android.content.Context
+import com.lnight.valence.core.common.Clock
 import com.lnight.valence.core.common.DispatcherProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.sync.Mutex
@@ -16,6 +17,7 @@ internal class ValenceDatabaseProviderImpl
         @ApplicationContext private val context: Context,
         private val passphraseProvider: DatabasePassphraseProvider,
         private val dispatchers: DispatcherProvider,
+        private val clock: Clock,
     ) : ValenceDatabaseProvider {
         private val mutex = Mutex()
         private var database: ValenceDatabase? = null
@@ -23,7 +25,15 @@ internal class ValenceDatabaseProviderImpl
         override suspend fun open(): DatabaseOpenResult =
             mutex.withLock {
                 database?.let { return@withLock DatabaseOpenResult.Opened(it) }
-                when (val result = ValenceDatabaseFactory.open(context, passphraseProvider, dispatchers)) {
+                when (
+                    val result =
+                        ValenceDatabaseFactory.openWithClock(
+                            context,
+                            passphraseProvider,
+                            dispatchers,
+                            clock,
+                        )
+                ) {
                     is DatabaseOpenResult.Opened -> {
                         database = result.database
                         result

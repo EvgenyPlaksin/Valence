@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1.34 |
+| **Status** | Draft v1.35 |
 | **Scope** | System contracts, module boundaries, data design, concurrency model |
 | **Out of scope** | Application code, UI design, push-notification vendor integration |
 | **Audience** | Maintainers, security reviewers, contributors |
@@ -1546,3 +1546,9 @@ All dispatchers are injected through `DispatcherProvider` to keep the pipeline d
 - Defined optional attachment digest, audio duration, and normalized waveform fields in `AttachmentRef`, preserving decoding of legacy v1/v2 payloads.
 - Specified metadata stripping before encryption, including image re-encoding with orientation preserved and sanitized filenames and audio containers.
 - Defined unauthenticated blob capability access and its actual privacy boundary: the server does not receive account credentials or mailbox associations, but identical upload/download blob IDs, IP addresses, and timing remain correlatable.
+
+## Appendix CO: Temporary Sessions After Contact Deletion
+
+- Deleting an unblocked contact with a pinned, non-changed identity and an established Signal session atomically transfers the existing wrapped session into the mailbox-keyed pending-session store with the existing 30-day retention.
+- The contact, conversation, messages, and contact-owned state are still deleted. No request is created until a later profiled message is successfully decrypted and validated; accepting that request transfers the pending session through the existing flow.
+- Blocked contacts, contacts with changed identity, and contacts without an established session do not retain session state. Expired pending sessions are pruned before inbound snapshots load them.

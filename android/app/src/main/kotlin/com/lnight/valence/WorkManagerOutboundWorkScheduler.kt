@@ -29,7 +29,7 @@ internal class WorkManagerOutboundWorkScheduler
             if (delayMillis == 0L) {
                 scheduleNow()
             } else {
-                enqueue(delayMillis, SCHEDULED_WORK_NAME, ExistingWorkPolicy.REPLACE)
+                enqueue(delayMillis, SCHEDULED_WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE)
             }
         }
 

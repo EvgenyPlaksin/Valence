@@ -17,14 +17,12 @@ import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.Message
-import com.lnight.valence.core.model.MessageDirection
 import com.lnight.valence.core.model.MessageId
-import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.MessageRequestSummary
-import com.lnight.valence.core.model.MessageStatus
 import com.lnight.valence.core.model.PlaintextCodec
 import com.lnight.valence.core.model.PlaintextCodecResult
 import com.lnight.valence.core.model.PlaintextControl
+import com.lnight.valence.core.model.repository.AttachmentDownloadWorkScheduler
 import com.lnight.valence.core.model.repository.MessageRequestRepository
 import com.lnight.valence.core.model.repository.MessageRequestResult
 import com.lnight.valence.core.model.repository.OutboundDrainCoordinator
@@ -46,7 +44,9 @@ internal class MessageRequestRepositoryImpl
         private val contactIdentifiers: ContactIdentifierGenerator,
         private val idGenerator: IdGenerator,
         private val plaintextCodec: PlaintextCodec,
+        private val messageRequestMessageMapper: MessageRequestMessageMapper,
         private val quarantineReplayer: InboundQuarantineReplayer,
+        private val attachmentDownloadWorkScheduler: AttachmentDownloadWorkScheduler,
         private val outboundDrainCoordinator: OutboundDrainCoordinator,
         private val clock: Clock,
         private val dispatchers: DispatcherProvider,
@@ -88,8 +88,12 @@ internal class MessageRequestRepositoryImpl
                             selection.value
                         }
                     }
+                val returnKeyBytes = returnKey.first
                 val existing = database.contactStore.getSecurityByMailboxId(mailboxId)
-                if (existing?.blocked == true) return@withContext MessageRequestResult.PersistenceFailure
+                if (existing?.blocked == true) {
+                    returnKeyBytes.fill(0)
+                    return@withContext MessageRequestResult.PersistenceFailure
+                }
                 val contactId = existing?.contactId ?: contactIdentifiers.newContactId()
                 val conversationId = contactIdentifiers.newConversationId()
                 val existingContact = existing?.let { database.contactStore.getContact(it.contactId) }
@@ -99,32 +103,33 @@ internal class MessageRequestRepositoryImpl
                         ?: requests.asReversed().firstNotNullOfOrNull { sanitizeDisplayName(it.displayName) }
                         ?: mailboxId
                 val nowMillis = clock.nowMillis()
-                val messages =
-                    requests.map { request ->
-                        Message(
-                            id =
-                                com.lnight.valence.core.model
-                                    .MessageId(request.messageId),
-                            conversationId = conversationId,
-                            direction = MessageDirection.Inbound,
-                            status = MessageStatus.Delivered,
-                            kind =
-                                MessageKind.entries.getOrNull(request.kind)
-                                    ?: return@withContext MessageRequestResult.PersistenceFailure,
-                            body = request.body,
-                            replyToId = request.replyToId?.let(::MessageId),
-                            sentAtMillis = request.sentAtMillis,
-                            serverSeq = request.serverSeq,
-                            serverTsMillis = request.serverTsMillis,
-                            receivedAtMillis = request.receivedAtMillis,
-                            createdAtMillis = request.receivedAtMillis,
-                        )
+                val messages = mutableListOf<Message>()
+                for (request in requests) {
+                    when (
+                        val result =
+                            withContext(dispatchers.default) {
+                                messageRequestMessageMapper.toDomain(request, conversationId)
+                            }
+                    ) {
+                        is PlaintextCodecResult.Failure -> {
+                            returnKeyBytes.fill(0)
+                            return@withContext MessageRequestResult.PersistenceFailure
+                        }
+
+                        is PlaintextCodecResult.Success -> {
+                            messages += result.value
+                        }
                     }
-                val receiptCandidates =
-                    requests.map { request ->
-                        createReceiptCandidate(request.messageId, nowMillis)
-                            ?: return@withContext MessageRequestResult.PersistenceFailure
+                }
+                val receiptCandidates = mutableListOf<DeliveryReceiptOutboxCandidate>()
+                for (request in requests) {
+                    val candidate = createReceiptCandidate(request.messageId, nowMillis)
+                    if (candidate == null) {
+                        returnKeyBytes.fill(0)
+                        return@withContext MessageRequestResult.PersistenceFailure
                     }
+                    receiptCandidates += candidate
+                }
                 val contact =
                     Contact(
                         id = contactId,
@@ -133,7 +138,6 @@ internal class MessageRequestRepositoryImpl
                         createdAtMillis = existingContact?.createdAtMillis ?: nowMillis,
                         trustState = ContactTrustState.TOFU,
                     )
-                val returnKeyBytes = returnKey.first
                 val result =
                     try {
                         database.messageRequestStore.accept(
@@ -160,6 +164,9 @@ internal class MessageRequestRepositoryImpl
                     }
                 when (result) {
                     is MessageRequestStoreResult.Accepted -> {
+                        if (messages.any { it.attachments.isNotEmpty() }) {
+                            attachmentDownloadWorkScheduler.scheduleNow()
+                        }
                         quarantineReplayer.replayForMailbox(mailboxId)
                         outboundDrainCoordinator.drainDue()
                         MessageRequestResult.Accepted(result.contactId)

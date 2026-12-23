@@ -7,6 +7,8 @@ import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageRequestSummary
 import kotlinx.coroutines.flow.Flow
 
+internal const val MESSAGE_REQUEST_RETENTION_MILLIS = 30L * 24 * 60 * 60 * 1000
+
 data class PendingSenderSessionStorage(
     val senderMailboxId: String,
     val verifiedIdentityKey: ImmutableBytes,

@@ -146,11 +146,17 @@ internal class SignalStateOperationFactoryImpl
                 identity == null ||
                     (identity.keyStoreAlias == MASTER_WRAPPING_KEY && storeIdentity(store, identity))
             keyStore.getRegistrationId()?.let(store::putRegistrationId)
+            val contactsByMailboxId = contacts.associateBy { it.mailboxId }
+            val contactsById = contacts.associateBy { it.contactId }
+            val activeSessionMailboxIds =
+                sessions.mapNotNull { session -> contactsById[session.contactId]?.mailboxId }.toSet()
+            val pendingWithoutActiveSession =
+                pendingSessions.filterNot { it.senderMailboxId in activeSessionMailboxIds }
             val stateLoaded =
                 identityLoaded &&
                     loadPreKeys(keyStore, store) &&
                     loadContactSessions(contacts, sessions, store) &&
-                    loadPendingSessions(pendingSessions, store)
+                    loadPendingSessions(pendingWithoutActiveSession, contactsByMailboxId, store)
             return if (!stateLoaded) {
                 store.clear()
                 SignalStateOperationResult.Failed(SignalStateOperationFailure.KeyMaterialUnavailable)
@@ -166,10 +172,10 @@ internal class SignalStateOperationFactoryImpl
                         dispatchers = dispatchers,
                         sessionRevisions = sessions.associate { it.contactId to it.sessionRevision },
                         pendingSessionRevisions =
-                            pendingSessions.associate {
+                            pendingWithoutActiveSession.associate {
                                 it.senderMailboxId to it.expectedSessionRevision
                             },
-                        contactsByMailboxId = contacts.associateBy { it.mailboxId },
+                        contactsByMailboxId = contactsByMailboxId,
                         mailboxUuidMapper = mailboxUuidMapper,
                     ),
                 )
@@ -217,22 +223,31 @@ internal class SignalStateOperationFactoryImpl
 
         private fun loadPendingSessions(
             sessions: List<PendingSenderSessionStorage>,
+            contactsByMailboxId: Map<String, ContactSecurityStorage>,
             store: LazySignalStateStore,
-        ): Boolean = sessions.all { session -> loadPendingSession(session, store) }
+        ): Boolean =
+            sessions.all { session ->
+                loadPendingSession(session, contactsByMailboxId[session.senderMailboxId], store)
+            }
 
         private fun loadPendingSession(
             session: PendingSenderSessionStorage,
+            contact: ContactSecurityStorage?,
             store: LazySignalStateStore,
         ): Boolean {
             val mailboxId = MailboxId(session.senderMailboxId)
             val address = mailboxUuidMapper.toUuid(mailboxId)?.toString()
             val identityFailed =
-                address?.let {
+                if (address == null) {
+                    true
+                } else if (contact?.identityKey != null) {
+                    false
+                } else {
                     store.saveRemoteIdentity(
-                        it,
+                        address,
                         CryptoBytes(session.verifiedIdentityKey.copyBytes()),
                     )
-                } ?: true
+                }
             if (address != null && !identityFailed) {
                 store.addSession(address, session.recordBlob, session.recordIv)
             }

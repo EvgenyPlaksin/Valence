@@ -8,7 +8,11 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.lnight.valence.core.common.Clock
 import com.lnight.valence.core.common.DispatcherProvider
+import com.lnight.valence.core.model.AttachmentLocalState
+import com.lnight.valence.core.model.AttachmentReference
+import com.lnight.valence.core.model.AttachmentState
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactTrustState
@@ -64,6 +68,12 @@ class ValenceDatabaseInstrumentedTest {
     ) : DatabasePassphraseProvider {
         override suspend fun takePassphrase(): DatabasePassphraseResult =
             DatabasePassphraseResult.Available(key.copyOf())
+    }
+
+    private class MutableClock(
+        var currentMillis: Long,
+    ) : Clock {
+        override fun nowMillis(): Long = currentMillis
     }
 
     @Test
@@ -1044,8 +1054,11 @@ class ValenceDatabaseInstrumentedTest {
         allowSettledReplay = allowSettledReplay,
     )
 
-    private suspend fun openInMemory(provider: DatabasePassphraseProvider): ValenceDatabase =
-        when (val result = ValenceDatabaseFactory.openInMemory(context, provider, dispatchers)) {
+    private suspend fun openInMemory(
+        provider: DatabasePassphraseProvider,
+        clock: Clock = MutableClock(1_000L),
+    ): ValenceDatabase =
+        when (val result = ValenceDatabaseFactory.openInMemory(context, provider, dispatchers, clock)) {
             is DatabaseOpenResult.Opened -> result.database
 
             is DatabaseOpenResult.OpenFailed,
@@ -1064,6 +1077,57 @@ class ValenceDatabaseInstrumentedTest {
             DatabaseOpenResult.PassphraseUnavailable,
             -> throw AssertionError(result)
         }
+
+    private suspend fun establishContactSession(
+        database: ValenceDatabase,
+        contactIdValue: String,
+        mailboxIdValue: String,
+        displayName: String,
+    ) {
+        val contactId = ContactId(contactIdValue)
+        val identityKey = ImmutableBytes(byteArrayOf(3, 4, 5))
+        database.contactStore.putContact(
+            Contact(
+                id = contactId,
+                mailboxId = MailboxId(mailboxIdValue),
+                displayName = displayName,
+                createdAtMillis = 1_000L,
+                trustState = ContactTrustState.TOFU,
+            ),
+            ContactKeyStorage(
+                contactId = contactIdValue,
+                identityKey = identityKey,
+                deliveryKey = ImmutableBytes(ByteArray(16)),
+                safetyNumberHash = null,
+                trustState = ContactTrustState.TOFU,
+            ),
+        )
+        assertEquals(
+            ContactSessionCommitResult.Committed,
+            database.contactStore.commitSessionSetup(
+                contactId = contactId,
+                session =
+                    SignalSessionStorage(
+                        contactId,
+                        ImmutableBytes(byteArrayOf(11)),
+                        ImmutableBytes(byteArrayOf(12)),
+                        1,
+                        2_000L,
+                    ),
+                identityKey = identityKey,
+                conversation =
+                    Conversation(
+                        id = ConversationId("conversation-$contactIdValue"),
+                        contactId = contactId,
+                        lastMessageId = null,
+                        lastMessageAtMillis = null,
+                        unreadCount = 0,
+                        pinned = false,
+                        mutedUntilMillis = null,
+                    ),
+            ),
+        )
+    }
 
     private suspend fun setupInboundPreKeys(db: ValenceDatabase) {
         db.keyStore.putOneTimePreKeys(
@@ -1262,6 +1326,58 @@ class ValenceDatabaseInstrumentedTest {
                 val due = db.outboxStore.dueItems(1000L).single()
                 assertNull(due.envelope)
                 assertEquals(OutboxState.Ready, due.outbox.state)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun dueOutboxItemsRetainPersistedAttachmentReferencesAndLocalState() =
+        runBlocking {
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)))
+            try {
+                setupContactAndConversation(db)
+                val reference =
+                    AttachmentReference(
+                        blobId = "blob-outbound",
+                        key = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(44)),
+                        contentType = "image/jpeg",
+                        sizeBytes = 42L,
+                        fileName = "photo.jpg",
+                    )
+                val localAttachment =
+                    AttachmentLocalState(
+                        blobId = reference.blobId,
+                        state = AttachmentState.UPLOADED,
+                        localPath = "/attachments/photo.jpg",
+                    )
+                val message =
+                    Message(
+                        id = MessageId("attachment-outbox-message"),
+                        conversationId = ConversationId("conv1"),
+                        direction = MessageDirection.Outbound,
+                        status = MessageStatus.Pending,
+                        kind = MessageKind.Attachment,
+                        body = null,
+                        replyToId = null,
+                        sentAtMillis = 1000L,
+                        serverSeq = null,
+                        serverTsMillis = null,
+                        receivedAtMillis = null,
+                        createdAtMillis = 1000L,
+                        attachments = listOf(reference),
+                        localAttachments = listOf(localAttachment),
+                    )
+                db.messageStore.enqueue(ContactId("c1"), message)
+
+                val queued =
+                    db.outboxStore
+                        .dueItems(1000L)
+                        .single()
+                        .message
+
+                assertEquals(listOf(reference), queued.attachments)
+                assertEquals(listOf(localAttachment), queued.localAttachments)
             } finally {
                 db.close()
             }
@@ -1701,12 +1817,177 @@ class ValenceDatabaseInstrumentedTest {
                     ),
                 )
 
-                val roomDb = (db as ValenceDatabaseImpl).roomDatabase
-                val deleted = roomDb.contactDao().deleteContact("c1")
-                assertEquals(1, deleted)
+                assertEquals(ContactStoreMutationResult.Updated, db.contactStore.deleteContact(ContactId("c1")))
 
                 assertNull(db.conversationStore.observeConversation(ConversationId("conv1")).first())
                 assertNull(db.messageStore.getMessage(MessageId("m1")))
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun deletingContactRetainsEstablishedSessionForValidatedRequestUntilExpiry() =
+        runBlocking {
+            val clock = MutableClock(5_000L)
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)), clock)
+            val contactId = ContactId("deleted-contact")
+            val mailboxId = "mbx_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+            val identityKey = ImmutableBytes(byteArrayOf(3, 4, 5))
+            try {
+                val contact =
+                    Contact(
+                        id = contactId,
+                        mailboxId = MailboxId(mailboxId),
+                        displayName = "Alice",
+                        createdAtMillis = 1_000L,
+                        trustState = ContactTrustState.TOFU,
+                    )
+                db.contactStore.putContact(
+                    contact,
+                    ContactKeyStorage(
+                        contactId = contactId.value,
+                        identityKey = identityKey,
+                        deliveryKey = ImmutableBytes(ByteArray(16)),
+                        safetyNumberHash = null,
+                        trustState = ContactTrustState.TOFU,
+                    ),
+                )
+                assertEquals(
+                    ContactSessionCommitResult.Committed,
+                    db.contactStore.commitSessionSetup(
+                        contactId = contactId,
+                        session =
+                            SignalSessionStorage(
+                                contactId,
+                                ImmutableBytes(byteArrayOf(11, 12)),
+                                ImmutableBytes(byteArrayOf(13)),
+                                1,
+                                2_000L,
+                            ),
+                        identityKey = identityKey,
+                        conversation =
+                            Conversation(
+                                id = ConversationId("deleted-conversation"),
+                                contactId = contactId,
+                                lastMessageId = null,
+                                lastMessageAtMillis = null,
+                                unreadCount = 0,
+                                pinned = false,
+                                mutedUntilMillis = null,
+                            ),
+                    ),
+                )
+                db.sessionStore.putSession(
+                    SignalSessionStorage(
+                        contactId,
+                        ImmutableBytes(byteArrayOf(11, 12)),
+                        ImmutableBytes(byteArrayOf(13)),
+                        1,
+                        2_000L,
+                        sessionRevision = 7,
+                    ),
+                )
+
+                assertEquals(ContactStoreMutationResult.Updated, db.contactStore.deleteContact(contactId))
+                assertNull(db.contactStore.getSecurityByMailboxId(mailboxId))
+                assertNull(db.sessionStore.getSession(contactId))
+                assertNull(db.conversationStore.observeConversation(ConversationId("deleted-conversation")).first())
+
+                val pending = db.messageRequestStore.pendingSessions().single()
+                assertEquals(mailboxId, pending.senderMailboxId)
+                assertEquals(identityKey, pending.verifiedIdentityKey)
+                assertEquals(ImmutableBytes(byteArrayOf(11, 12)), pending.recordBlob)
+                assertEquals(ImmutableBytes(byteArrayOf(13)), pending.recordIv)
+                assertEquals(7L, pending.expectedSessionRevision)
+                assertEquals(clock.currentMillis + MESSAGE_REQUEST_RETENTION_MILLIS, pending.expiresAtMillis)
+
+                val request =
+                    MessageRequestStorage(
+                        requestId = "request-after-delete",
+                        senderMailboxId = mailboxId,
+                        serverSeq = 1L,
+                        serverTsMillis = clock.currentMillis,
+                        envelope = ImmutableBytes(byteArrayOf(21)),
+                        plaintextPayload = ImmutableBytes(byteArrayOf(22)),
+                        messageId = "message-after-delete",
+                        kind = MessageKind.Text.ordinal,
+                        sentAtMillis = clock.currentMillis,
+                        replyToId = null,
+                        body = "New message",
+                        displayName = "Alice",
+                        deliveryKey = ImmutableBytes(ByteArray(16)),
+                        deliveryKeyGeneration = 1L,
+                        receivedAtMillis = clock.currentMillis,
+                        expiresAtMillis = clock.currentMillis + MESSAGE_REQUEST_RETENTION_MILLIS,
+                    )
+                val inbound =
+                    db.inboundStore.commitPendingSenderInbound(
+                        PendingSenderInboundCommit(
+                            serverSeq = 1L,
+                            serverTsMillis = clock.currentMillis,
+                            senderMailboxId = mailboxId,
+                            session =
+                                pending.copy(
+                                    recordBlob = ImmutableBytes(byteArrayOf(31, 32)),
+                                    updatedAtMillis = clock.currentMillis,
+                                ),
+                            request = request,
+                            consumedOneTimePreKeyId = null,
+                            consumedOneTimeKyberPreKeyId = null,
+                            disposition = InboundDisposition.MessageRequest,
+                            committedAtMillis = clock.currentMillis,
+                        ),
+                    )
+
+                assertEquals(PendingSenderInboundResult.Committed(1L), inbound)
+                val summary =
+                    db.messageRequestStore
+                        .observeRequests()
+                        .first()
+                        .single()
+                assertEquals(mailboxId, summary.senderMailboxId.value)
+                assertEquals("Alice", summary.displayName)
+                assertEquals("New message", summary.preview)
+
+                clock.currentMillis = pending.expiresAtMillis
+                assertTrue(db.messageRequestStore.pendingSessions().isEmpty())
+                assertNull(db.messageRequestStore.pendingSession(mailboxId))
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun deletingBlockedOrChangedContactDoesNotRetainSession() =
+        runBlocking {
+            val db = openInMemory(ConstantPassphrase(byteArrayOf(1, 2, 3)), MutableClock(5_000L))
+            try {
+                establishContactSession(db, "blocked-contact", "mbx_blocked", "Blocked")
+                establishContactSession(db, "changed-contact", "mbx_changed", "Changed")
+                assertEquals(
+                    ContactStoreMutationResult.Updated,
+                    db.contactStore.setBlocked(ContactId("blocked-contact"), true),
+                )
+                assertEquals(
+                    ContactIdentityUpdateResult.Recorded,
+                    db.contactStore.recordPendingIdentity(
+                        ContactId("changed-contact"),
+                        ImmutableBytes(byteArrayOf(99)),
+                    ),
+                )
+
+                assertEquals(
+                    ContactStoreMutationResult.Updated,
+                    db.contactStore.deleteContact(ContactId("blocked-contact")),
+                )
+                assertEquals(
+                    ContactStoreMutationResult.Updated,
+                    db.contactStore.deleteContact(ContactId("changed-contact")),
+                )
+
+                assertTrue(db.messageRequestStore.pendingSessions().isEmpty())
             } finally {
                 db.close()
             }

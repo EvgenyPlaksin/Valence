@@ -1,6 +1,7 @@
 package com.lnight.valence.core.database
 
 import androidx.room.withTransaction
+import com.lnight.valence.core.common.Clock
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.Conversation
@@ -19,6 +20,8 @@ internal class MessageRequestStoreImpl(
     private val contactMapper: ContactEntityMapper,
     private val conversationMapper: ConversationEntityMapper,
     private val messageMapper: MessageEntityMapper,
+    private val attachmentStore: LocalAttachmentStore,
+    private val clock: Clock,
 ) : LocalMessageRequestStore {
     override fun observeRequests(): Flow<List<MessageRequestSummary>> =
         combine(
@@ -65,13 +68,21 @@ internal class MessageRequestStoreImpl(
         }
 
     override suspend fun pendingSessions(): List<PendingSenderSessionStorage> =
-        database.pendingSenderSessionDao().getAll().map { it.toStorage() }
+        database.withTransaction {
+            val sessionDao = database.pendingSenderSessionDao()
+            sessionDao.pruneExpired(clock.nowMillis())
+            sessionDao.getAll().map { it.toStorage() }
+        }
 
     override suspend fun requestsForMailbox(mailboxId: String): List<MessageRequestStorage> =
         database.messageRequestDao().getForMailbox(mailboxId).map { it.toStorage() }
 
     override suspend fun pendingSession(mailboxId: String): PendingSenderSessionStorage? =
-        database.pendingSenderSessionDao().get(mailboxId)?.toStorage()
+        database.withTransaction {
+            val sessionDao = database.pendingSenderSessionDao()
+            sessionDao.pruneExpired(clock.nowMillis())
+            sessionDao.get(mailboxId)?.toStorage()
+        }
 
     @Suppress("CyclomaticComplexMethod", "LongMethod", "ComplexCondition")
     override suspend fun accept(commit: MessageRequestAcceptCommit): MessageRequestStoreResult =
@@ -249,6 +260,12 @@ internal class MessageRequestStoreImpl(
                 check(database.messageDao().insertMessage(messageMapper.toEntity(localMessage)) != -1L) {
                     "Accepted message insertion failed"
                 }
+                attachmentStore.insertForMessage(
+                    localMessage.id,
+                    localMessage.attachments,
+                    AttachmentTransferState.PENDING_DOWNLOAD,
+                    localMessage.localAttachments,
+                )
                 check(
                     conversationDao.updateSummary(
                         conversationId = localConversation.conversationId,

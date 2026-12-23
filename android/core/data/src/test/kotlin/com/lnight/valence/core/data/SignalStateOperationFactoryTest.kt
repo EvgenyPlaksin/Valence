@@ -32,6 +32,7 @@ import com.lnight.valence.core.database.LocalPreferencesStore
 import com.lnight.valence.core.database.LocalSessionStore
 import com.lnight.valence.core.database.MessageMutationResult
 import com.lnight.valence.core.database.OneTimePreKeyStorage
+import com.lnight.valence.core.database.PendingSenderSessionStorage
 import com.lnight.valence.core.database.RegistrationKeySetStorage
 import com.lnight.valence.core.database.SenderCertificateStorage
 import com.lnight.valence.core.database.SignalSessionStorage
@@ -150,6 +151,38 @@ class SignalStateOperationFactoryTest {
                 operation.recordPendingIdentity(second.contactId, CryptoBytes(byteArrayOf(9))),
             )
             assertEquals(second.contactId, database.contactStore.recordedIdentityContactId)
+        }
+
+    @Test
+    fun `active contact session is not overwritten by stale pending sender session`() =
+        runBlocking {
+            val activeContact = contact()
+            val pending =
+                PendingSenderSessionStorage(
+                    senderMailboxId = activeContact.mailboxId,
+                    verifiedIdentityKey = ImmutableBytes(byteArrayOf(99)),
+                    recordBlob = ImmutableBytes(byteArrayOf(88)),
+                    recordIv = ImmutableBytes(byteArrayOf(1)),
+                    recordVersion = 1,
+                    expectedSessionRevision = 0L,
+                    updatedAtMillis = 1L,
+                    expiresAtMillis = 100L,
+                )
+            val database =
+                FakeDatabase(
+                    contacts = listOf(activeContact),
+                    sessions = listOf(storedSession(activeContact.contactId, byteArrayOf(11))),
+                    pendingSessions = listOf(pending),
+                )
+
+            val opened = factory(database).openInboundSnapshot()
+            val operation = (opened as SignalStateOperationResult.Opened).operation
+
+            assertEquals(CryptoBytes(byteArrayOf(11)), operation.stateStore.getSession(mailboxUuid))
+            assertEquals(
+                CryptoBytes(byteArrayOf(1)),
+                operation.stateStore.getRemoteIdentity(mailboxUuid),
+            )
         }
 
     @Test
@@ -281,6 +314,7 @@ class SignalStateOperationFactoryTest {
         contacts: List<ContactSecurityStorage> = listOfNotNull(contact),
         sessions: List<SignalSessionStorage> = emptyList(),
         oneTimePreKeys: List<OneTimePreKeyStorage> = emptyList(),
+        pendingSessions: List<PendingSenderSessionStorage> = emptyList(),
     ) : ValenceDatabase {
         override val keyStore = FakeKeyStore(oneTimePreKeys)
         override val sessionStore = FakeSessionStore(sessions)
@@ -289,7 +323,10 @@ class SignalStateOperationFactoryTest {
         override val attachmentStore = EmptyLocalAttachmentStore
         override val inboundStore = NoOpInboundStore
         override val notificationStore = NoOpNotificationStore
-        override val messageRequestStore = NoOpMessageRequestStore
+        override val messageRequestStore =
+            object : com.lnight.valence.core.database.LocalMessageRequestStore by NoOpMessageRequestStore {
+                override suspend fun pendingSessions(): List<PendingSenderSessionStorage> = pendingSessions
+            }
         override val conversationStore: LocalConversationStore =
             object : LocalConversationStore {
                 override fun observeConversations(): Flow<List<Conversation>> = emptyFlow()

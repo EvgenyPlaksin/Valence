@@ -67,7 +67,8 @@
     <string name="message_requests_detail_info">They won\'t know you\'ve seen this until you accept. Declining deletes the request from this device, and they aren\'t notified.</string>
     <string name="message_requests_no_preview">No message preview is available</string>
     <string name="message_requests_empty_message">Empty message</string>
-    <string name="message_requests_attachment_preview">Attachment</string>
+    <string name="message_requests_attachment_preview">Encrypted attachment</string>
+    <string name="message_requests_attachment_access_notice">Accept this request to access it</string>
     <string name="message_requests_system_preview">Security update</string>
     <string name="message_requests_message_count">%1$d messages</string>
     <string name="message_requests_contains_link">Contains a link</string>
@@ -168,6 +169,7 @@
     <string name="add_contact_update">Update Contact</string>
     <string name="add_contact_adding">Adding contact</string>
     <string name="add_contact_import_failed">Contact could not be saved. Try again.</string>
+    <string name="add_contact_request_accept_failed">Contact added, but the pending message request could not be accepted. Return to Message Requests and try again.</string>
     <string name="add_contact_confirmation_added">Contact added</string>
     <string name="add_contact_confirmation_updated">Contact updated</string>
     <string name="add_contact_start_chat_description">Start a conversation with this contact</string>

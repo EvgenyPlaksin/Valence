@@ -2,9 +2,11 @@ package com.lnight.valence.navigation
 
 import android.app.Application
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -19,6 +21,7 @@ import com.lnight.valence.core.model.ConversationSummary
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.uitheme.ValenceTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -97,6 +100,13 @@ class HomeBottomNavigationSnapshotTest {
         assertEquals(2, unreadCount)
         composeRule.onNodeWithText("2", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("7", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun homeNavigationIsHiddenForMessageRequestScreens() {
+        assertFalse(shouldShowHomeBottomNavigation(AppRoutes.CHAT_LIST, messageRequestsVisible = true))
+        assertTrue(shouldShowHomeBottomNavigation(AppRoutes.CHAT_LIST, messageRequestsVisible = false))
+        assertTrue(shouldShowHomeBottomNavigation(AppRoutes.CONTACTS, messageRequestsVisible = true))
     }
 
     @Test
@@ -240,6 +250,28 @@ class HomeBottomNavigationSnapshotTest {
         composeRule.mainClock.advanceTimeBy(1_000L)
         composeRule.onNodeWithText("Scan Invite QR").assertIsDisplayed()
         composeRule.onNodeWithText("Paste Invite Link").assertIsDisplayed()
+    }
+
+    @Test
+    fun hidesAddContactFabWhenDetailsAreVisible() {
+        composeRule.setContent {
+            ValenceTheme(darkTheme = false, dynamicColor = false) {
+                HomeBottomNavigation(
+                    selectedChats = true,
+                    unreadCount = 0,
+                    expanded = false,
+                    fabVisible = false,
+                    onChats = {},
+                    onContacts = {},
+                    onToggleFab = {},
+                    onScan = {},
+                    onPaste = {},
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithTag("home-add-contact-fab").assertCountEquals(0)
+        composeRule.onNodeWithTag("home-bottom-navigation").assertIsDisplayed()
     }
 
     private fun captureNavigation(
