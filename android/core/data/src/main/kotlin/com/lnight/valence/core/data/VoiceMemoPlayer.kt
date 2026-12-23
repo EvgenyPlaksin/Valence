@@ -2,7 +2,6 @@ package com.lnight.valence.core.data
 
 import android.media.MediaPlayer
 import android.media.PlaybackParams
-import android.os.Build
 import com.lnight.valence.core.common.DispatcherProvider
 import com.lnight.valence.core.model.VoiceMemoPlayerState
 import kotlinx.coroutines.CoroutineScope
@@ -75,10 +74,10 @@ class VoiceMemoPlayer
                             }
                             true
                         }
+                        createdPlayer.playbackParams = PlaybackParams().setSpeed(SPEEDS[speedIndex])
                         createdPlayer.start()
                         player = createdPlayer
                         currentFilePath = file.absolutePath
-                        speedIndex = 0
                         mutableState.value =
                             VoiceMemoPlayerState(
                                 isPlaying = true,
@@ -133,22 +132,16 @@ class VoiceMemoPlayer
         suspend fun cycleSpeed(): Result<Float> =
             withContext(dispatchers.io) {
                 lock.withLock {
-                    val activePlayer =
-                        player ?: return@withContext Result.failure(IllegalStateException("No voice memo is loaded"))
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-                        return@withContext Result.failure(
-                            UnsupportedOperationException("Playback speed controls require API 23 or newer"),
-                        )
-                    }
-                    speedIndex = (speedIndex + 1) % SPEEDS.size
-                    val speed = SPEEDS[speedIndex]
+                    val nextSpeedIndex = (speedIndex + 1) % SPEEDS.size
+                    val speed = SPEEDS[nextSpeedIndex]
                     try {
-                        activePlayer.playbackParams = PlaybackParams().setSpeed(speed)
+                        player?.playbackParams = PlaybackParams().setSpeed(speed)
                     } catch (failure: IllegalArgumentException) {
                         return@withContext Result.failure(failure)
                     } catch (failure: IllegalStateException) {
                         return@withContext Result.failure(failure)
                     }
+                    speedIndex = nextSpeedIndex
                     mutableState.value = mutableState.value.copy(playbackSpeed = speed)
                     Result.success(speed)
                 }
@@ -196,8 +189,7 @@ class VoiceMemoPlayer
             player?.release()
             player = null
             currentFilePath = null
-            speedIndex = 0
-            mutableState.value = VoiceMemoPlayerState()
+            mutableState.value = VoiceMemoPlayerState(playbackSpeed = SPEEDS[speedIndex])
         }
 
         private companion object {

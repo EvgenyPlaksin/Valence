@@ -1,5 +1,6 @@
 package com.lnight.valence.core.data
 
+import android.util.Log
 import com.lnight.valence.core.common.Clock
 import com.lnight.valence.core.common.DispatcherProvider
 import com.lnight.valence.core.crypto.CryptoBytes
@@ -176,65 +177,91 @@ internal class AuthRepositoryImpl
                 }
             }
 
-        @Suppress("CyclomaticComplexMethod")
         override suspend fun refreshSenderCertificate(): AuthOperationResult =
             withContext(dispatchers.default) {
-                val database = openDatabase() ?: return@withContext AuthOperationResult.LocalStateUnavailable
+                val database =
+                    openDatabase() ?: run {
+                        Log.e(CERTIFICATE_LOG_TAG, "Certificate refresh failed (local database unavailable)")
+                        return@withContext AuthOperationResult.LocalStateUnavailable
+                    }
                 val existing = database.keyStore.getSenderCertificate()
                 if (
                     existing != null &&
                     existing.expiresAtMillis - clock.nowMillis() >= CERTIFICATE_REFRESH_WINDOW_MS
                 ) {
+                    Log.d(CERTIFICATE_LOG_TAG, "Certificate refresh skipped (cached certificate remains valid)")
                     return@withContext AuthOperationResult.Completed
                 }
-                when (val result = senderCertificateApi.get().fetch()) {
-                    is NetworkResult.Success -> {
-                        val account = database.keyStore.getAccountState()
-                        val identity = database.keyStore.getIdentityKey()
-                        if (account?.mailboxId == null || identity == null) {
-                            return@withContext AuthOperationResult.LocalStateUnavailable
-                        }
-                        when (
-                            val validation =
-                                certificateValidator.validate(result.value.certificate, clock.nowMillis())
-                        ) {
-                            is Failure -> {
-                                AuthOperationResult.InvalidServerResponse
-                            }
+                fetchAndPersistSenderCertificate(database)
+            }
 
-                            is Success -> {
-                                val matchesAccount =
-                                    validation.value.mailboxId.value == account.mailboxId &&
-                                        validation.value.identityKey == CryptoBytes(identity.publicKey.copyBytes()) &&
-                                        validation.value.expiresAtMillis == result.value.expiresAtMillis
-                                if (!matchesAccount) {
-                                    AuthOperationResult.InvalidServerResponse
-                                } else {
-                                    database.keyStore.putSenderCertificate(
-                                        com.lnight.valence.core.database.SenderCertificateStorage(
-                                            ImmutableBytes(result.value.certificate),
-                                            result.value.expiresAtMillis,
-                                        ),
-                                    )
-                                    AuthOperationResult.Completed
-                                }
-                            }
-                        }
-                    }
+        private suspend fun fetchAndPersistSenderCertificate(database: ValenceDatabase): AuthOperationResult =
+            when (val result = senderCertificateApi.get().fetch()) {
+                is NetworkResult.Success -> {
+                    validateAndPersistSenderCertificate(
+                        database,
+                        result.value.certificate,
+                        result.value.expiresAtMillis,
+                    )
+                }
 
-                    is NetworkResult.HttpFailure -> {
-                        result.asAuthFailure()
-                    }
+                is NetworkResult.HttpFailure -> {
+                    Log.w(CERTIFICATE_LOG_TAG, "Certificate endpoint returned HTTP ${result.statusCode}")
+                    result.asAuthFailure()
+                }
 
-                    NetworkResult.InvalidResponse -> {
+                NetworkResult.InvalidResponse -> {
+                    Log.e(CERTIFICATE_LOG_TAG, "Certificate endpoint returned an invalid response")
+                    AuthOperationResult.InvalidServerResponse
+                }
+
+                NetworkResult.TransportFailure -> {
+                    Log.w(CERTIFICATE_LOG_TAG, "Certificate request failed (transport)")
+                    AuthOperationResult.NetworkFailure
+                }
+            }
+
+        private suspend fun validateAndPersistSenderCertificate(
+            database: ValenceDatabase,
+            certificate: ByteArray,
+            expiresAtMillis: Long,
+        ): AuthOperationResult {
+            val account = database.keyStore.getAccountState()
+            val identity = database.keyStore.getIdentityKey()
+            if (account?.mailboxId == null || identity == null) {
+                Log.e(CERTIFICATE_LOG_TAG, "Certificate refresh failed (local account material unavailable)")
+                return AuthOperationResult.LocalStateUnavailable
+            }
+            return when (val validation = certificateValidator.validate(certificate, clock.nowMillis())) {
+                is Failure -> {
+                    Log.e(
+                        CERTIFICATE_LOG_TAG,
+                        "Certificate rejected by pinned-root validation (${validation.reason})",
+                    )
+                    AuthOperationResult.InvalidServerResponse
+                }
+
+                is Success -> {
+                    val matchesAccount =
+                        validation.value.mailboxId.value == account.mailboxId &&
+                            validation.value.identityKey == CryptoBytes(identity.publicKey.copyBytes()) &&
+                            validation.value.expiresAtMillis == expiresAtMillis
+                    if (!matchesAccount) {
+                        Log.e(CERTIFICATE_LOG_TAG, "Certificate rejected (account binding mismatch)")
                         AuthOperationResult.InvalidServerResponse
-                    }
-
-                    NetworkResult.TransportFailure -> {
-                        AuthOperationResult.NetworkFailure
+                    } else {
+                        database.keyStore.putSenderCertificate(
+                            com.lnight.valence.core.database.SenderCertificateStorage(
+                                ImmutableBytes(certificate),
+                                expiresAtMillis,
+                            ),
+                        )
+                        Log.i(CERTIFICATE_LOG_TAG, "Validated sender certificate persisted")
+                        AuthOperationResult.Completed
                     }
                 }
             }
+        }
 
         override suspend fun maintainPreKeys(): AuthOperationResult =
             withContext(dispatchers.default) {
@@ -1079,6 +1106,7 @@ internal class AuthRepositoryImpl
         }
 
         private companion object {
+            const val CERTIFICATE_LOG_TAG = "AuthCertificate"
             const val INITIAL_PREKEY_COUNT = 100
             const val MAX_PREKEY_BATCH = 100
             const val MAX_PREKEY_UPLOAD_ATTEMPTS = 3

@@ -1,14 +1,22 @@
 package com.lnight.valence.features.conversation.impl.ui
 
 import android.graphics.Bitmap
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -17,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.RoborazziRule
@@ -27,17 +36,22 @@ import com.lnight.valence.core.model.AttachmentState
 import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactTrustState
+import com.lnight.valence.core.model.ImageSendMode
 import com.lnight.valence.core.model.MailboxId
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageDirection
 import com.lnight.valence.core.model.MessageId
 import com.lnight.valence.core.model.MessageKind
 import com.lnight.valence.core.model.MessageStatus
+import com.lnight.valence.core.model.StagedAttachment
 import com.lnight.valence.core.model.VoiceMemoPlayerState
 import com.lnight.valence.core.model.VoiceMemoRecordingState
 import com.lnight.valence.core.uitheme.ValenceTheme
+import com.lnight.valence.features.conversation.impl.presentation.AttachmentPickerOption
+import com.lnight.valence.features.conversation.impl.presentation.ConversationError
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiAction
 import com.lnight.valence.features.conversation.impl.presentation.ConversationUiState
+import com.lnight.valence.features.conversation.impl.presentation.PendingImageSend
 import com.lnight.valence.features.conversation.impl.presentation.SafetyNumberCameraPermission
 import com.lnight.valence.features.conversation.impl.presentation.SafetyNumberScanState
 import com.lnight.valence.features.conversation.impl.presentation.SafetyNumberTab
@@ -160,6 +174,509 @@ class ConversationVisualSnapshotTest {
     }
 
     @Test
+    fun multiImageCollagesRenderEachLayoutWithAndWithoutCaptionInBothThemes() {
+        val snapshots =
+            buildList {
+                listOf(2, 3, 4, 6).forEach { imageCount ->
+                    listOf(true, false).forEach { hasCaption ->
+                        listOf(false, true).forEach { dark ->
+                            val captionName = if (hasCaption) "caption" else "no_caption"
+                            val themeName = if (dark) "dark" else "light"
+                            add(
+                                Triple(
+                                    multiImageMessageState(imageCount, if (hasCaption) "Shared images" else null),
+                                    dark,
+                                    "conversation/image_group_${imageCount}_${captionName}_$themeName.png",
+                                ),
+                            )
+                        }
+                    }
+                }
+                val viewerState = multiImageMessageState(6, "Shared images")
+                val viewer = viewerState.copy(fullscreenImage = viewerState.attachments[1])
+                add(Triple(viewer, false, "conversation/image_group_viewer_light.png"))
+                add(Triple(viewer, true, "conversation/image_group_viewer_dark.png"))
+            }
+        captureConversationVariants(snapshots)
+    }
+
+    @Test
+    fun tappingGroupedImageOpensViewerAtItsIndexAndPagerSwipesAllImages() {
+        val state = mutableStateOf(multiImageMessageState(6, "Shared images"))
+        val actions = mutableListOf<ConversationUiAction>()
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = { action ->
+                        actions += action
+                        if (action is ConversationUiAction.OpenImageViewer) {
+                            state.value =
+                                state.value.copy(
+                                    fullscreenImage =
+                                        state.value.attachments.first { it.blobId == action.blobId },
+                                )
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation-image-grid-group-image-3").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("3 / 6").assertIsDisplayed()
+        assertTrue(actions.contains(ConversationUiAction.OpenImageViewer("group-image-3")))
+
+        composeRule
+            .onNodeWithTag("conversation-image-viewer-pager")
+            .performTouchInput {
+                down(centerRight)
+                moveTo(centerLeft, delayMillis = 250)
+                up()
+            }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("4 / 6").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Share attachment").performClick()
+        assertTrue(actions.contains(ConversationUiAction.RequestShareAttachment("group-image-4")))
+    }
+
+    @Test
+    fun sendMediaPreviewSnapshotsStandardHdAndMultipleImagesInBothThemes() {
+        captureConversationVariants(
+            listOf(
+                Triple(
+                    sendMediaPreviewState(ImageSendMode.Standard, 1),
+                    false,
+                    "conversation/send_media_standard_light.png",
+                ),
+                Triple(
+                    sendMediaPreviewState(ImageSendMode.Standard, 1),
+                    true,
+                    "conversation/send_media_standard_dark.png",
+                ),
+                Triple(
+                    sendMediaPreviewState(ImageSendMode.HighDefinition, 1),
+                    false,
+                    "conversation/send_media_hd_light.png",
+                ),
+                Triple(
+                    sendMediaPreviewState(ImageSendMode.HighDefinition, 1),
+                    true,
+                    "conversation/send_media_hd_dark.png",
+                ),
+                Triple(
+                    sendMediaPreviewState(ImageSendMode.Standard, 3),
+                    false,
+                    "conversation/send_media_multiple_light.png",
+                ),
+                Triple(
+                    sendMediaPreviewState(ImageSendMode.Standard, 3),
+                    true,
+                    "conversation/send_media_multiple_dark.png",
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun sendMediaPreviewCompactHeightSnapshotsRenderAllThumbnailsInBothThemes() {
+        val state = sendMediaPreviewState(ImageSendMode.Standard, 4)
+        val darkTheme = mutableStateOf(false)
+        composeRule.setContent {
+            SnapshotTheme(darkTheme.value) {
+                ConversationScreen(
+                    state = state,
+                    onAction = {},
+                    modifier = Modifier.fillMaxWidth().height(560.dp),
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("send-media-preview").captureRoboImage(
+            snapshotPath("conversation/send_media_compact_light.png"),
+        )
+        darkTheme.value = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("send-media-preview").captureRoboImage(
+            snapshotPath("conversation/send_media_compact_dark.png"),
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w892dp-h412dp-mdpi")
+    fun sendMediaPreviewLandscapeLayoutSnapshotShowsScrollableControlsBesideImage() {
+        val state = sendMediaPreviewState(ImageSendMode.Standard, 4)
+        val darkTheme = mutableStateOf(false)
+        composeRule.setContent {
+            SnapshotTheme(darkTheme.value) {
+                ConversationScreen(
+                    state = state,
+                    onAction = {},
+                    modifier = Modifier.fillMaxWidth().height(420.dp),
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("send-media-preview-frame").assertIsDisplayed()
+        composeRule.onNodeWithTag("send-media-caption").assertIsDisplayed()
+        val headerBounds = composeRule.onNodeWithTag("send-media-preview-header").fetchSemanticsNode().boundsInRoot
+        val privacyBounds = composeRule.onNodeWithTag("send-media-privacy-chip").fetchSemanticsNode().boundsInRoot
+        val thumbnailBounds = composeRule.onNodeWithTag("send-media-thumbnail-strip").fetchSemanticsNode().boundsInRoot
+        val captionBounds = composeRule.onNodeWithTag("send-media-caption").fetchSemanticsNode().boundsInRoot
+        assertTrue(headerBounds.bottom < privacyBounds.top)
+        assertTrue(privacyBounds.bottom < thumbnailBounds.top)
+        assertTrue(thumbnailBounds.bottom < captionBounds.top)
+        composeRule.onNodeWithTag("send-media-preview").captureRoboImage(
+            snapshotPath("conversation/send_media_landscape_light.png"),
+        )
+        darkTheme.value = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("send-media-preview").captureRoboImage(
+            snapshotPath("conversation/send_media_landscape_dark.png"),
+        )
+    }
+
+    @Test
+    fun sendMediaPreviewRendersEverySelectedThumbnailAtFullSize() {
+        renderSendMediaPreview(
+            mutableStateOf(sendMediaPreviewState(ImageSendMode.Standard, 4)),
+            mutableListOf(),
+        )
+
+        composeRule.waitForIdle()
+        repeat(4) { index ->
+            composeRule
+                .onNodeWithTag("send-media-thumbnail-$index", useUnmergedTree = true)
+                .assertIsDisplayed()
+                .assertWidthIsEqualTo(52.dp)
+                .assertHeightIsEqualTo(52.dp)
+        }
+    }
+
+    @Test
+    fun sendMediaPreviewFramePreservesPortraitAndLandscapeRatios() {
+        val state =
+            mutableStateOf(
+                sendMediaPreviewState(
+                    ImageSendMode.Standard,
+                    1,
+                    previewWidth = 120,
+                    previewHeight = 80,
+                ),
+            )
+        renderSendMediaPreview(state, mutableListOf())
+        composeRule.waitForIdle()
+
+        val landscapeBounds =
+            composeRule.onNodeWithTag("send-media-preview-frame").fetchSemanticsNode().boundsInRoot
+        assertEquals(1.5f, landscapeBounds.width / landscapeBounds.height, 0.05f)
+
+        state.value =
+            sendMediaPreviewState(
+                ImageSendMode.Standard,
+                1,
+                previewWidth = 80,
+                previewHeight = 120,
+            )
+        composeRule.waitForIdle()
+
+        val portraitBounds =
+            composeRule.onNodeWithTag("send-media-preview-frame").fetchSemanticsNode().boundsInRoot
+        assertEquals(2f / 3f, portraitBounds.width / portraitBounds.height, 0.05f)
+    }
+
+    @Test
+    fun sendMediaPreviewTogglesHdAndSelectsImages() {
+        val state = mutableStateOf(sendMediaPreviewState(ImageSendMode.Standard, 2))
+        val actions = mutableListOf<ConversationUiAction>()
+        renderSendMediaPreview(state, actions)
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("send-media-hd-slash", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("send-media-hd-toggle").performClick()
+        composeRule.waitForIdle()
+        assertEquals(ImageSendMode.HighDefinition, state.value.pendingImage?.imageSendMode)
+        composeRule.onAllNodesWithTag("send-media-hd-slash", useUnmergedTree = true).assertCountEquals(0)
+
+        composeRule
+            .onNodeWithTag("send-media-thumbnail-1", useUnmergedTree = true)
+            .performTouchInput { click(center) }
+        composeRule.waitForIdle()
+        assertTrue("actions=$actions", actions.contains(ConversationUiAction.SelectPendingImage(1)))
+        assertEquals(1, state.value.pendingImage?.selectedIndex)
+    }
+
+    @Test
+    fun sendMediaPreviewShowsTimedFeedbackAfterQualityChanges() {
+        composeRule.mainClock.autoAdvance = false
+        val state = mutableStateOf(sendMediaPreviewState(ImageSendMode.Standard, 1))
+        val actions = mutableListOf<ConversationUiAction>()
+        renderSendMediaPreview(state, actions)
+
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.onAllNodesWithText("Full quality", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onNodeWithTag("send-media-hd-toggle").performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.onNodeWithText("Full quality", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onRoot().captureRoboImage(snapshotPath("conversation/send_media_hd_feedback_light.png"))
+        composeRule.mainClock.advanceTimeBy(1_000L)
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.onAllNodesWithTag("send-media-hd-feedback").assertCountEquals(0)
+
+        composeRule.onNodeWithTag("send-media-hd-toggle").performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule
+            .onNodeWithText("Standard · Optimized to 2,048 px", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(1_000L)
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.onAllNodesWithTag("send-media-hd-feedback").assertCountEquals(0)
+    }
+
+    @Test
+    fun sendMediaPreviewFeedbackOverlayDoesNotShrinkTheImageAndRemoveBadgeOverlapsThumbnail() {
+        val state = mutableStateOf(sendMediaPreviewState(ImageSendMode.Standard, 2))
+        val actions = mutableListOf<ConversationUiAction>()
+        renderSendMediaPreview(state, actions)
+        composeRule.waitForIdle()
+
+        val before = composeRule.onNodeWithTag("send-media-preview-frame").fetchSemanticsNode().boundsInRoot
+        val header = composeRule.onNodeWithTag("send-media-preview-header").fetchSemanticsNode().boundsInRoot
+        val thumbnail = composeRule.onNodeWithTag("send-media-thumbnail-0").fetchSemanticsNode().boundsInRoot
+        val remove = composeRule.onNodeWithTag("send-media-remove-0").fetchSemanticsNode().boundsInRoot
+        assertTrue(remove.top < thumbnail.top)
+        assertTrue(remove.right > thumbnail.right)
+
+        composeRule.onNodeWithTag("send-media-hd-toggle").performClick()
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+
+        val after = composeRule.onNodeWithTag("send-media-preview-frame").fetchSemanticsNode().boundsInRoot
+        val feedback = composeRule.onNodeWithTag("send-media-hd-feedback").fetchSemanticsNode().boundsInRoot
+        val rightInset = with(composeRule.density) { 16.dp.toPx() }
+        assertEquals(before.height, after.height, 0.1f)
+        assertTrue(feedback.top >= header.bottom)
+        assertTrue(
+            composeRule
+                .onRoot()
+                .fetchSemanticsNode()
+                .boundsInRoot.right - feedback.right >= rightInset,
+        )
+        composeRule.onNodeWithTag("send-media-hd-feedback").assertIsDisplayed()
+    }
+
+    @Test
+    fun dismissingAddMoreSheetKeepsTheImagePreviewOpen() {
+        val state = sendMediaPreviewState(ImageSendMode.Standard, 2)
+        val dispatcher = mutableStateOf<androidx.activity.OnBackPressedDispatcher?>(null)
+        composeRule.setContent {
+            val onBackPressedDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            SideEffect {
+                dispatcher.value = onBackPressedDispatcher
+            }
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = state,
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("send-media-add").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("send-media-add-source-gallery").assertIsDisplayed()
+        composeRule.runOnIdle { dispatcher.value?.onBackPressed() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("send-media-add-source-gallery").assertDoesNotExist()
+        composeRule.onNodeWithTag("send-media-preview").assertIsDisplayed()
+        composeRule.onNodeWithTag("send-media-caption").assertIsDisplayed()
+    }
+
+    @Test
+    fun sendMediaPreviewShowsLoadingIndicatorWhileSending() {
+        composeRule.mainClock.autoAdvance = false
+        val state = mutableStateOf(sendMediaPreviewState(ImageSendMode.Standard, 1).copy(isSending = true))
+        val actions = mutableListOf<ConversationUiAction>()
+        renderSendMediaPreview(state, actions)
+
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.onNodeWithContentDescription("Sending images").assertIsDisplayed()
+        composeRule.onNodeWithTag("send-media-send-progress").assertIsDisplayed()
+        composeRule.onRoot().captureRoboImage(snapshotPath("conversation/send_media_sending_light.png"))
+    }
+
+    @Test
+    fun sendMediaPreviewRemovesImagesAndAllowsAddingMore() {
+        val state = mutableStateOf(sendMediaPreviewState(ImageSendMode.Standard, 2))
+        val actions = mutableListOf<ConversationUiAction>()
+        renderSendMediaPreview(state, actions)
+
+        composeRule.onNodeWithTag("send-media-remove-0").performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            1,
+            state.value.pendingImage
+                ?.attachments
+                ?.size,
+        )
+        assertTrue(actions.contains(ConversationUiAction.RemovePendingImage(0)))
+        composeRule.onNodeWithTag("send-media-add").performClick()
+        composeRule.onNodeWithTag("send-media-add-source-gallery").assertIsDisplayed()
+        composeRule.onNodeWithTag("send-media-add-source-camera").assertIsDisplayed()
+        composeRule.onNodeWithTag("send-media-add-source-gallery").performClick()
+        composeRule.waitForIdle()
+        assertTrue(actions.contains(ConversationUiAction.AddMoreImages))
+    }
+
+    @Test
+    @Config(qualifiers = "w892dp-h412dp-land-mdpi")
+    fun sendMediaAddMoreSourceSheetOpensExpandedInLandscape() {
+        val dispatcher = mutableStateOf<androidx.activity.OnBackPressedDispatcher?>(null)
+        composeRule.setContent {
+            val onBackPressedDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            SideEffect {
+                dispatcher.value = onBackPressedDispatcher
+            }
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = sendMediaPreviewState(ImageSendMode.Standard, 2),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        fun assertSourceSheetExpanded() {
+            composeRule.onNodeWithText("Add images").assertIsDisplayed()
+            composeRule.onNodeWithTag("send-media-add-source-gallery").assertIsDisplayed()
+            composeRule.onNodeWithTag("send-media-add-source-camera").assertIsDisplayed()
+            val screenHeight =
+                composeRule
+                    .onNodeWithTag("send-media-preview")
+                    .fetchSemanticsNode()
+                    .boundsInRoot.height
+            val sheetBounds =
+                composeRule
+                    .onNodeWithTag("send-media-source-sheet-content")
+                    .fetchSemanticsNode()
+                    .boundsInRoot
+            val cameraBounds =
+                composeRule
+                    .onNodeWithTag("send-media-add-source-camera")
+                    .fetchSemanticsNode()
+                    .boundsInRoot
+            assertTrue(
+                "Source sheet height=${sheetBounds.height}, screen height=$screenHeight",
+                sheetBounds.height < screenHeight * 0.7f,
+            )
+            assertTrue(cameraBounds.bottom <= screenHeight)
+        }
+
+        composeRule.onNodeWithTag("send-media-add").performClick()
+        composeRule.waitForIdle()
+        assertSourceSheetExpanded()
+
+        composeRule.runOnIdle { dispatcher.value?.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("send-media-add-source-gallery").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("send-media-add").performClick()
+        composeRule.waitForIdle()
+        assertSourceSheetExpanded()
+    }
+
+    @Test
+    fun sendMediaPreviewAddMoreCameraChoiceRequestsCameraCapture() {
+        val actions = mutableListOf<ConversationUiAction>()
+        renderSendMediaPreview(
+            mutableStateOf(sendMediaPreviewState(ImageSendMode.Standard, 2)),
+            actions,
+        )
+
+        composeRule.onNodeWithTag("send-media-add").performClick()
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage(snapshotPath("conversation/send_media_add_source_light.png"))
+        composeRule.onNodeWithTag("send-media-add-source-camera").performClick()
+
+        assertTrue(
+            actions.contains(
+                ConversationUiAction.AttachmentOptionSelected(AttachmentPickerOption.Camera),
+            ),
+        )
+    }
+
+    @Test
+    fun sendMediaModeFeedbackKeepsRightMarginForBothModes() {
+        composeRule.mainClock.autoAdvance = false
+        val state = mutableStateOf(sendMediaPreviewState(ImageSendMode.Standard, 1))
+        renderSendMediaPreview(state, mutableListOf())
+
+        fun assertFeedbackInset() {
+            val screenBounds = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+            val feedbackBounds = composeRule.onNodeWithTag("send-media-hd-feedback").fetchSemanticsNode().boundsInRoot
+            assertTrue(
+                "screen=$screenBounds feedback=$feedbackBounds",
+                screenBounds.right - feedbackBounds.right >= 15f,
+            )
+        }
+
+        composeRule.onNodeWithTag("send-media-hd-toggle").performClick()
+        composeRule.mainClock.advanceTimeBy(850L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Full quality", useUnmergedTree = true).assertIsDisplayed()
+        assertFeedbackInset()
+        composeRule
+            .onNodeWithTag("send-media-hd-feedback-row")
+            .captureRoboImage(snapshotPath("conversation/send_media_hd_feedback_inset_light.png"))
+
+        composeRule.onNodeWithTag("send-media-hd-toggle").performClick()
+        composeRule.mainClock.advanceTimeBy(850L)
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithText("Standard · Optimized to 2,048 px", useUnmergedTree = true)
+            .assertIsDisplayed()
+        assertFeedbackInset()
+        composeRule
+            .onNodeWithTag("send-media-hd-feedback-row")
+            .captureRoboImage(snapshotPath("conversation/send_media_standard_feedback_inset_light.png"))
+    }
+
+    @Test
+    fun sendMediaPreviewPassesCaptionTextToSendAction() {
+        val state = mutableStateOf(sendMediaPreviewState(ImageSendMode.Standard, 1))
+        val actions = mutableListOf<ConversationUiAction>()
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = { action ->
+                        actions += action
+                        if (action is ConversationUiAction.UpdateImageCaption) {
+                            state.value =
+                                state.value.copy(
+                                    pendingImage = state.value.pendingImage?.copy(caption = action.value),
+                                )
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("send-media-caption").performTextInput("  caption text  ")
+        composeRule.onNodeWithTag("send-media-send").performClick()
+
+        assertEquals("  caption text  ", state.value.pendingImage?.caption)
+        assertTrue(actions.contains(ConversationUiAction.SendPendingImage))
+    }
+
+    @Test
     fun fileBubblesRenderIncomingAndOutgoingInBothThemes() {
         captureConversationVariants(
             listOf(MessageDirection.Inbound to "incoming", MessageDirection.Outbound to "outgoing")
@@ -236,9 +753,39 @@ class ConversationVisualSnapshotTest {
     }
 
     @Test
+    fun inboundVoiceMemoShowsWaveformBeforeItsAudioFileFinishesDownloading() {
+        val state = mediaState("audio/mp4", MessageDirection.Inbound)
+        val pendingAttachment =
+            state.attachments.single().copy(
+                state = AttachmentState.PENDING_DOWNLOAD,
+                localPath = null,
+            )
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state =
+                        state.copy(
+                            messages = listOf(state.messages.single().copy(kind = MessageKind.Text)),
+                            attachments = listOf(pendingAttachment),
+                        ),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("voice-memo-waveform-media-blob", useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onAllNodesWithTag("voice-memo-waveform-bar", useUnmergedTree = true)
+            .assertCountEquals(34)
+        composeRule.onNodeWithText("0:00 / 0:42").assertIsDisplayed()
+    }
+
+    @Test
     fun voiceMemoSpeedChipDispatchesCycleAction() {
         val media = mediaState("audio/mp4", MessageDirection.Inbound)
         val attachmentPath = media.attachments.single().localPath
+        val blobId = media.attachments.single().blobId
         val state =
             mutableStateOf(
                 media.copy(
@@ -256,16 +803,18 @@ class ConversationVisualSnapshotTest {
                     state = state.value,
                     onAction = { action ->
                         actions += action
-                        if (action == ConversationUiAction.CycleVoiceMemoSpeed) {
+                        if (action is ConversationUiAction.CycleVoiceMemoSpeed) {
+                            val currentSpeed = state.value.voiceMemoPlaybackSpeeds[action.blobId] ?: 1f
                             val nextSpeed =
-                                when (state.value.playerState.playbackSpeed) {
+                                when (currentSpeed) {
                                     1f -> 1.5f
                                     1.5f -> 2f
                                     else -> 1f
                                 }
                             state.value =
                                 state.value.copy(
-                                    playerState = state.value.playerState.copy(playbackSpeed = nextSpeed),
+                                    voiceMemoPlaybackSpeeds =
+                                        state.value.voiceMemoPlaybackSpeeds + (action.blobId to nextSpeed),
                                 )
                         }
                     },
@@ -282,11 +831,79 @@ class ConversationVisualSnapshotTest {
 
         assertEquals(
             listOf(
-                ConversationUiAction.CycleVoiceMemoSpeed,
-                ConversationUiAction.CycleVoiceMemoSpeed,
-                ConversationUiAction.CycleVoiceMemoSpeed,
+                ConversationUiAction.CycleVoiceMemoSpeed(blobId),
+                ConversationUiAction.CycleVoiceMemoSpeed(blobId),
+                ConversationUiAction.CycleVoiceMemoSpeed(blobId),
             ),
             actions,
+        )
+    }
+
+    @Test
+    fun voiceMemoCanSelectSpeedBeforePlayAndWaveformSeekDoesNotStartIt() {
+        val initial = mediaState("audio/mp4", MessageDirection.Inbound)
+        val path = initial.attachments.single().localPath
+        val state = mutableStateOf(initial)
+        val actions = mutableListOf<ConversationUiAction>()
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = { action ->
+                        actions += action
+                        when (action) {
+                            is ConversationUiAction.CycleVoiceMemoSpeed -> {
+                                state.value =
+                                    state.value.copy(voiceMemoPlaybackSpeeds = mapOf(action.blobId to 1.5f))
+                            }
+
+                            is ConversationUiAction.PlayVoiceMemo -> {
+                                state.value =
+                                    state.value.copy(
+                                        playerState =
+                                            VoiceMemoPlayerState(
+                                                isPlaying = true,
+                                                currentPositionMs = action.startPositionMs,
+                                                durationMs = 42_000,
+                                                playbackSpeed = 1.5f,
+                                                filePath = action.filePath,
+                                            ),
+                                    )
+                            }
+
+                            else -> {}
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Playback speed 1x").performClick()
+        composeRule
+            .onNodeWithTag("voice-memo-waveform-media-blob", useUnmergedTree = true)
+            .performTouchInput { click(center) }
+        composeRule.waitForIdle()
+
+        assertTrue(actions.none { it is ConversationUiAction.PlayVoiceMemo })
+        composeRule.onNodeWithContentDescription("Play voice memo").performClick()
+        composeRule.waitForIdle()
+        assertTrue(actions.contains(ConversationUiAction.PlayVoiceMemo(path.orEmpty(), 21_000)))
+        assertTrue(actions.none { it is ConversationUiAction.SeekVoiceMemo })
+    }
+
+    @Test
+    fun imageViewerPanIsClampedToVisibleImageBounds() {
+        assertEquals(
+            Offset(500f, 0f),
+            constrainImagePan(
+                requestedPan = Offset(600f, 150f),
+                zoom = 2f,
+                viewportWidthPx = 1_000f,
+                viewportHeightPx = 1_000f,
+                imageWidthPx = 2_000,
+                imageHeightPx = 1_000,
+            ),
         )
     }
 
@@ -300,6 +917,147 @@ class ConversationVisualSnapshotTest {
                 Triple(viewer, true, "conversation/image_viewer_dark.png"),
             ),
         )
+    }
+
+    @Test
+    fun fullscreenImageViewerBrightPhotoWithCaptionSnapshotsInBothThemes() {
+        val image = mediaState("image/jpeg", MessageDirection.Inbound)
+        val attachment =
+            image.attachments.single().copy(
+                previewBytes = samplePreviewBytes(AndroidColor.WHITE, width = 72, height = 96),
+            )
+        val viewer =
+            image.copy(
+                attachments = listOf(attachment),
+                fullscreenImage = attachment,
+            )
+        val darkTheme = mutableStateOf(false)
+        composeRule.setContent {
+            SnapshotTheme(darkTheme.value) {
+                ConversationScreen(
+                    state = viewer,
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation-image-viewer-top-bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation-image-viewer-caption").assertIsDisplayed()
+        composeRule.onRoot().captureRoboImage(snapshotPath("conversation/image_viewer_bright_caption_light.png"))
+        darkTheme.value = true
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage(snapshotPath("conversation/image_viewer_bright_caption_dark.png"))
+    }
+
+    @Test
+    fun fullscreenImageViewerExpandedCaptionRendersInBothThemes() {
+        val image = mediaState("image/jpeg", MessageDirection.Inbound)
+        val attachment = image.attachments.single()
+        val message =
+            image.messages.single().copy(
+                body =
+                    "A long caption describing the relay whiteboard and the complete message flow. " +
+                        "It continues with details that span several lines and gives the reader room to expand " +
+                        "the image note while keeping the image viewer controls accessible.",
+            )
+        val darkTheme = mutableStateOf(false)
+        composeRule.setContent {
+            SnapshotTheme(darkTheme.value) {
+                ConversationScreen(
+                    state = image.copy(messages = listOf(message), fullscreenImage = attachment),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        composeRule.onNodeWithTag("conversation-image-viewer-caption").performClick()
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(1_000L)
+        composeRule.onRoot().captureRoboImage(snapshotPath("conversation/image_viewer_caption_expanded_light.png"))
+        darkTheme.value = true
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(1_000L)
+        composeRule.onRoot().captureRoboImage(snapshotPath("conversation/image_viewer_caption_expanded_dark.png"))
+    }
+
+    @Test
+    fun fullscreenImageViewerCaptionExpandsAndSingleTapHidesChrome() {
+        val image = mediaState("image/jpeg", MessageDirection.Inbound)
+        val attachment = image.attachments.single()
+        val longCaption =
+            "A long caption describing the relay whiteboard, the message flow, and the details " +
+                "captured in this image. It continues with additional notes so the expanded card can " +
+                "scroll without covering the entire image. " +
+                "These final words make sure the caption exceeds the collapsed three-line preview."
+        val message = image.messages.single().copy(body = longCaption)
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = image.copy(messages = listOf(message), fullscreenImage = attachment),
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation-image-viewer-caption").performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("conversation-image-viewer-caption")
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("conversation-image-viewer-pager")
+            .performTouchInput {
+                click(center)
+            }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation-image-viewer-top-bar").assertDoesNotExist()
+        composeRule.onNodeWithTag("conversation-image-viewer-caption").assertDoesNotExist()
+    }
+
+    @Test
+    fun fullscreenImageViewerShowsTheEncryptedMessageCaption() {
+        val image = mediaState("image/jpeg", MessageDirection.Inbound)
+        val message = image.messages.single().copy(body = "The caption belongs below the image")
+        val state =
+            image.copy(
+                messages = listOf(message),
+                fullscreenImage = image.attachments.single(),
+            )
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = state,
+                    onAction = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation-image-viewer-caption").assertIsDisplayed()
+    }
+
+    @Test
+    fun actionFailureUsesDismissibleCenteredCard() {
+        val state = mutableStateOf(restingState().copy(error = ConversationError.ActionFailed))
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = { action ->
+                        if (action == ConversationUiAction.DismissError) {
+                            state.value = state.value.copy(error = null)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Chat action could not be completed. Try again.").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Dismiss error").performClick()
+        composeRule.onNodeWithText("Chat action could not be completed. Try again.").assertDoesNotExist()
     }
 
     @Test
@@ -944,6 +1702,55 @@ class ConversationVisualSnapshotTest {
         composeRule.onRoot().captureRoboImage(snapshotPath("conversation/verify-morph-1416ms_dark.png"))
     }
 
+    private fun renderSendMediaPreview(
+        state: MutableState<ConversationUiState>,
+        actions: MutableList<ConversationUiAction>,
+    ) {
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                ConversationScreen(
+                    state = state.value,
+                    onAction = { action ->
+                        actions += action
+                        val pending = state.value.pendingImage ?: return@ConversationScreen
+                        when (action) {
+                            is ConversationUiAction.SetImageSendMode -> {
+                                state.value =
+                                    state.value.copy(
+                                        pendingImage = pending.copy(imageSendMode = action.imageSendMode),
+                                    )
+                            }
+
+                            is ConversationUiAction.SelectPendingImage -> {
+                                state.value =
+                                    state.value.copy(
+                                        pendingImage = pending.copy(selectedIndex = action.index),
+                                    )
+                            }
+
+                            is ConversationUiAction.RemovePendingImage -> {
+                                state.value =
+                                    state.value.copy(
+                                        pendingImage =
+                                            pending.copy(
+                                                attachments =
+                                                    pending.attachments.filterIndexed { index, _ ->
+                                                        index != action.index
+                                                    },
+                                                selectedIndex = 0,
+                                            ),
+                                    )
+                            }
+
+                            else -> {}
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+    }
+
     private fun captureConversation(
         state: ConversationUiState,
         dark: Boolean,
@@ -1022,10 +1829,83 @@ class ConversationVisualSnapshotTest {
         return restingState().copy(messages = listOf(message), attachments = listOf(presentation))
     }
 
-    private fun samplePreviewBytes(): ByteArray =
+    private fun sendMediaPreviewState(
+        imageSendMode: ImageSendMode,
+        imageCount: Int,
+        previewWidth: Int = 96,
+        previewHeight: Int = 72,
+    ): ConversationUiState =
+        restingState().copy(
+            pendingImage =
+                PendingImageSend(
+                    attachments =
+                        List(imageCount) { index ->
+                            StagedAttachment(
+                                filePath = "/private/staged/image-$index.jpg",
+                                fileName = "image-$index.jpg",
+                                contentType = "image/jpeg",
+                                previewBytes =
+                                    samplePreviewBytes(
+                                        AndroidColor.rgb(52 + index * 36, 90 + index * 26, 132 + index * 24),
+                                        width = previewWidth,
+                                        height = previewHeight,
+                                    ),
+                            )
+                        },
+                    imageSendMode = imageSendMode,
+                ),
+        )
+
+    private fun multiImageMessageState(
+        imageCount: Int,
+        caption: String?,
+    ): ConversationUiState {
+        val initial = mediaState("image/jpeg", MessageDirection.Outbound)
+        val message = initial.messages.single()
+        val references =
+            List(imageCount) { index ->
+                AttachmentReference(
+                    blobId = "group-image-${index + 1}",
+                    key = "test-key-${index + 1}",
+                    contentType = "image/jpeg",
+                    sizeBytes = 210_000L + index * 75_000L,
+                    fileName = "image-${index + 1}.jpg",
+                    digest = "test-digest-${index + 1}",
+                )
+            }
+        val presentations =
+            references.mapIndexed { index, reference ->
+                AttachmentPresentation(
+                    id = "group-attachment-${index + 1}",
+                    messageId = message.id,
+                    blobId = reference.blobId,
+                    contentType = reference.contentType,
+                    sizeBytes = reference.sizeBytes,
+                    fileName = reference.fileName,
+                    durationMs = null,
+                    waveform = null,
+                    state = AttachmentState.DOWNLOADED,
+                    localPath = "/private/attachments/${reference.fileName}",
+                    previewBytes =
+                        samplePreviewBytes(
+                            AndroidColor.rgb(50 + index * 25, 82 + index * 18, 140 + index * 12),
+                        ),
+                )
+            }
+        return initial.copy(
+            messages = listOf(message.copy(body = caption, attachments = references)),
+            attachments = presentations,
+        )
+    }
+
+    private fun samplePreviewBytes(
+        color: Int = AndroidColor.rgb(62, 138, 158),
+        width: Int = 96,
+        height: Int = 72,
+    ): ByteArray =
         ByteArrayOutputStream().use { output ->
-            val bitmap = Bitmap.createBitmap(96, 72, Bitmap.Config.ARGB_8888)
-            bitmap.eraseColor(AndroidColor.rgb(62, 138, 158))
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(color)
             bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)
             bitmap.recycle()
             output.toByteArray()

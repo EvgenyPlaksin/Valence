@@ -9,6 +9,7 @@ import com.lnight.valence.core.model.AttachmentState
 import com.lnight.valence.core.model.AttachmentTransferRepository
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ConversationId
+import com.lnight.valence.core.model.ImageSendMode
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageDirection
 import com.lnight.valence.core.model.MessageId
@@ -74,6 +75,55 @@ class SendAttachmentUseCaseTest {
             )
             assertEquals(MessageKind.Attachment, messages.enqueuedMessage?.kind)
             assertEquals("private-file", transfer.uploadedPath)
+            assertEquals(ImageSendMode.Standard, transfer.uploadedImageSendMode)
+        }
+
+    @Test
+    fun imageCaptionAndHdModeArePassedThroughToEnqueuedMessage() =
+        runTest {
+            val transfer =
+                FakeAttachmentTransferRepository(
+                    Result.success(
+                        UploadedAttachment(
+                            AttachmentReference(
+                                blobId = "image-blob",
+                                key = "",
+                                contentType = "image/jpeg",
+                                sizeBytes = 1,
+                                digest = "",
+                            ),
+                            "cached-image",
+                        ),
+                    ),
+                )
+            val messages = FakeMessageRepository()
+            val useCase =
+                SendAttachmentUseCase(
+                    attachmentTransferRepository = transfer,
+                    messageRepository = messages,
+                    idGenerator =
+                        object : IdGenerator {
+                            override fun newMessageId() = MessageId("image-message")
+
+                            override fun newConversationId() = ConversationId("image-conversation")
+                        },
+                    clock =
+                        object : Clock {
+                            override fun nowMillis() = 42L
+                        },
+                )
+
+            useCase(
+                ContactId("contact"),
+                "private-image",
+                "photo.jpg",
+                "image/jpeg",
+                caption = "  Morning view  ",
+                imageSendMode = ImageSendMode.HighDefinition,
+            )
+
+            assertEquals("Morning view", messages.enqueuedMessage?.body)
+            assertEquals(ImageSendMode.HighDefinition, transfer.uploadedImageSendMode)
         }
 
     @Test
@@ -113,6 +163,7 @@ class SendAttachmentUseCaseTest {
         private val uploadResult: Result<UploadedAttachment>,
     ) : AttachmentTransferRepository {
         var uploadedPath: String? = null
+        var uploadedImageSendMode: ImageSendMode? = null
 
         override fun observeConversation(conversationId: ConversationId): Flow<List<AttachmentPresentation>> =
             emptyFlow()
@@ -126,10 +177,15 @@ class SendAttachmentUseCaseTest {
             contentType: String,
             durationMs: Long?,
             waveform: List<Int>?,
+            imageSendMode: ImageSendMode,
         ): Result<UploadedAttachment> {
             uploadedPath = sourcePath
+            uploadedImageSendMode = imageSendMode
             return uploadResult
         }
+
+        override suspend fun loadImageForViewer(localPath: String): Result<ByteArray> =
+            Result.failure(UnsupportedOperationException())
 
         override suspend fun downloadPending(): Result<Unit> = Result.success(Unit)
 

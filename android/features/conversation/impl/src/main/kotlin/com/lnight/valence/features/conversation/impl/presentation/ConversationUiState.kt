@@ -5,8 +5,10 @@ import com.lnight.valence.core.model.Contact
 import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactTrustState
 import com.lnight.valence.core.model.ConversationId
+import com.lnight.valence.core.model.ImageSendMode
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageId
+import com.lnight.valence.core.model.StagedAttachment
 import com.lnight.valence.core.model.VoiceMemoPlayerState
 import com.lnight.valence.core.model.VoiceMemoRecordingState
 
@@ -18,8 +20,11 @@ data class ConversationUiState(
     val attachments: List<AttachmentPresentation> = emptyList(),
     val recordingState: VoiceMemoRecordingState = VoiceMemoRecordingState.Idle,
     val playerState: VoiceMemoPlayerState = VoiceMemoPlayerState(),
+    val voiceMemoPlaybackSpeeds: Map<String, Float> = emptyMap(),
     val isRecordingLocked: Boolean = false,
     val fullscreenImage: AttachmentPresentation? = null,
+    val pendingImage: PendingImageSend? = null,
+    val pendingCameraCapture: PendingCameraCapture? = null,
     val hasStaleDeliveryKey: Boolean = false,
     val isMuted: Boolean = false,
     val composerText: String = "",
@@ -45,6 +50,20 @@ data class ConversationUiState(
     val isMessagingPaused: Boolean
         get() = hasStaleDeliveryKey || contact?.trustState == ContactTrustState.CHANGED
 }
+
+data class PendingImageSend(
+    val attachments: List<StagedAttachment>,
+    val caption: String = "",
+    val imageSendMode: ImageSendMode = ImageSendMode.Standard,
+    val selectedIndex: Int = 0,
+)
+
+data class PendingCameraCapture(
+    val uri: String,
+    val temporarySourcePath: String,
+)
+
+internal const val MAX_PENDING_IMAGES = 10
 
 data class SafetyNumberUiState(
     val isLoading: Boolean = false,
@@ -89,6 +108,7 @@ sealed interface SafetyNumberScanState {
 enum class ConversationError {
     LoadFailed,
     SendFailed,
+    AttachmentsLoadFailed,
     ActionFailed,
 }
 
@@ -150,6 +170,41 @@ sealed interface ConversationUiAction {
         val temporarySourcePath: String? = null,
     ) : ConversationUiAction
 
+    data class AttachmentSourcesSelected(
+        val uris: List<String>,
+    ) : ConversationUiAction
+
+    data class CameraCaptureStarted(
+        val uri: String,
+        val temporarySourcePath: String,
+    ) : ConversationUiAction
+
+    data class CameraCaptureCompleted(
+        val captured: Boolean,
+    ) : ConversationUiAction
+
+    data class UpdateImageCaption(
+        val value: String,
+    ) : ConversationUiAction
+
+    data class SetImageSendMode(
+        val imageSendMode: ImageSendMode,
+    ) : ConversationUiAction
+
+    data class SelectPendingImage(
+        val index: Int,
+    ) : ConversationUiAction
+
+    data class RemovePendingImage(
+        val index: Int,
+    ) : ConversationUiAction
+
+    data object AddMoreImages : ConversationUiAction
+
+    data object SendPendingImage : ConversationUiAction
+
+    data object DismissImagePreview : ConversationUiAction
+
     data object AttachmentSourceFailed : ConversationUiAction
 
     data object StartVoiceMemoRecording : ConversationUiAction
@@ -172,6 +227,7 @@ sealed interface ConversationUiAction {
 
     data class PlayVoiceMemo(
         val filePath: String,
+        val startPositionMs: Int = 0,
     ) : ConversationUiAction
 
     data object PauseVoiceMemo : ConversationUiAction
@@ -180,7 +236,9 @@ sealed interface ConversationUiAction {
         val positionMs: Int,
     ) : ConversationUiAction
 
-    data object CycleVoiceMemoSpeed : ConversationUiAction
+    data class CycleVoiceMemoSpeed(
+        val blobId: String,
+    ) : ConversationUiAction
 
     data object ReleaseVoiceMemoPlayer : ConversationUiAction
 
@@ -313,6 +371,7 @@ enum class ConversationSnackbar {
     OriginalMessageNotFound,
     VoiceMemoTooShort,
     AttachmentFailed,
+    ImageSelectionLimitReached,
     VoiceMemoPermissionDenied,
 }
 

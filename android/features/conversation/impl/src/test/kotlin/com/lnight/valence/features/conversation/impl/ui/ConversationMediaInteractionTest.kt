@@ -270,9 +270,7 @@ class ConversationMediaInteractionTest {
                                 state.value = state.value.copy(isRecordingLocked = true)
                             }
 
-                            else -> {
-                                Unit
-                            }
+                            else -> {}
                         }
                     },
                     Modifier.fillMaxSize(),

@@ -12,7 +12,7 @@ plugins {
 val configuredTrustRoot = providers.gradleProperty("valenceTrustRootPublicKey").orNull
 val configuredApiBaseUrl =
     providers.gradleProperty("valenceApiBaseUrl").orNull
-        ?: "http://10.0.2.2:8080/"
+        ?: "http://10.0.2.2:8081/"
 val configuredCertificatePins = providers.gradleProperty("valenceApiCertificatePins").orNull.orEmpty()
 val validReleaseBaseUrl =
     configuredApiBaseUrl.startsWith("https://") &&
@@ -62,6 +62,7 @@ android {
         applicationId = "com.lnight.valence"
         versionCode = 1
         versionName = "1.0.0"
+        manifestPlaceholders["usesCleartextTraffic"] = "false"
         buildConfigField(
             "String",
             "TRUST_ROOT_PUBLIC_KEY_BASE64",
@@ -80,6 +81,9 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            manifestPlaceholders["usesCleartextTraffic"] = "true"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

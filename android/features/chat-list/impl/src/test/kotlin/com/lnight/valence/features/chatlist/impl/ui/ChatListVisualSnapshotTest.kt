@@ -15,6 +15,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasNoClickAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -51,6 +53,7 @@ import com.lnight.valence.features.chatlist.impl.presentation.ChatListUiState
 import com.lnight.valence.features.chatlist.impl.presentation.InviteValidation
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -290,6 +293,107 @@ class ChatListVisualSnapshotTest {
             .onNodeWithText("https://example.com")
             .assertIsDisplayed()
             .assert(hasNoClickAction())
+    }
+
+    @Test
+    fun requestAttachmentPreviewShowsLockedUnavailableAttachment() {
+        val request =
+            messageRequestSummary().copy(
+                messages =
+                    listOf(
+                        MessageRequestPreview(
+                            messageId = "attachment-message",
+                            body = null,
+                            kind = MessageKind.Attachment,
+                            sentAtMillis = 1_760_000_000_000L,
+                            receivedAtMillis = 1_760_000_000_000L,
+                        ),
+                    ),
+            )
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                MessageRequestsScreen(
+                    ChatListUiState(
+                        messageRequests = listOf(request),
+                        selectedMessageRequest = request,
+                    ),
+                    onAction = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("message-request-locked-attachment").assertIsDisplayed()
+        composeRule.onNodeWithText("Encrypted attachment").assertIsDisplayed()
+        composeRule.onNodeWithText("Accept this request to access it").assertIsDisplayed()
+    }
+
+    @Test
+    fun requestPreviewDisplaysMessagesInSentTimeOrder() {
+        val newer =
+            MessageRequestPreview(
+                messageId = "newer",
+                body = "Later message",
+                kind = MessageKind.Text,
+                sentAtMillis = 2_000L,
+                receivedAtMillis = 2_000L,
+            )
+        val older =
+            MessageRequestPreview(
+                messageId = "older",
+                body = "Earlier message",
+                kind = MessageKind.Text,
+                sentAtMillis = 1_000L,
+                receivedAtMillis = 3_000L,
+            )
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                MessageRequestsScreen(
+                    ChatListUiState(
+                        messageRequests = listOf(messageRequestSummary()),
+                        selectedMessageRequest = messageRequestSummary().copy(messages = listOf(newer, older)),
+                    ),
+                    onAction = {},
+                )
+            }
+        }
+
+        val earlierTop =
+            composeRule
+                .onNodeWithText("Earlier message")
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        val laterTop =
+            composeRule
+                .onNodeWithText("Later message")
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        assertTrue(earlierTop < laterTop)
+    }
+
+    @Test
+    fun messageRequestListScrollsToLaterRequests() {
+        val requests =
+            (1..30).map { index ->
+                messageRequestSummary().copy(
+                    senderMailboxId = MailboxId("mbx_sender_$index"),
+                    displayName = "Sender $index",
+                    receivedAtMillis = index.toLong(),
+                )
+            }
+        composeRule.setContent {
+            SnapshotTheme(false) {
+                MessageRequestsScreen(
+                    ChatListUiState(messageRequests = requests),
+                    onAction = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Sender 30").assertDoesNotExist()
+        composeRule.onNodeWithTag("message-request-list-scroll").performTouchInput {
+            repeat(3) { swipeUp() }
+        }
+        composeRule.onNodeWithText("Sender 30").assertIsDisplayed()
     }
 
     @Test
@@ -696,7 +800,7 @@ class ChatListVisualSnapshotTest {
                         MessageRequestPreview(
                             messageId = "bottom-message-$index",
                             body =
-                                "This is a longer staged message preview used to show the lower part " +
+                                "Request message $index. This longer staged preview shows the lower part " +
                                     "of the request screen.",
                             kind = MessageKind.Text,
                             sentAtMillis = timestamp,
@@ -715,8 +819,19 @@ class ChatListVisualSnapshotTest {
                 )
             }
         }
+        val firstMessage =
+            "Request message 1. This longer staged preview shows the lower part of the request screen."
+        val lastMessage =
+            "Request message 8. This longer staged preview shows the lower part of the request screen."
+        composeRule.onNodeWithText(lastMessage).assertIsNotDisplayed()
+        composeRule.onNodeWithText("Accept").assertIsDisplayed()
         composeRule.onNodeWithTag("message-request-detail-scroll").performTouchInput { swipeUp() }
         composeRule.waitForIdle()
+        composeRule.onNodeWithText(lastMessage).assertIsDisplayed()
+        composeRule.onNodeWithText("Accept").assertIsDisplayed()
+        composeRule.onNodeWithTag("message-request-detail-scroll").performTouchInput { swipeDown() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(firstMessage).assertIsDisplayed()
         composeRule.onRoot().captureRoboImage(snapshotPath(path))
     }
 

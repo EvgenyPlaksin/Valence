@@ -621,7 +621,8 @@ class LibsignalIntegrationTest {
         val sealed = sender.seal(aliceStore, aliceMailbox, bobMailbox, senderCertificate.serialized, plaintext)
         assertTrue(sealed is CryptoResult.Success)
         val serverTs = now + 60 * 60 * 1000L
-        val unsealed = recipient.unseal(bobStore, bobMailbox, (sealed as CryptoResult.Success).value, serverTs)
+        val envelope = (sealed as CryptoResult.Success).value
+        val unsealed = recipient.unseal(bobStore, bobMailbox, envelope, serverTs)
 
         assertTrue(unsealed is SealedUnsealResult.Decrypted)
         val message = (unsealed as SealedUnsealResult.Decrypted).message
@@ -673,6 +674,22 @@ class LibsignalIntegrationTest {
         assertEquals(
             SealedUnsealResult.Duplicate,
             recipient.unseal(bobStore, bobMailbox, secondEnvelope, serverTs),
+        )
+    }
+
+    @Test
+    fun `protocol invalid sealed message maps to a rejected inbound result`() {
+        val failure =
+            org.signal.libsignal.metadata.ProtocolInvalidMessageException(
+                org.signal.libsignal.protocol
+                    .InvalidMessageException("invalid Whisper message"),
+                "sender",
+                1,
+            )
+
+        assertEquals(
+            SealedUnsealResult.Rejected(CryptoFailure.InvalidInput),
+            LibsignalSealedSender.rejectedInvalidMessage(failure),
         )
     }
 

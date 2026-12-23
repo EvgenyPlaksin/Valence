@@ -2,9 +2,13 @@ package com.lnight.valence.features.chatlist.impl.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lnight.valence.core.model.ContactId
 import com.lnight.valence.core.model.ContactImportResult
 import com.lnight.valence.core.model.ContactInvitePreviewResult
+import com.lnight.valence.core.model.MailboxId
+import com.lnight.valence.core.model.repository.MessageRequestResult
 import com.lnight.valence.features.chatlist.api.AddContactTab
+import com.lnight.valence.features.chatlist.impl.domain.AcceptImportedMessageRequestUseCase
 import com.lnight.valence.features.chatlist.impl.domain.ImportContactInviteUseCase
 import com.lnight.valence.features.chatlist.impl.domain.ParseContactInviteUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -22,6 +26,7 @@ class AddContactViewModel
     constructor(
         private val parseContactInvite: ParseContactInviteUseCase,
         private val importContactInvite: ImportContactInviteUseCase,
+        private val acceptImportedMessageRequest: AcceptImportedMessageRequestUseCase,
     ) : ViewModel() {
         private val mutableUiState = MutableStateFlow(AddContactUiState())
         val uiState = mutableUiState.asStateFlow()
@@ -167,21 +172,11 @@ class AddContactViewModel
             viewModelScope.launch {
                 when (val result = importContactInvite(currentState.inviteText, displayNameOverride)) {
                     is ContactImportResult.Added -> {
-                        mutableUiState.value =
-                            mutableUiState.value.copy(
-                                isImporting = false,
-                                wasUpdated = false,
-                                importedContactId = result.contactId,
-                            )
+                        completeImport(result.contactId, preview.mailboxId, displayNameOverride, false)
                     }
 
                     is ContactImportResult.Updated -> {
-                        mutableUiState.value =
-                            mutableUiState.value.copy(
-                                isImporting = false,
-                                wasUpdated = true,
-                                importedContactId = result.contactId,
-                            )
+                        completeImport(result.contactId, preview.mailboxId, displayNameOverride, true)
                     }
 
                     else -> {
@@ -190,6 +185,28 @@ class AddContactViewModel
                     }
                 }
             }
+        }
+
+        private suspend fun completeImport(
+            importedContactId: ContactId,
+            mailboxId: MailboxId,
+            displayName: String?,
+            wasUpdated: Boolean,
+        ) {
+            val requestResult = acceptImportedMessageRequest(mailboxId, displayName)
+            val acceptedContactId = (requestResult as? MessageRequestResult.Accepted)?.contactId
+            val acceptanceFailure =
+                when (requestResult) {
+                    null, is MessageRequestResult.Accepted, MessageRequestResult.NotFound -> null
+                    else -> AddContactError.ImportFailed
+                }
+            mutableUiState.value =
+                mutableUiState.value.copy(
+                    isImporting = false,
+                    wasUpdated = wasUpdated,
+                    importedContactId = acceptedContactId ?: importedContactId,
+                    importFailure = acceptanceFailure,
+                )
         }
 
         private fun startChat() {

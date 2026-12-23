@@ -917,6 +917,21 @@ private fun ImportConfirmation(
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.height(24.dp))
+        state.importFailure?.let { error ->
+            Text(
+                text =
+                    stringResource(
+                        if (error == AddContactError.ImportFailed) {
+                            R.string.add_contact_request_accept_failed
+                        } else {
+                            addContactErrorResource(error)
+                        },
+                    ),
+                color = colors.error,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(bottom = 12.dp),
+            )
+        }
         Button(
             onClick = { onAction(AddContactUiAction.StartChat) },
             modifier = Modifier.fillMaxWidth(),

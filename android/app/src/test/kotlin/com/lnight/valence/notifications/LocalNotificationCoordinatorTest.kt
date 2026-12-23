@@ -37,10 +37,12 @@ class LocalNotificationCoordinatorTest {
     fun muteExpiresAtNowAndActiveOrDisabledNotificationsSuppress() {
         val candidate = candidate(mutedUntilMillis = 500L)
 
-        assertTrue(shouldSuppressNotification(candidate, 499L, false, null, true))
-        assertFalse(shouldSuppressNotification(candidate, 500L, false, null, true))
-        assertTrue(shouldSuppressNotification(candidate, 500L, true, candidate.contactId, true))
-        assertTrue(shouldSuppressNotification(candidate, 500L, false, null, false))
+        assertTrue(shouldSuppressNotification(candidate, 499L, false, null, false, true))
+        assertFalse(shouldSuppressNotification(candidate, 500L, false, null, false, true))
+        assertTrue(shouldSuppressNotification(candidate, 500L, true, candidate.contactId, false, true))
+        assertTrue(shouldSuppressNotification(candidate, 500L, false, null, false, false))
+        assertTrue(shouldSuppressNotification(candidate, 500L, true, null, true, true))
+        assertFalse(shouldSuppressNotification(candidate, 500L, false, null, true, true))
     }
 
     @Test
@@ -114,6 +116,24 @@ class LocalNotificationCoordinatorTest {
                 assertTrue(poster.posts.isEmpty())
                 assertEquals(listOf(contactId), poster.cancellations)
                 assertTrue(repository.pending.value.isEmpty())
+            } finally {
+                coordinator.stop()
+            }
+        }
+
+    @Test
+    fun homeMessageSurfaceSuppressesPendingNotificationsWhileForeground() =
+        runBlocking {
+            val repository = FakeNotificationRepository(listOf(candidate()))
+            val poster = FakePoster()
+            val coordinator = coordinator(repository, poster)
+            try {
+                coordinator.setForeground(true)
+                coordinator.setHomeSurfaceVisible(true)
+                coordinator.start()
+                awaitCondition { repository.pending.value.isEmpty() }
+
+                assertTrue(poster.posts.isEmpty())
             } finally {
                 coordinator.stop()
             }

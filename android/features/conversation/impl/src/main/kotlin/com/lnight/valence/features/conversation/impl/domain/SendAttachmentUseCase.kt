@@ -11,6 +11,7 @@ import com.lnight.valence.core.model.AttachmentLocalState
 import com.lnight.valence.core.model.AttachmentState
 import com.lnight.valence.core.model.AttachmentTransferRepository
 import com.lnight.valence.core.model.ContactId
+import com.lnight.valence.core.model.ImageSendMode
 import com.lnight.valence.core.model.Message
 import com.lnight.valence.core.model.MessageDirection
 import com.lnight.valence.core.model.MessageKind
@@ -36,6 +37,8 @@ class SendAttachmentUseCase
             contentType: String,
             durationMs: Long? = null,
             waveform: List<Int>? = null,
+            caption: String? = null,
+            imageSendMode: ImageSendMode = ImageSendMode.Standard,
         ): AppResult<Message> {
             val attachment =
                 attachmentTransferRepository
@@ -45,15 +48,19 @@ class SendAttachmentUseCase
                         contentType = contentType,
                         durationMs = durationMs,
                         waveform = waveform,
+                        imageSendMode = imageSendMode,
                     ).getOrElse {
                         return AppResult.Failure(
                             AppError.AttachmentTransfer(AttachmentTransferFailure.UploadFailed),
                         )
                     }
-            return enqueueAttachment(contactId, createMessage(attachment), attachment.localPath)
+            return enqueueAttachment(contactId, createMessage(attachment, caption), attachment.localPath)
         }
 
-        private fun createMessage(attachment: UploadedAttachment): Message {
+        private fun createMessage(
+            attachment: UploadedAttachment,
+            caption: String?,
+        ): Message {
             val nowMillis = clock.nowMillis()
             return Message(
                 id = idGenerator.newMessageId(),
@@ -61,7 +68,7 @@ class SendAttachmentUseCase
                 direction = MessageDirection.Outbound,
                 status = MessageStatus.Pending,
                 kind = MessageKind.Attachment,
-                body = null,
+                body = caption?.trim()?.takeIf(String::isNotEmpty),
                 replyToId = null,
                 sentAtMillis = nowMillis,
                 serverSeq = null,

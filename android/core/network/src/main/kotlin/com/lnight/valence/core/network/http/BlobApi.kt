@@ -2,9 +2,11 @@ package com.lnight.valence.core.network.http
 
 import com.lnight.valence.protocol.Base64Url
 import com.lnight.valence.protocol.ProtocolJson
+import com.lnight.valence.protocol.ProtocolVersion
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody
@@ -76,9 +78,8 @@ internal class BlobApiImpl
                 val json = ProtocolJson.json.parseToJsonElement(response.body.string()) as? JsonObject
                 val version = json?.get(JSON_VERSION) as? JsonPrimitive
                 val blobId = json?.get(JSON_BLOB_ID) as? JsonPrimitive
-                val versionValue = version?.content?.takeIf { version.isString }
                 val blobIdValue = blobId?.content?.takeIf { blobId.isString }
-                if (versionValue == RESPONSE_VERSION && blobIdValue.isCanonicalBlobId()) {
+                if (version.isExpectedResponseVersion() && blobIdValue.isCanonicalBlobId()) {
                     Result.success(requireNotNull(blobIdValue))
                 } else {
                     Result.failure(BlobApiException(BlobApiFailure.InvalidResponse))
@@ -88,6 +89,9 @@ internal class BlobApiImpl
             } catch (failure: IOException) {
                 Result.failure(BlobApiException(BlobApiFailure.TransportFailure, cause = failure))
             }
+
+        private fun JsonPrimitive?.isExpectedResponseVersion(): Boolean =
+            this != null && !isString && intOrNull == RESPONSE_VERSION
 
         @Suppress("ReturnCount")
         override suspend fun downloadBlob(
@@ -241,7 +245,7 @@ internal class BlobApiImpl
             const val CONTENT_TYPE = "application/octet-stream"
             const val JSON_VERSION = "v"
             const val JSON_BLOB_ID = "blobId"
-            const val RESPONSE_VERSION = "2"
+            const val RESPONSE_VERSION = ProtocolVersion.CURRENT
             const val HTTP_CREATED = 201
             const val HTTP_OK = 200
             const val HTTP_PAYLOAD_TOO_LARGE = 413

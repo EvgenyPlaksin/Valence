@@ -294,6 +294,5 @@ internal class InboundStoreImpl(
         const val QUARANTINE_RETENTION_MILLIS = 30L * 24 * 60 * 60 * 1000
         const val MAX_MESSAGE_REQUESTS = 200
         const val MAX_MESSAGE_REQUESTS_PER_SENDER = 100
-        const val MESSAGE_REQUEST_RETENTION_MILLIS = 30L * 24 * 60 * 60 * 1000
     }
 }

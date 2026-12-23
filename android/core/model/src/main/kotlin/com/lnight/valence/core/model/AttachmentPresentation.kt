@@ -4,6 +4,7 @@ data class StagedAttachment(
     val filePath: String,
     val fileName: String?,
     val contentType: String,
+    val previewBytes: ByteArray? = null,
 )
 
 data class UploadedAttachment(

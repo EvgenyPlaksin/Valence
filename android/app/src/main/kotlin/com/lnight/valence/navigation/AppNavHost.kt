@@ -117,6 +117,16 @@ import com.lnight.valence.notifications.LocalNotificationCoordinator
 internal fun chatsTabUnreadCount(summaries: List<ConversationSummary>): Int =
     summaries.filterNot { it.isMuted }.sumOf { it.unreadCount }.coerceAtLeast(0)
 
+internal fun shouldShowHomeBottomNavigation(
+    route: String?,
+    messageRequestsVisible: Boolean,
+): Boolean =
+    when (route) {
+        AppRoutes.CHAT_LIST -> !messageRequestsVisible
+        AppRoutes.CONTACTS -> true
+        else -> false
+    }
+
 @Composable
 @Suppress("LongMethod")
 fun AppNavHost(
@@ -159,11 +169,15 @@ fun AppNavHost(
     val summaries by conversationRepository.observeSummaries().collectAsState(initial = emptyList())
     val unreadCount = chatsTabUnreadCount(summaries)
     var addContactExpanded by remember { mutableStateOf(false) }
+    var messageRequestsVisible by remember { mutableStateOf(false) }
     val chatListScrollToTopRequest = remember { mutableIntStateOf(0) }
     val contactsScrollToTopRequest = remember { mutableIntStateOf(0) }
     ObserveAuthNavigation(authState, navController)
     LaunchedEffect(activeContactId) {
         notificationCoordinator?.setActiveContact(activeContactId)
+    }
+    LaunchedEffect(showHomeShell) {
+        notificationCoordinator?.setHomeSurfaceVisible(showHomeShell)
     }
     NotificationDestinationEffect(
         navController = navController,
@@ -193,13 +207,22 @@ fun AppNavHost(
             popExitTransition = { valencePopExitTransition(slideOffsetPx) },
         ) {
             addOnboardingDestination(activity, navController)
-            addChatListDestination(activity, chatListNavigator, conversationNavigator, chatListScrollToTopRequest)
+            addChatListDestination(
+                activity,
+                chatListNavigator,
+                conversationNavigator,
+                chatListScrollToTopRequest,
+                onMessageRequestsVisibilityChanged = { visible ->
+                    messageRequestsVisible = visible
+                    addContactExpanded = false
+                },
+            )
             addContactsDestination(activity, contactsNavigator, contactsScrollToTopRequest)
             addConversationDestination(activity, addContactNavigator, navController)
             addContactDestination(activity, addContactNavigator, conversationNavigator)
             addSettingsDestination(activity, authState, versionName, versionCode, navController)
         }
-        if (showHomeShell) {
+        if (shouldShowHomeBottomNavigation(route, messageRequestsVisible)) {
             HomeBottomNavigation(
                 selectedChats = route == AppRoutes.CHAT_LIST,
                 unreadCount = unreadCount,
@@ -384,6 +407,7 @@ private fun NavGraphBuilder.addChatListDestination(
     chatListNavigator: ChatListNavigator,
     conversationNavigator: ConversationNavigator,
     scrollToTopRequest: androidx.compose.runtime.MutableIntState,
+    onMessageRequestsVisibilityChanged: (Boolean) -> Unit,
 ) {
     composable(AppRoutes.CHAT_LIST) { entry ->
         ChatListRoute(
@@ -391,6 +415,7 @@ private fun NavGraphBuilder.addChatListDestination(
             chatListNavigator = chatListNavigator,
             conversationNavigator = conversationNavigator,
             scrollToTopRequest = scrollToTopRequest.intValue,
+            onMessageRequestsVisibilityChanged = onMessageRequestsVisibilityChanged,
         )
     }
 }
@@ -512,6 +537,7 @@ internal fun HomeBottomNavigation(
     selectedChats: Boolean,
     unreadCount: Int,
     expanded: Boolean,
+    fabVisible: Boolean = true,
     onChats: () -> Unit,
     onContacts: () -> Unit,
     onToggleFab: () -> Unit,
@@ -575,7 +601,7 @@ internal fun HomeBottomNavigation(
             modifier =
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .height(80.dp)
+                    .height(HOME_BOTTOM_NAVIGATION_HEIGHT)
                     .testTag("home-bottom-navigation"),
         ) {
             NavigationBarItem(
@@ -619,57 +645,59 @@ internal fun HomeBottomNavigation(
                 label = { Text(stringResource(R.string.app_nav_contacts)) },
             )
         }
-        if (scrimAlpha > 0f) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = scrimAlpha))
-                    .clickable(onClick = onToggleFab),
-            )
-            Column(
-                Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 190.dp),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                HomeFabSpeedDial(
-                    visible = scanVisible,
-                    label = stringResource(R.string.app_nav_scan_qr),
-                    icon = com.lnight.valence.core.uitheme.R.drawable.ic_symbol_qr_code_scanner,
-                    onClick = onScan,
+        if (fabVisible) {
+            if (scrimAlpha > 0f) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = scrimAlpha))
+                        .clickable(onClick = onToggleFab),
                 )
-                HomeFabSpeedDial(
-                    visible = pasteVisible,
-                    label = stringResource(R.string.app_nav_paste_link),
-                    icon = com.lnight.valence.core.uitheme.R.drawable.ic_symbol_link,
-                    onClick = onPaste,
-                )
+                Column(
+                    Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 190.dp),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    HomeFabSpeedDial(
+                        visible = scanVisible,
+                        label = stringResource(R.string.app_nav_scan_qr),
+                        icon = com.lnight.valence.core.uitheme.R.drawable.ic_symbol_qr_code_scanner,
+                        onClick = onScan,
+                    )
+                    HomeFabSpeedDial(
+                        visible = pasteVisible,
+                        label = stringResource(R.string.app_nav_paste_link),
+                        icon = com.lnight.valence.core.uitheme.R.drawable.ic_symbol_link,
+                        onClick = onPaste,
+                    )
+                }
             }
-        }
-        Surface(
-            Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = 96.dp)
-                .size(84.dp)
-                .graphicsLayer {
-                    rotationZ = fabRotation
-                    scaleX = fabScale
-                    scaleY = fabScale
-                }.clip(ValenceCookieShape)
-                .clickable(onClick = onToggleFab)
-                .testTag("home-add-contact-fab"),
-            shape = ValenceCookieShape,
-            color = fabColor,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    painter = painterResource(com.lnight.valence.core.uitheme.R.drawable.ic_symbol_add),
-                    contentDescription =
-                        stringResource(
-                            if (expanded) R.string.app_nav_speed_dial_close else R.string.app_nav_speed_dial_open,
-                        ),
-                    modifier = Modifier.size(34.dp).rotate(iconRotation),
-                    tint = iconColor,
-                )
+            Surface(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 96.dp)
+                    .size(84.dp)
+                    .graphicsLayer {
+                        rotationZ = fabRotation
+                        scaleX = fabScale
+                        scaleY = fabScale
+                    }.clip(ValenceCookieShape)
+                    .clickable(onClick = onToggleFab)
+                    .testTag("home-add-contact-fab"),
+                shape = ValenceCookieShape,
+                color = fabColor,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        painter = painterResource(com.lnight.valence.core.uitheme.R.drawable.ic_symbol_add),
+                        contentDescription =
+                            stringResource(
+                                if (expanded) R.string.app_nav_speed_dial_close else R.string.app_nav_speed_dial_open,
+                            ),
+                        modifier = Modifier.size(34.dp).rotate(iconRotation),
+                        tint = iconColor,
+                    )
+                }
             }
         }
     }
@@ -788,6 +816,7 @@ private fun DrawScope.drawConversationMorph(
 }
 
 private val SCREEN_TRANSITION_OFFSET = 40.dp
+private val HOME_BOTTOM_NAVIGATION_HEIGHT = 80.dp
 private const val MAX_UNREAD_BADGE_COUNT = 99
 private const val CONVERSATION_MORPH_DURATION = 270
 private const val CONVERSATION_MORPH_FADE_DURATION = 60

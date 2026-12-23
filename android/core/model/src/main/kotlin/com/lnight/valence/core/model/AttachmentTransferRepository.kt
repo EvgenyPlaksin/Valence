@@ -13,7 +13,10 @@ interface AttachmentTransferRepository {
         contentType: String,
         durationMs: Long? = null,
         waveform: List<Int>? = null,
+        imageSendMode: ImageSendMode = ImageSendMode.Standard,
     ): Result<UploadedAttachment>
+
+    suspend fun loadImageForViewer(localPath: String): Result<ByteArray>
 
     suspend fun downloadPending(): Result<Unit>
 
@@ -24,4 +27,9 @@ interface AttachmentTransferRepository {
     suspend fun deleteTemporarySource(filePath: String)
 
     suspend fun deleteCachedFile(filePath: String)
+}
+
+enum class ImageSendMode {
+    Standard,
+    HighDefinition,
 }

@@ -37,6 +37,7 @@ class LocalNotificationCoordinator
     ) {
         private val foreground = MutableStateFlow(false)
         private val activeContactId = MutableStateFlow<ContactId?>(null)
+        private val homeSurfaceVisible = MutableStateFlow(false)
         private val drainMutex = Mutex()
         private val exceptionHandler =
             CoroutineExceptionHandler { _, failure ->
@@ -58,8 +59,15 @@ class LocalNotificationCoordinator
                         preferencesRepository.observe(),
                         foreground,
                         activeContactId,
-                    ) { candidates, preferences, isForeground, activeContact ->
-                        NotificationBatch(candidates, preferences.notificationContentMode, isForeground, activeContact)
+                        homeSurfaceVisible,
+                    ) { candidates, preferences, isForeground, activeContact, isHomeSurfaceVisible ->
+                        NotificationBatch(
+                            candidates,
+                            preferences.notificationContentMode,
+                            isForeground,
+                            activeContact,
+                            isHomeSurfaceVisible,
+                        )
                     }.catch { failure ->
                         Log.e(TAG, "Unable to observe notification outbox (${failure.javaClass.simpleName})")
                     }.collectLatest(::drain)
@@ -88,6 +96,7 @@ class LocalNotificationCoordinator
                         contentMode = preferences.notificationContentMode,
                         isForeground = foreground.value,
                         activeContactId = activeContactId.value,
+                        homeSurfaceVisible = homeSurfaceVisible.value,
                     ),
                 )
             }
@@ -96,6 +105,10 @@ class LocalNotificationCoordinator
         fun setActiveContact(contactId: ContactId?) {
             activeContactId.value = contactId
             if (contactId != null && foreground.value) cancelContactNotification(contactId)
+        }
+
+        internal fun setHomeSurfaceVisible(isVisible: Boolean) {
+            homeSurfaceVisible.value = isVisible
         }
 
         private fun cancelActiveConversationNotification() {
@@ -117,6 +130,7 @@ class LocalNotificationCoordinator
                             nowMillis = clock.nowMillis(),
                             isForeground = batch.isForeground,
                             activeContactId = batch.activeContactId,
+                            homeSurfaceVisible = batch.homeSurfaceVisible,
                             notificationsEnabled = poster.areNotificationsEnabled(),
                         )
                     ) {
@@ -139,6 +153,7 @@ class LocalNotificationCoordinator
             val contentMode: NotificationContentMode,
             val isForeground: Boolean,
             val activeContactId: ContactId?,
+            val homeSurfaceVisible: Boolean,
         )
 
         private companion object {
@@ -151,10 +166,11 @@ internal fun shouldSuppressNotification(
     nowMillis: Long,
     isForeground: Boolean,
     activeContactId: ContactId?,
+    homeSurfaceVisible: Boolean,
     notificationsEnabled: Boolean,
 ): Boolean =
     candidate.mutedUntilMillis?.let { it > nowMillis } == true ||
-        (isForeground && activeContactId == candidate.contactId) ||
+        (isForeground && (activeContactId == candidate.contactId || homeSurfaceVisible)) ||
         !notificationsEnabled
 
 interface LocalNotificationPoster {

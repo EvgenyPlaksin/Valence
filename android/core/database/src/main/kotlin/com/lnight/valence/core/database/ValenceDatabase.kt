@@ -1,6 +1,7 @@
 package com.lnight.valence.core.database
 
 import androidx.room.withTransaction
+import com.lnight.valence.core.common.Clock
 import com.lnight.valence.core.model.AccentKey
 import com.lnight.valence.core.model.AppPreferences
 import com.lnight.valence.core.model.AttachmentReference
@@ -54,6 +55,7 @@ internal class ValenceDatabaseImpl(
     val roomDatabase: RoomValenceDatabase,
     private val ownedPassphrase: ByteArray,
     attachmentsDirectory: File,
+    clock: Clock,
 ) : ValenceDatabase {
     private val closed = AtomicBoolean(false)
     private val contactMapper = ContactEntityMapper()
@@ -90,6 +92,8 @@ internal class ValenceDatabaseImpl(
             contactMapper,
             conversationMapper,
             ContactDirectoryEntryMapper(contactMapper),
+            roomDatabase.pendingSenderSessionDao(),
+            clock,
         )
     override val conversationStore: LocalConversationStore =
         ConversationStoreImpl(
@@ -109,6 +113,8 @@ internal class ValenceDatabaseImpl(
             ContactEntityMapper(),
             ConversationEntityMapper(),
             MessageEntityMapper(),
+            attachmentStoreImpl,
+            clock,
         )
     override val outboxStore: LocalOutboxStore =
         OutboxStoreImpl(
@@ -118,6 +124,7 @@ internal class ValenceDatabaseImpl(
             roomDatabase.contactDao(),
             messageMapper,
             outboxMapper,
+            attachmentStoreImpl,
         )
     override val notificationStore: LocalNotificationStore =
         NotificationStoreImpl(roomDatabase.notificationOutboxDao())
@@ -764,6 +771,8 @@ internal class ContactStoreImpl(
     private val mapper: ContactEntityMapper,
     private val conversationMapper: ConversationEntityMapper,
     private val directoryMapper: ContactDirectoryEntryMapper,
+    private val pendingSenderSessionDao: PendingSenderSessionDao,
+    private val clock: Clock,
 ) : LocalContactStore {
     override fun observeContacts(): Flow<List<Contact>> =
         dao.observeContacts().map { list -> list.map { mapper.toDomain(it) } }
@@ -857,6 +866,7 @@ internal class ContactStoreImpl(
                     sessionRevision = 0,
                 ),
             )
+            pendingSenderSessionDao.delete(contact.mailboxId)
             if (conversationDao.getConversationByContactId(contactId.value) == null) {
                 conversationDao.insertConversationNew(conversationMapper.toEntity(conversation))
             }
@@ -901,6 +911,7 @@ internal class ContactStoreImpl(
                     sessionRevision = 0,
                 ),
             )
+            pendingSenderSessionDao.delete(contact.mailboxId)
             ContactSessionCommitResult.Committed
         }
 
@@ -1187,8 +1198,28 @@ internal class ContactStoreImpl(
 
     override suspend fun deleteContact(contactId: ContactId): ContactStoreMutationResult =
         roomDatabase.withTransaction {
-            if (dao.getContact(contactId.value) == null) return@withTransaction ContactStoreMutationResult.NotFound
-            dao.deleteContact(contactId.value)
+            val contact = dao.getContact(contactId.value) ?: return@withTransaction ContactStoreMutationResult.NotFound
+            val session = sessionDao.getSession(contactId.value)
+            val identityKey = contact.identityKey
+            val retainSession =
+                contact.blocked == 0 &&
+                    mapper.toContactTrustState(contact.trustState) != ContactTrustState.CHANGED
+            if (retainSession && identityKey != null && session != null) {
+                val nowMillis = clock.nowMillis()
+                pendingSenderSessionDao.put(
+                    PendingSenderSessionEntity(
+                        senderMailboxId = contact.mailboxId,
+                        verifiedIdentityKey = identityKey,
+                        recordBlob = session.recordBlob,
+                        recordIv = session.recordIv,
+                        recordVersion = session.recordVersion,
+                        sessionRevision = session.sessionRevision,
+                        updatedAtMillis = nowMillis,
+                        expiresAtMillis = nowMillis + MESSAGE_REQUEST_RETENTION_MILLIS,
+                    ),
+                )
+            }
+            check(dao.deleteContact(contactId.value) == 1) { "Contact deletion failed" }
             ContactStoreMutationResult.Updated
         }
 }
@@ -1838,6 +1869,7 @@ internal class OutboxStoreImpl(
     private val contactDao: ContactDao,
     private val messageMapper: MessageEntityMapper,
     private val mapper: OutboxEntityMapper,
+    private val attachmentStore: AttachmentStoreImpl,
 ) : LocalOutboxStore {
     override suspend fun dueItems(nowMillis: Long): List<StoredOutboxItem> =
         dao.getDueOutboxItems(nowMillis).map { entity -> entity.toStoredOutboxItem() }
@@ -2055,7 +2087,13 @@ internal class OutboxStoreImpl(
             checkNotNull(roomDatabase.messageDao().getMessage(messageId)) {
                 "Outbox message is missing"
             }
-        val message = messageMapper.toDomain(messageEntity)
+        val attachments = attachmentStore.getForMessage(MessageId(messageId))
+        val message =
+            messageMapper.toDomain(
+                messageEntity,
+                attachments.map(StoredAttachment::reference),
+                attachments.map(attachmentStore::toLocalState),
+            )
         val conversation =
             checkNotNull(roomDatabase.conversationDao().getConversation(message.conversationId.value)) {
                 "Outbox conversation is missing"

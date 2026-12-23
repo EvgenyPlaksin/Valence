@@ -3,6 +3,7 @@ package com.lnight.valence.core.crypto
 import com.lnight.valence.core.model.MailboxId
 import org.signal.libsignal.metadata.InvalidMetadataMessageException
 import org.signal.libsignal.metadata.ProtocolDuplicateMessageException
+import org.signal.libsignal.metadata.ProtocolInvalidMessageException
 import org.signal.libsignal.metadata.ProtocolNoSessionException
 import org.signal.libsignal.metadata.ProtocolUntrustedIdentityException
 import org.signal.libsignal.metadata.certificate.CertificateValidator
@@ -164,6 +165,8 @@ internal class LibsignalSealedSender
                 SealedUnsealResult.Duplicate
             } catch (failure: InvalidMetadataMessageException) {
                 SealedUnsealResult.Rejected(CryptoFailure.InvalidCertificate)
+            } catch (failure: ProtocolInvalidMessageException) {
+                rejectedInvalidMessage(failure)
             } catch (failure: ProtocolNoSessionException) {
                 SealedUnsealResult.Rejected(CryptoFailure.MissingState)
             } catch (failure: InvalidMessageException) {
@@ -177,6 +180,12 @@ internal class LibsignalSealedSender
             } catch (failure: IllegalStateException) {
                 SealedUnsealResult.Rejected(CryptoFailure.StorageFailure)
             }
+        }
+
+        internal companion object {
+            @Suppress("UNUSED_PARAMETER")
+            fun rejectedInvalidMessage(failure: ProtocolInvalidMessageException): SealedUnsealResult =
+                SealedUnsealResult.Rejected(CryptoFailure.InvalidInput)
         }
     }
 

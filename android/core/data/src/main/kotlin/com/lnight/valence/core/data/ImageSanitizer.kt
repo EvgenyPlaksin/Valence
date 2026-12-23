@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import androidx.exifinterface.media.ExifInterface
 import com.lnight.valence.core.common.DispatcherProvider
+import com.lnight.valence.core.model.ImageSendMode
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -26,6 +27,7 @@ class ImageSanitizer
             inputStream: InputStream,
             originalFileName: String?,
             timestampMillis: Long,
+            imageSendMode: ImageSendMode = ImageSendMode.Standard,
         ): ImageSanitizationResult =
             withContext(dispatchers.io) {
                 val stagingDirectory = File(context.noBackupFilesDir, STAGING_DIRECTORY)
@@ -40,6 +42,7 @@ class ImageSanitizer
                     }
                 var bitmap: Bitmap? = null
                 var orientedBitmap: Bitmap? = null
+                var resizedBitmap: Bitmap? = null
                 var outputFile: File? = null
                 var keepOutput = false
                 try {
@@ -51,8 +54,20 @@ class ImageSanitizer
                             ExifInterface.TAG_ORIENTATION,
                             ExifInterface.ORIENTATION_UNDEFINED,
                         )
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(sourceFile.absolutePath, bounds)
                     val decodedBitmap =
-                        BitmapFactory.decodeFile(sourceFile.absolutePath)
+                        BitmapFactory.decodeFile(
+                            sourceFile.absolutePath,
+                            BitmapFactory.Options().apply {
+                                inSampleSize =
+                                    if (imageSendMode == ImageSendMode.Standard) {
+                                        standardImageSampleSize(bounds.outWidth, bounds.outHeight)
+                                    } else {
+                                        1
+                                    }
+                            },
+                        )
                             ?: return@withContext ImageSanitizationResult.Failure(
                                 ImageSanitizationFailure.UnsupportedImage,
                             )
@@ -73,12 +88,37 @@ class ImageSanitizer
                             )
                         }
                     orientedBitmap = normalizedBitmap
+                    val outputBitmap =
+                        if (
+                            imageSendMode == ImageSendMode.Standard &&
+                            maxOf(normalizedBitmap.width, normalizedBitmap.height) > MAX_STANDARD_LONG_EDGE
+                        ) {
+                            Bitmap
+                                .createScaledBitmap(
+                                    normalizedBitmap,
+                                    outputWidth(normalizedBitmap.width, normalizedBitmap.height),
+                                    outputHeight(normalizedBitmap.width, normalizedBitmap.height),
+                                    true,
+                                ).also { resizedBitmap = it.takeIf { output -> output !== normalizedBitmap } }
+                        } else {
+                            normalizedBitmap
+                        }
                     val sanitizedFile =
                         Files.createTempFile(stagingDirectory.toPath(), OUTPUT_PREFIX, OUTPUT_SUFFIX).toFile()
                     outputFile = sanitizedFile
                     val encoded =
                         sanitizedFile.outputStream().use { output ->
-                            normalizedBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, output)
+                            outputBitmap.compress(
+                                Bitmap.CompressFormat.JPEG,
+                                if (imageSendMode ==
+                                    ImageSendMode.Standard
+                                ) {
+                                    STANDARD_JPEG_QUALITY
+                                } else {
+                                    HD_JPEG_QUALITY
+                                },
+                                output,
+                            )
                         }
                     if (!encoded) {
                         return@withContext ImageSanitizationResult.Failure(ImageSanitizationFailure.EncodingFailure)
@@ -100,11 +140,49 @@ class ImageSanitizer
                     outputFile?.delete()
                     ImageSanitizationResult.Failure(ImageSanitizationFailure.UnsupportedImage)
                 } finally {
+                    val resized = resizedBitmap
+                    if (resized != null && resized !== orientedBitmap) resized.recycle()
                     if (orientedBitmap != null && orientedBitmap !== bitmap) orientedBitmap.recycle()
                     bitmap?.recycle()
                     if (!keepOutput) outputFile?.delete()
                     sourceFile.delete()
                 }
+            }
+
+        private fun standardImageSampleSize(
+            width: Int,
+            height: Int,
+        ): Int {
+            if (width <= 0 || height <= 0) return 1
+            var sampleSize = 1
+            while (maxOf(width / sampleSize, height / sampleSize) > MAX_STANDARD_DECODE_EDGE) {
+                sampleSize *= SAMPLE_SIZE_FACTOR
+            }
+            return sampleSize
+        }
+
+        private fun outputWidth(
+            width: Int,
+            height: Int,
+        ): Int =
+            if (width >=
+                height
+            ) {
+                MAX_STANDARD_LONG_EDGE
+            } else {
+                (width * MAX_STANDARD_LONG_EDGE / height).coerceAtLeast(1)
+            }
+
+        private fun outputHeight(
+            width: Int,
+            height: Int,
+        ): Int =
+            if (height >
+                width
+            ) {
+                MAX_STANDARD_LONG_EDGE
+            } else {
+                (height * MAX_STANDARD_LONG_EDGE / width).coerceAtLeast(1)
             }
 
         internal fun orientationMatrix(orientation: Int): Matrix {
@@ -177,7 +255,11 @@ class ImageSanitizer
             const val JPEG_EXTENSION = "jpg"
             const val JPEG_SUFFIX = ".jpg"
             const val MAX_IMAGE_FILE_NAME_LENGTH = 64
-            const val JPEG_QUALITY = 85
+            const val MAX_STANDARD_LONG_EDGE = 2_048
+            const val MAX_STANDARD_DECODE_EDGE = MAX_STANDARD_LONG_EDGE * 2
+            const val STANDARD_JPEG_QUALITY = 88
+            const val HD_JPEG_QUALITY = 95
+            const val SAMPLE_SIZE_FACTOR = 2
             const val STREAM_BUFFER_BYTES = 8_192
         }
     }
