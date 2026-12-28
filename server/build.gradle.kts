@@ -58,7 +58,7 @@ dependencies {
     implementation("org.flywaydb:flyway-database-postgresql:13.14.0")
     implementation("io.lettuce:lettuce-core:7.9.0.RELEASE")
 
-    implementation("ch.qos.logback:logback-classic:1.6.8")
+    implementation("ch.qos.logback:logback-classic:1.6.10")
 
     testImplementation("io.ktor:ktor-server-test-host:3.6.2")
     testImplementation("io.ktor:ktor-client-content-negotiation:3.6.2")
